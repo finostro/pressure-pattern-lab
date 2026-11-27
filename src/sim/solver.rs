@@ -7,10 +7,17 @@ use rayon::prelude::*;
 use crate::model::types::*;
 use crate::sim::materials::{FailureAvgKernel, MaterialTable, contact_thickness_m};
 use crate::sim::mesher::{DomainPartition, SimMesh, build_sim_mesh};
+use crate::sim::solver_method::SolverMethod;
 use crate::sim::pneumatics::{
     ChamberGasState, MIN_GAUGE_PA, P_ATM_PA, R_AIR, RT_AIR, ReservoirState, T_AIR_K, ValveAction,
     air_mass_from_pv, step_chamber_gas_substeps,
 };
+
+mod newton_ipc;
+mod vbd;
+
+pub use newton_ipc::NEWTON_IPC_AVAILABLE;
+pub use vbd::VBD_AVAILABLE;
 
 const HASH_BUCKETS: usize = 16_384;
 const HASH_MASK: usize = HASH_BUCKETS - 1;
@@ -1012,6 +1019,7 @@ struct SolverCheckpoint {
 }
 
 pub struct InflatableSolver {
+    method: SolverMethod,
     pub mesh: SimMesh,
     pub material: FabricMaterial,
     mat_table: MaterialTable,
@@ -1356,6 +1364,7 @@ impl InflatableSolver {
             residual_scratch: vec![0.0; n_v * 3],
             last_convergence_residual: 0.0,
             last_inv_mass_scale: 1.0,
+            method: SolverMethod::Xpbd,
             last_health,
             chamber_ids_scratch,
             plate_touched_scratch: vec![false; n_v],
@@ -1648,6 +1657,14 @@ impl InflatableSolver {
             .extend(self.target_pressures_pa.keys().copied());
         self.chamber_ids_scratch.sort_unstable();
         self.rebuild_bound_weights(&project.weights);
+    }
+
+    pub fn method(&self) -> SolverMethod {
+        self.method
+    }
+
+    pub fn set_method(&mut self, method: SolverMethod) {
+        self.method = method;
     }
 
     pub fn set_stabilization_modes(
@@ -2110,6 +2127,14 @@ impl InflatableSolver {
     }
 
     pub fn step(&mut self, frame_dt: f64, substeps: usize, iterations: usize) {
+        let handled = match self.method {
+            SolverMethod::Xpbd => false,
+            SolverMethod::Vbd => self.step_vbd(frame_dt, substeps, iterations),
+            SolverMethod::NewtonIpc => self.step_newton_ipc(frame_dt, substeps, iterations),
+        };
+        if handled {
+            return;
+        }
         let t0 = Instant::now();
         self.last_step_backtracked = false;
         self.stab_flags = 0;

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::sim::SolverMethod;
 use crate::ui::colormap::ColormapKind;
 use crate::ui::viewport3d::ColorMode3D;
 
@@ -83,6 +84,7 @@ pub struct UiPrefs {
     pub show_sim_panel: bool,
     pub show_pattern_3d_preview: bool,
     pub sim_quality: SimQuality,
+    pub solver_method: SolverMethod,
     pub color_mode: ColorMode3D,
     pub show_wireframe: bool,
     pub show_seams: bool,
@@ -104,6 +106,7 @@ impl Default for UiPrefs {
             show_sim_panel: true,
             show_pattern_3d_preview: true,
             sim_quality: SimQuality::Balanced,
+            solver_method: SolverMethod::Xpbd,
             color_mode: ColorMode3D::Chamber,
             show_wireframe: false,
             show_seams: true,

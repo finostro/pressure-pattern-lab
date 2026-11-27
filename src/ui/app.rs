@@ -12,7 +12,7 @@ use crate::model::validation::{
 };
 use crate::sim::{
     GpuContext, GpuInflatableSolver, InflatableSolver, RenderVisualParams, SimMesh, SimTelemetry,
-    ValveAction,
+    SolverMethod, ValveAction,
 };
 use crate::ui::editor2d::{EditorTool, PatternEditorState, render_pattern_editor_2d};
 use crate::ui::inspector::{
@@ -114,6 +114,27 @@ impl FileWorkflowState {
 enum ActiveSolver {
     Gpu(Box<GpuInflatableSolver>),
     Cpu(Box<InflatableSolver>),
+}
+
+/// GPU is used only when requested and the selected method supports it.
+fn build_solver(
+    gpu_ctx: &GpuContext,
+    project: &InflatableProject,
+    use_gpu: bool,
+    prefs: &UiPrefs,
+) -> ActiveSolver {
+    let method = prefs.solver_method;
+    let mut solver = if use_gpu && method.supports_gpu() {
+        ActiveSolver::Gpu(Box::new(GpuInflatableSolver::new(gpu_ctx.clone(), project)))
+    } else {
+        let mut c = InflatableSolver::new(project);
+        c.set_method(method);
+        ActiveSolver::Cpu(Box::new(c))
+    };
+    if !prefs.sim_quality.stabilization_enabled() {
+        solver.set_stabilization_modes(false);
+    }
+    solver
 }
 
 impl ActiveSolver {
@@ -232,17 +253,7 @@ impl InflataCadApp {
         theme::apply(&cc.egui_ctx, prefs.theme_dark);
 
         let project = create_knee_actuator_preset();
-        let mut solver = if use_gpu {
-            ActiveSolver::Gpu(Box::new(GpuInflatableSolver::new(
-                gpu_ctx.clone(),
-                &project,
-            )))
-        } else {
-            ActiveSolver::Cpu(Box::new(InflatableSolver::new(&project)))
-        };
-        if !prefs.sim_quality.stabilization_enabled() {
-            solver.set_stabilization_modes(false);
-        }
+        let solver = build_solver(&gpu_ctx, &project, use_gpu, &prefs);
 
         let mut camera = OrbitCamera::default();
         camera.fit_mesh(solver.initial_positions());
@@ -368,17 +379,7 @@ impl InflataCadApp {
     }
 
     fn rebuild_solver(&mut self, refit_camera: bool) {
-        self.solver = if self.use_gpu {
-            ActiveSolver::Gpu(Box::new(GpuInflatableSolver::new(
-                self.gpu_ctx.clone(),
-                &self.project,
-            )))
-        } else {
-            ActiveSolver::Cpu(Box::new(InflatableSolver::new(&self.project)))
-        };
-        if !self.prefs.sim_quality.stabilization_enabled() {
-            self.solver.set_stabilization_modes(false);
-        }
+        self.solver = build_solver(&self.gpu_ctx, &self.project, self.use_gpu, &self.prefs);
         self.mesh_gen = self.mesh_gen.wrapping_add(1);
         if refit_camera {
             self.camera.fit_mesh(self.solver.initial_positions());
@@ -1154,15 +1155,48 @@ impl InflataCadApp {
                 self.sync_prefs_from_state();
             }
 
+            let prev_m = self.prefs.solver_method;
+            egui::ComboBox::from_id_salt("solver_method")
+                .selected_text(self.prefs.solver_method.label())
+                .width(84.0)
+                .show_ui(ui, |ui| {
+                    for m in SolverMethod::ALL {
+                        let lbl = if m.is_available() {
+                            m.label().to_string()
+                        } else {
+                            format!("{} (not implemented)", m.label())
+                        };
+                        ui.selectable_value(&mut self.prefs.solver_method, m, lbl)
+                            .on_hover_text(m.detail_label());
+                    }
+                })
+                .response
+                .on_hover_text("Solver method. VBD and Newton-IPC run on the CPU.\nSwitching restarts the simulation.");
+            if self.prefs.solver_method != prev_m {
+                let m = self.prefs.solver_method;
+                self.rebuild_solver(false);
+                self.sync_prefs_from_state();
+                self.status_log.push(if m.is_available() {
+                    StatusMsg::info(format!("Switched to {} solver — simulation reset.", m.label()))
+                } else {
+                    StatusMsg::warn(format!(
+                        "{} solver is not implemented yet — falling back to XPBD on CPU.",
+                        m.label()
+                    ))
+                });
+            }
+
             // GPU / CPU backend toggle with explicit reset warning tooltip (L2)
             let backend_lbl = if self.use_gpu { "GPU" } else { "CPU" };
             let backend_tip = format!(
                 "Toggle physics compute backend.\nSwitching restarts the simulation.\nActive adapter: {} ({})",
                 self.gpu_ctx.adapter_name, self.gpu_ctx.backend_name
             );
+            let gpu_ok = self.prefs.solver_method.supports_gpu();
             if ui
-                .selectable_label(self.use_gpu, backend_lbl)
+                .add_enabled(gpu_ok, egui::Button::selectable(self.use_gpu && gpu_ok, backend_lbl))
                 .on_hover_text(backend_tip)
+                .on_disabled_hover_text("GPU backend supports only the XPBD solver.")
                 .clicked()
             {
                 self.use_gpu = !self.use_gpu;

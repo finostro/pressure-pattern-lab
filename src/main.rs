@@ -4,6 +4,12 @@ pub mod ui;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_contact;
+#[cfg(test)]
+mod tests_newton_ipc;
+#[cfg(test)]
+mod tests_vbd;
 
 use eframe::egui;
 
