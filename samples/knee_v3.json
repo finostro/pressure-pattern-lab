@@ -1,0 +1,877 @@
+{
+  "version": 1,
+  "name": "Untitled Inflatable",
+  "description": "Blank 2D pattern canvas — add pieces and sew edges to simulate.",
+  "material": {
+    "id": "denim-12oz",
+    "name": "Denim (12 oz)",
+    "description": "Non-stretch 3/1 cotton twill (~405 gsm) sewable on a household machine; ISO 13934-1 strip ~125 N/cm, lockstitch seam ~75 N/cm",
+    "tensileStiffnessNPerMm": 140.0,
+    "arealDensityGsm": 405.0,
+    "thicknessMm": 0.85,
+    "seamBreakStrengthNPerCm": 75.0,
+    "clothBreakStrengthNPerCm": 125.0,
+    "highStrainPct": 4.0,
+    "bendingFactor": 0.35,
+    "orthotropicEnabled": true,
+    "weftStiffnessRatio": 0.8,
+    "biasShearRatio": 0.14,
+    "shearLockDeg": 35.0,
+    "contactFriction": 0.45
+  },
+  "chambers": [
+    {
+      "id": 1,
+      "name": "Chamber 1",
+      "pressureKPa": 20.0,
+      "color": "#2563EB",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    },
+    {
+      "id": 2,
+      "name": "Chamber 2",
+      "pressureKPa": 0.0,
+      "color": "#10B981",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    }
+  ],
+  "pieces": [
+    {
+      "id": "piece_123",
+      "name": "Rectangle",
+      "offsetX": -19.329833984375,
+      "offsetY": 10.6884765625,
+      "vertices": [
+        {
+          "id": "v_124",
+          "x": -1.2313408323724673,
+          "y": -11.835190928368908,
+          "isAnchor": true
+        },
+        {
+          "id": "v_125",
+          "x": 31.231340832372467,
+          "y": -11.835190928368908,
+          "isAnchor": true
+        },
+        {
+          "id": "v_126",
+          "x": 31.231340832372467,
+          "y": 31.83519092836891,
+          "isAnchor": true
+        },
+        {
+          "id": "v_127",
+          "x": -1.2313408323724673,
+          "y": 31.83519092836891,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          6.3843527518797165,
+          -11.20312436578512,
+          -17.249216612252017
+        ],
+        "axisX": [
+          0.4845142873248008,
+          -0.019639261282609233,
+          0.8745628649756483
+        ],
+        "axisY": [
+          0.016919611743127873,
+          0.9997713285024258,
+          0.013077363761729134
+        ]
+      }
+    },
+    {
+      "id": "piece_128",
+      "name": "Rectangle",
+      "offsetX": 37.44748592376709,
+      "offsetY": 10.6884765625,
+      "vertices": [
+        {
+          "id": "v_129",
+          "x": -6.837884907286142,
+          "y": -23.51495692586878,
+          "isAnchor": true
+        },
+        {
+          "id": "v_130",
+          "x": 36.83788490728614,
+          "y": -23.51495692586878,
+          "isAnchor": true
+        },
+        {
+          "id": "v_131",
+          "x": 36.83788490728614,
+          "y": 43.51495692586878,
+          "isAnchor": true
+        },
+        {
+          "id": "v_132",
+          "x": -6.837884907286142,
+          "y": 43.51495692586878,
+          "isAnchor": true
+        }
+      ],
+      "holes": [
+        {
+          "id": "hole_195",
+          "name": "Rectangle Cutout",
+          "vertices": [
+            {
+              "id": "hv_191",
+              "x": 15.0,
+              "y": -8.781276700404632,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_196",
+              "x": 23.258494761938387,
+              "y": 5.271460075957148,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_192",
+              "x": 29.27202466096452,
+              "y": 10.0,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_197",
+              "x": 23.33494879576932,
+              "y": 15.082651226194162,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_193",
+              "x": 15.0,
+              "y": 28.781276700404632,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_198",
+              "x": 6.665051204230679,
+              "y": 15.082651226194162,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_194",
+              "x": 0.7279753390354831,
+              "y": 10.0,
+              "isAnchor": true
+            },
+            {
+              "id": "hv_199",
+              "x": 6.741505238061613,
+              "y": 5.271460075957148,
+              "isAnchor": true
+            }
+          ]
+        }
+      ],
+      "internalLines": [
+        {
+          "id": "iline_209",
+          "name": "Internal Line 1",
+          "points": [
+            {
+              "x": -1.4407148361206055,
+              "y": -10.995692253112793
+            },
+            {
+              "x": -1.538081169128418,
+              "y": 32.73261642456055
+            }
+          ]
+        },
+        {
+          "id": "iline_210",
+          "name": "Internal Line 2",
+          "points": [
+            {
+              "x": -1.538081169128418,
+              "y": 32.73261642456055
+            },
+            {
+              "x": 30.898545265197754,
+              "y": 32.202762603759766
+            }
+          ]
+        },
+        {
+          "id": "iline_211",
+          "name": "Internal Line 3",
+          "points": [
+            {
+              "x": 30.930245399475098,
+              "y": 32.019561767578125
+            },
+            {
+              "x": 30.969307899475098,
+              "y": -11.696504592895508
+            }
+          ]
+        },
+        {
+          "id": "iline_212",
+          "name": "Internal Line 4",
+          "points": [
+            {
+              "x": 30.969307899475098,
+              "y": -11.696504592895508
+            },
+            {
+              "x": -1.5516691207885742,
+              "y": -11.070981472730637
+            }
+          ]
+        }
+      ],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "selfSymmetry": {
+        "axis": "x",
+        "coord": 15.0
+      },
+      "init3D": {
+        "kind": "cylinder",
+        "radiusCm": 6.951214659332972,
+        "originCm": [
+          0.8508103555139831,
+          -10.363697487250882,
+          1.5213677323298227
+        ],
+        "angleOffsetRad": 0.0,
+        "ySign": 1,
+        "normalOutward": true
+      }
+    },
+    {
+      "id": "piece_161",
+      "name": "Circle",
+      "offsetX": 52.44748592376709,
+      "offsetY": -38.63230895996094,
+      "vertices": [
+        {
+          "id": "v_133",
+          "x": 6.965823614157849,
+          "y": -1.0323300585532483e-16,
+          "isAnchor": true
+        },
+        {
+          "id": "v_134",
+          "x": 6.7911555870328435,
+          "y": 1.550069899740476,
+          "isAnchor": false
+        },
+        {
+          "id": "v_135",
+          "x": 6.275974882235753,
+          "y": 3.0223547691228556,
+          "isAnchor": false
+        },
+        {
+          "id": "v_136",
+          "x": 5.446113095669081,
+          "y": 4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_137",
+          "x": 4.343132974897303,
+          "y": 5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_138",
+          "x": 3.0223547691228556,
+          "y": 6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_139",
+          "x": 1.550069899740476,
+          "y": 6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_140",
+          "x": -3.711565055299203e-18,
+          "y": 6.965823614157849,
+          "isAnchor": false
+        },
+        {
+          "id": "v_141",
+          "x": -1.550069899740476,
+          "y": 6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_142",
+          "x": -3.0223547691228565,
+          "y": 6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_143",
+          "x": -4.343132974897303,
+          "y": 5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_144",
+          "x": -5.446113095669081,
+          "y": 4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_145",
+          "x": -6.275974882235753,
+          "y": 3.0223547691228556,
+          "isAnchor": false
+        },
+        {
+          "id": "v_146",
+          "x": -6.7911555870328435,
+          "y": 1.550069899740476,
+          "isAnchor": false
+        },
+        {
+          "id": "v_147",
+          "x": -6.965823614157849,
+          "y": -1.0323300585532483e-16,
+          "isAnchor": false
+        },
+        {
+          "id": "v_148",
+          "x": -6.7911555870328435,
+          "y": -1.550069899740476,
+          "isAnchor": false
+        },
+        {
+          "id": "v_149",
+          "x": -6.275974882235753,
+          "y": -3.0223547691228565,
+          "isAnchor": false
+        },
+        {
+          "id": "v_150",
+          "x": -5.446113095669081,
+          "y": -4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_151",
+          "x": -4.343132974897303,
+          "y": -5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_152",
+          "x": -3.0223547691228565,
+          "y": -6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_153",
+          "x": -1.550069899740476,
+          "y": -6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_154",
+          "x": -3.711565055299203e-18,
+          "y": -6.965823614157849,
+          "isAnchor": false
+        },
+        {
+          "id": "v_155",
+          "x": 1.550069899740476,
+          "y": -6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_156",
+          "x": 3.0223547691228556,
+          "y": -6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_157",
+          "x": 4.343132974897303,
+          "y": -5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_158",
+          "x": 5.446113095669081,
+          "y": -4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_159",
+          "x": 6.275974882235753,
+          "y": -3.0223547691228565,
+          "isAnchor": false
+        },
+        {
+          "id": "v_160",
+          "x": 6.7911555870328435,
+          "y": -1.550069899740476,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 6.965823614157849,
+        "segments": 28
+      }
+    },
+    {
+      "id": "piece_190",
+      "name": "Circle",
+      "offsetX": 52.44748592376709,
+      "offsetY": 73.0994873046875,
+      "vertices": [
+        {
+          "id": "v_162",
+          "x": 6.965823614157849,
+          "y": -1.0323300585532483e-16,
+          "isAnchor": true
+        },
+        {
+          "id": "v_163",
+          "x": 6.7911555870328435,
+          "y": 1.550069899740476,
+          "isAnchor": false
+        },
+        {
+          "id": "v_164",
+          "x": 6.275974882235753,
+          "y": 3.0223547691228556,
+          "isAnchor": false
+        },
+        {
+          "id": "v_165",
+          "x": 5.446113095669081,
+          "y": 4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_166",
+          "x": 4.343132974897303,
+          "y": 5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_167",
+          "x": 3.0223547691228556,
+          "y": 6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_168",
+          "x": 1.550069899740476,
+          "y": 6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_169",
+          "x": -3.711565055299203e-18,
+          "y": 6.965823614157849,
+          "isAnchor": false
+        },
+        {
+          "id": "v_170",
+          "x": -1.550069899740476,
+          "y": 6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_171",
+          "x": -3.0223547691228565,
+          "y": 6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_172",
+          "x": -4.343132974897303,
+          "y": 5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_173",
+          "x": -5.446113095669081,
+          "y": 4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_174",
+          "x": -6.275974882235753,
+          "y": 3.0223547691228556,
+          "isAnchor": false
+        },
+        {
+          "id": "v_175",
+          "x": -6.7911555870328435,
+          "y": 1.550069899740476,
+          "isAnchor": false
+        },
+        {
+          "id": "v_176",
+          "x": -6.965823614157849,
+          "y": -1.0323300585532483e-16,
+          "isAnchor": false
+        },
+        {
+          "id": "v_177",
+          "x": -6.7911555870328435,
+          "y": -1.550069899740476,
+          "isAnchor": false
+        },
+        {
+          "id": "v_178",
+          "x": -6.275974882235753,
+          "y": -3.0223547691228565,
+          "isAnchor": false
+        },
+        {
+          "id": "v_179",
+          "x": -5.446113095669081,
+          "y": -4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_180",
+          "x": -4.343132974897303,
+          "y": -5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_181",
+          "x": -3.0223547691228565,
+          "y": -6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_182",
+          "x": -1.550069899740476,
+          "y": -6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_183",
+          "x": -3.711565055299203e-18,
+          "y": -6.965823614157849,
+          "isAnchor": false
+        },
+        {
+          "id": "v_184",
+          "x": 1.550069899740476,
+          "y": -6.7911555870328435,
+          "isAnchor": false
+        },
+        {
+          "id": "v_185",
+          "x": 3.0223547691228556,
+          "y": -6.275974882235753,
+          "isAnchor": false
+        },
+        {
+          "id": "v_186",
+          "x": 4.343132974897303,
+          "y": -5.446113095669081,
+          "isAnchor": false
+        },
+        {
+          "id": "v_187",
+          "x": 5.446113095669081,
+          "y": -4.343132974897303,
+          "isAnchor": false
+        },
+        {
+          "id": "v_188",
+          "x": 6.275974882235753,
+          "y": -3.0223547691228565,
+          "isAnchor": false
+        },
+        {
+          "id": "v_189",
+          "x": 6.7911555870328435,
+          "y": -1.550069899740476,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 6.965823614157849,
+        "segments": 28
+      }
+    }
+  ],
+  "seams": [
+    {
+      "id": "seam_200",
+      "name": "Seam 1 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 7,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 8,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "seam_201",
+      "name": "Seam 2 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 11,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "seam_202",
+      "name": "Seam 3 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 6,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "seam_203",
+      "name": "Seam 4 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 10,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 9,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "seam_204",
+      "name": "Seam 5 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "seam_205",
+      "name": "Seam 6 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_161",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "seam_206",
+      "name": "Seam 7 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_190",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#047857"
+    },
+    {
+      "id": "seam_213",
+      "name": "Seam 8 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_128",
+          "kind": "internal",
+          "internalLineId": "iline_210",
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "seam_214",
+      "name": "Seam 9 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "internal",
+          "internalLineId": "iline_211",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "seam_215",
+      "name": "Seam 10 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "internal",
+          "internalLineId": "iline_209",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "seam_216",
+      "name": "Seam 11 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_128",
+          "kind": "internal",
+          "internalLineId": "iline_212",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    }
+  ],
+  "simSettings": {
+    "contactEnabled": true,
+    "settleBeforeContact": false,
+    "settleSteps": 90,
+    "floorEnabled": false,
+    "pressPlateEnabled": false,
+    "pressPlateLoadN": 50.0,
+    "meshResolutionCm": 1.5,
+    "gravityEnabled": false,
+    "stabilizeBase": true,
+    "reservoirPressureKpa": 200.0,
+    "trueTimeDynamics": true
+  },
+  "snapToGrid": false,
+  "gridSizeCm": 1.0,
+  "globalLockSeamLengths": false,
+  "defaultSeamAllowanceCm": 1.5,
+  "showSeamAllowance": true
+}

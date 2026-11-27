@@ -1,0 +1,583 @@
+{
+  "version": 1,
+  "name": "Horizontal Cantilever Tube",
+  "description": "Horizontally cantilevered pressurized beam (Ø13.1 × 52.4 cm) with tip payload for bending & ideal-gas verification.",
+  "material": {
+    "id": "denim-12oz",
+    "name": "Denim (12 oz)",
+    "description": "Non-stretch 3/1 cotton twill (~405 gsm) sewable on a household machine; ISO 13934-1 strip ~125 N/cm, lockstitch seam ~75 N/cm",
+    "tensileStiffnessNPerMm": 140.0,
+    "arealDensityGsm": 405.0,
+    "thicknessMm": 0.85,
+    "seamBreakStrengthNPerCm": 75.0,
+    "clothBreakStrengthNPerCm": 125.0,
+    "highStrainPct": 4.0,
+    "bendingFactor": 0.35,
+    "orthotropicEnabled": true,
+    "weftStiffnessRatio": 0.8,
+    "biasShearRatio": 0.14,
+    "shearLockDeg": 35.0
+  },
+  "chambers": [
+    {
+      "id": 1,
+      "name": "Chamber 1",
+      "pressureKPa": 20.0,
+      "color": "#2563EB",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    }
+  ],
+  "pieces": [
+    {
+      "id": "cant_tube",
+      "name": "Cantilever Tube",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "v_779",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_780",
+          "x": 41.280527468169886,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_781",
+          "x": 41.280527468169886,
+          "y": 52.35,
+          "isAnchor": true
+        },
+        {
+          "id": "v_782",
+          "x": 0.0,
+          "y": 52.35,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "rect",
+        "width": 41.280527468169886,
+        "height": 52.35
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 6.57,
+        "originCm": [
+          0.0,
+          20.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.0,
+        "xSign": 1,
+        "normalOutward": true
+      }
+    },
+    {
+      "id": "cant_root_cap",
+      "name": "Root Cap (Fixed Base)",
+      "offsetX": -18.0,
+      "offsetY": 26.175,
+      "vertices": [
+        {
+          "id": "v_783",
+          "x": 6.57,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_784",
+          "x": 6.4053,
+          "y": 1.462,
+          "isAnchor": false
+        },
+        {
+          "id": "v_785",
+          "x": 5.9194,
+          "y": 2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_786",
+          "x": 5.1366,
+          "y": 4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_787",
+          "x": 4.0963,
+          "y": 5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_788",
+          "x": 2.8506,
+          "y": 5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_789",
+          "x": 1.462,
+          "y": 6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_790",
+          "x": 0.0,
+          "y": 6.57,
+          "isAnchor": false
+        },
+        {
+          "id": "v_791",
+          "x": -1.462,
+          "y": 6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_792",
+          "x": -2.8506,
+          "y": 5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_793",
+          "x": -4.0963,
+          "y": 5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_794",
+          "x": -5.1366,
+          "y": 4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_795",
+          "x": -5.9194,
+          "y": 2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_796",
+          "x": -6.4053,
+          "y": 1.462,
+          "isAnchor": false
+        },
+        {
+          "id": "v_797",
+          "x": -6.57,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_798",
+          "x": -6.4053,
+          "y": -1.462,
+          "isAnchor": false
+        },
+        {
+          "id": "v_799",
+          "x": -5.9194,
+          "y": -2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_800",
+          "x": -5.1366,
+          "y": -4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_801",
+          "x": -4.0963,
+          "y": -5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_802",
+          "x": -2.8506,
+          "y": -5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_803",
+          "x": -1.462,
+          "y": -6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_804",
+          "x": -0.0,
+          "y": -6.57,
+          "isAnchor": false
+        },
+        {
+          "id": "v_805",
+          "x": 1.462,
+          "y": -6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_806",
+          "x": 2.8506,
+          "y": -5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_807",
+          "x": 4.0963,
+          "y": -5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_808",
+          "x": 5.1366,
+          "y": -4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_809",
+          "x": 5.9194,
+          "y": -2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_810",
+          "x": 6.4053,
+          "y": -1.462,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 6.57,
+        "segments": 28
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          0.0,
+          20.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "axisY": [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      },
+      "isBase": true
+    },
+    {
+      "id": "cant_tip_cap",
+      "name": "Tip Cap (Loaded End)",
+      "offsetX": 59.280527468169886,
+      "offsetY": 26.175,
+      "vertices": [
+        {
+          "id": "v_811",
+          "x": 6.57,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_812",
+          "x": 6.4053,
+          "y": 1.462,
+          "isAnchor": false
+        },
+        {
+          "id": "v_813",
+          "x": 5.9194,
+          "y": 2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_814",
+          "x": 5.1366,
+          "y": 4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_815",
+          "x": 4.0963,
+          "y": 5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_816",
+          "x": 2.8506,
+          "y": 5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_817",
+          "x": 1.462,
+          "y": 6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_818",
+          "x": 0.0,
+          "y": 6.57,
+          "isAnchor": false
+        },
+        {
+          "id": "v_819",
+          "x": -1.462,
+          "y": 6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_820",
+          "x": -2.8506,
+          "y": 5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_821",
+          "x": -4.0963,
+          "y": 5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_822",
+          "x": -5.1366,
+          "y": 4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_823",
+          "x": -5.9194,
+          "y": 2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_824",
+          "x": -6.4053,
+          "y": 1.462,
+          "isAnchor": false
+        },
+        {
+          "id": "v_825",
+          "x": -6.57,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_826",
+          "x": -6.4053,
+          "y": -1.462,
+          "isAnchor": false
+        },
+        {
+          "id": "v_827",
+          "x": -5.9194,
+          "y": -2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_828",
+          "x": -5.1366,
+          "y": -4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_829",
+          "x": -4.0963,
+          "y": -5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_830",
+          "x": -2.8506,
+          "y": -5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_831",
+          "x": -1.462,
+          "y": -6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_832",
+          "x": -0.0,
+          "y": -6.57,
+          "isAnchor": false
+        },
+        {
+          "id": "v_833",
+          "x": 1.462,
+          "y": -6.4053,
+          "isAnchor": false
+        },
+        {
+          "id": "v_834",
+          "x": 2.8506,
+          "y": -5.9194,
+          "isAnchor": false
+        },
+        {
+          "id": "v_835",
+          "x": 4.0963,
+          "y": -5.1366,
+          "isAnchor": false
+        },
+        {
+          "id": "v_836",
+          "x": 5.1366,
+          "y": -4.0963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_837",
+          "x": 5.9194,
+          "y": -2.8506,
+          "isAnchor": false
+        },
+        {
+          "id": "v_838",
+          "x": 6.4053,
+          "y": -1.462,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 6.57,
+        "segments": 28
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          52.35,
+          20.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "axisY": [
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  ],
+  "seams": [
+    {
+      "id": "cs_long",
+      "name": "Tube Seam",
+      "members": [
+        {
+          "pieceId": "cant_tube",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "cant_tube",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#D9532F"
+    },
+    {
+      "id": "cs_root",
+      "name": "Root Cap Seam",
+      "members": [
+        {
+          "pieceId": "cant_tube",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cant_root_cap",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#2563EB"
+    },
+    {
+      "id": "cs_tip",
+      "name": "Tip Cap Seam",
+      "members": [
+        {
+          "pieceId": "cant_tube",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "cant_tip_cap",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#0D9488"
+    }
+  ],
+  "weights": [
+    {
+      "id": "cant_weight_1",
+      "name": "Tip Test Weight",
+      "pieceId": "cant_tip_cap",
+      "x": 0.0,
+      "y": 0.0,
+      "radiusCm": 3.5,
+      "massKg": 1.0,
+      "enabled": true
+    }
+  ],
+  "simSettings": {
+    "contactEnabled": true,
+    "settleBeforeContact": false,
+    "settleSteps": 90,
+    "floorEnabled": false,
+    "pressPlateEnabled": false,
+    "pressPlateLoadN": 50.0,
+    "meshResolutionCm": 2.0,
+    "gravityEnabled": false,
+    "stabilizeBase": true,
+    "reservoirPressureKpa": 200.0
+  },
+  "snapToGrid": false,
+  "gridSizeCm": 1.0,
+  "globalLockSeamLengths": false,
+  "defaultSeamAllowanceCm": 1.5,
+  "showSeamAllowance": true
+}

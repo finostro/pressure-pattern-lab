@@ -1,0 +1,33 @@
+pub mod model;
+pub mod sim;
+pub mod ui;
+
+#[cfg(test)]
+mod tests;
+
+use eframe::egui;
+
+fn main() -> eframe::Result<()> {
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut create_new) = wgpu_options.wgpu_setup {
+        create_new.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("InflataCAD — 2D Pattern CAD & 3D Pneumatic Soft-Robot Simulator")
+            .with_inner_size([1440.0, 880.0])
+            .with_min_inner_size([960.0, 600.0]),
+        depth_buffer: 24,
+        multisampling: 4,
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "InflataCAD",
+        options,
+        Box::new(|cc| Ok(Box::new(ui::InflataCadApp::new(cc)))),
+    )
+}

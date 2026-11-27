@@ -1,0 +1,3320 @@
+// ============================================================================
+// InflataCAD — wgpu / Vulkan WGSL Compute Physics + Zero-Copy Render Shaders
+// ============================================================================
+// 100% standard WGSL (<= 7 storage buffers per entry point, no extensions).
+// Implements full parity with the verified CPU InflatableSolver:
+//   - Watertight seam-welded Step-1 pressure forces
+//   - Symplectic Euler prediction with mounted weights & gravity
+//   - Graph-colored Gauss-Seidel XPBD for stitches, orthotropic woven cloth
+//     (warp, weft, bias trellis shear, weave shear-locking, buckling),
+//     isotropic fallback edges, and isometric bending pairs
+//   - Stabilize base, floor plane, and coupled rigid-body weighted press plate
+//   - GPU 16,384-bucket counting-sort spatial hash + narrow-phase cloth &
+//     inter-chamber contacts + Galilean pairwise contact damping
+//   - Rayleigh edge damping
+//   - Zero-copy vertex normal, strain/tension heatmap, render VBO & seam VBO
+//   - Parallel GPU telemetry reductions (volumes, max stress/strain, bend
+//     angle axes, mounted weight centroids)
+// ============================================================================
+
+const HASH_BUCKETS: u32 = 16384u;
+const HASH_MASK: u32 = 16383u;
+// Layout offsets inside unified `hash_data: array<atomic<u32>>`:
+const HASH_OFF_COUNTS: u32 = 0u;        // [0 .. 16384)
+const HASH_OFF_STARTS: u32 = 16384u;    // [16384 .. 32769)  (16385 entries)
+const HASH_OFF_CURSOR: u32 = 32769u;    // [32769 .. 49153)  (16384 entries)
+const HASH_OFF_BLOCKS: u32 = 49153u;    // [49153 .. 49217)  (64 block sums)
+const HASH_OFF_CONTACT_CNT: u32 = 49217u;
+const HASH_OFF_ENTRIES: u32 = 49218u;   // [49218 .. 49218 + max_hash_entries)
+
+const POS_FIXED_SCALE: f32 = 10000000.0; // 1e7 -> 0.1 nm precision, +/- 214 m range
+const VEL_FIXED_SCALE: f32 = 100000.0;   // 1e5 -> 10 um/s precision
+const PLATE_NUM_SCALE: f32 = 1000000000.0; // 1e9 -> exact sub-mg*mm impulse numerator
+const PLATE_DEN_SCALE: f32 = 100000.0;     // 1e5 -> 10 ug mass denominator precision
+const VOL_FIXED_SCALE: f32 = 1000000.0;    // 1e6 -> 1 uL precision, +/- 2,147 L range
+const AXIS_FIXED_SCALE: f32 = 100000.0;    // 1e5 -> 10 um precision
+const WEIGHT_FIXED_SCALE: f32 = 1000000.0;
+
+// Layout offsets inside `sim_state_atomic: array<atomic<i32>>` (128 ints = 512 bytes):
+const ST_PLATE_NUM: u32 = 0u;
+const ST_PLATE_DEN: u32 = 1u;
+const ST_PLATE_IMP: u32 = 2u;
+const ST_PLATE_AREA: u32 = 3u;
+const ST_CONTACT_CNT: u32 = 4u;
+const ST_MAX_STRAIN: u32 = 5u;
+const ST_MAX_CLOTH_TENS: u32 = 6u;
+const ST_MAX_SEAM_TENS: u32 = 7u;
+const ST_CHAMBER_VOLS: u32 = 8u;   // 32 slots: [8 .. 40)
+const ST_BEND_AXES: u32 = 40u;     // 16 slots: [40 .. 56) (u_top xyz+cnt, u_bot xyz+cnt, l_top xyz+cnt, l_bot xyz+cnt)
+const ST_WEIGHTS: u32 = 56u;       // 64 slots: [56 .. 120) (16 weights * 4 ints)
+const ST_INTERSECT_CNT: u32 = 120u; // 1 slot: live non-adjacent edge-triangle intersection count
+const ST_AABB_MIN_X: u32 = 121u;    // 6 slots: [121 .. 127) live mesh AABB in millimeters
+const ST_AABB_MIN_Y: u32 = 122u;
+const ST_AABB_MIN_Z: u32 = 123u;
+const ST_AABB_MAX_X: u32 = 124u;
+const ST_AABB_MAX_Y: u32 = 125u;
+const ST_AABB_MAX_Z: u32 = 126u;
+const ST_NON_FINITE: u32 = 127u;      // 1 if any vertex position is NaN/Inf/exploded
+const ST_MAX_CLOTH_UTIL: u32 = 128u;  // 1.5 cm averaged max cloth strength utilization (f32 bits)
+const ST_PEAK_CLOTH_TENS: u32 = 129u; // raw unaveraged nodal peak cloth tension (f32 bits)
+const ST_PEAK_SEAM_TENS: u32 = 130u;  // raw unaveraged single-stitch peak seam tension (f32 bits)
+const ST_PEAK_CLOTH_UTIL: u32 = 131u; // raw unaveraged nodal peak cloth utilization (f32 bits)
+
+struct SimUniforms {
+    num_verts: u32,
+    num_tris: u32,
+    num_stitches: u32,
+    num_edges: u32,
+
+    num_bends: u32,
+    num_weld_groups: u32,
+    num_base_stab: u32,
+    num_chamber_tris: u32,
+
+    num_seam_edges: u32,
+    num_weight_bindings: u32,
+    max_hash_entries: u32,
+    max_contacts: u32,
+
+    dt: f32,
+    dt_sq: f32,
+    inv_dt_sq: f32,
+    inv_dt_damp: f32,
+
+    inv_mass_scale: f32,
+    inv_e_warp: f32,
+    inv_e_weft: f32,
+    inv_e_warp_comp: f32,
+
+    inv_e_weft_comp: f32,
+    inv_g_bias: f32,
+    inv_g_lock: f32,
+    sin_lock: f32,
+
+    seam_alpha: f32,
+    max_seam_gap: f32,
+    bend_alpha: f32,
+    rayleigh_beta: f32,
+
+    floor_y: f32,
+    d_contact: f32,
+    contact_cell: f32,
+    max_step_disp: f32,
+
+    max_speed: f32,
+    weld_tol_sq: f32,
+    press_plate_load_n: f32,
+    plate_mass_eff: f32,
+
+    // flags bitmask:
+    // bit 0: use_ortho
+    // bit 1: floor_enabled
+    // bit 2: press_plate_enabled
+    // bit 3: stabilize_base
+    // bit 4: show_seams
+    flags: u32,
+    color_mode: u32, // 0 = Chamber, 1 = Strain, 2 = Tension
+    highlighted_seam_idx: i32, // -1 if none
+    contact_friction: f32, // Fabric-on-fabric Coulomb friction coefficient mu
+
+    high_strain: f32,
+    cloth_break: f32,
+    seam_break: f32,
+    ext_load_scale: f32,
+
+    // Effective chamber pressures (Pa) for chamber IDs 0..31 (packed as 8 vec4<f32>)
+    p_table: array<vec4<f32>, 8>,
+    // Chamber RGB colors for chamber IDs 0..31
+    ch_colors: array<vec4<f32>, 32>,
+};
+
+struct DispatchArg {
+    start: u32,
+    count: u32,
+    flags: u32, // bit 0: reset_lambdas / is_last_substep / reverse
+    extra: u32,
+};
+
+struct WovenTriGpu {
+    i0: u32,
+    i1: u32,
+    i2: u32,
+    inv_area: f32,
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    area: f32,
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    mat: u32,
+};
+
+// Per-material ratios relative to the project material (index 0), J-curve and strengths
+struct MatGpu {
+    k_warp: f32,
+    k_weft: f32,
+    k_bias: f32,
+    k_lock: f32,
+    sin_lock: f32,
+    warp_crimp: f32,
+    weft_crimp: f32,
+    toe: f32,
+    s_warp: f32,
+    s_weft: f32,
+    _p0: f32,
+    _p1: f32,
+};
+
+struct TriLambdaGpu {
+    lam_u: f32,
+    comp_u: f32,
+    lam_v: f32,
+    comp_v: f32,
+    lam_s: f32,
+    lock_s: f32,
+    tri_tension: f32,
+    tri_strain: f32,
+    tri_util: f32,
+    _u0: f32,
+    _u1: f32,
+    _u2: f32,
+};
+
+struct StitchGpu {
+    v_a: u32,
+    v_b: u32,
+    spacing_m: f32,
+    lambda: f32,
+    tension_n_per_cm: f32,
+    stiffness_scale: f32,
+    node_a: u32,
+    node_b: u32,
+    k_stitch: f32,
+    slip_gap_m: f32,
+    _p0: f32,
+    _p1: f32,
+};
+
+struct EdgeGpu {
+    v0: u32,
+    v1: u32,
+    rest_len_m: f32,
+    stiffness: f32,
+    lambda: f32,
+    comp_lambda: f32,
+    tension_n_per_cm: f32,
+    _pad: f32,
+};
+
+struct BendGpu {
+    e0: u32,
+    e1: u32,
+    opp0: u32,
+    opp1: u32,
+    rest_angle: f32,
+    geom_weight: f32,
+    e0_b: u32,
+    e1_b: u32,
+};
+
+struct LiveGasGpu {
+    p_gauge_pa: f32,
+    air_mass_kg: f32,
+    temp_k: f32,
+    last_vol_m3: f32,
+    flow_accum_kg: f32,
+    spool_pos: f32,
+    _p1: f32,
+    _p2: f32,
+};
+
+struct GasCtrlGpu {
+    p_regulated_pa: f32,
+    init_air_mass_kg: f32,
+    init_temp_k: f32,
+    init_last_vol_m3: f32,
+    orifice_diam_m: f32,
+    hose_diam_m: f32,
+    hose_len_m: f32,
+    p_res_abs_pa: f32,
+    p_cap_pa: f32,
+    vol_slot: u32, // 0..31 if chamber has volume surface, 0xFFFFFFFF otherwise
+    valve_dir: i32, // 0 = closed, +1 = inflate, -1 = vent
+    flags: u32, // bit 0: sealed_active, bit 1: force_init_from_cpu
+    leak_diam_m: f32,
+    surface_area_m2: f32,
+    valve_open_frac: f32,
+    _gpad: f32,
+};
+
+struct BaseStabGpu {
+    tx: f32,
+    ty: f32,
+    tz: f32,
+    vert_idx: u32,
+};
+
+struct TriContactGeomGpu {
+    i0: u32,
+    i1: u32,
+    i2: u32,
+    _pad0: u32,
+    cin: i32,
+    cout: i32,
+    piece_idx: i32,
+    _pad1: i32,
+};
+
+struct EdgeContactGeomGpu {
+    v0: u32,
+    v1: u32,
+    wg0: u32,
+    wg1: u32,
+    u0: f32,
+    rv0: f32,
+    u1: f32,
+    rv1: f32,
+    piece_idx: i32,
+    is_internal: i32,
+    _p1: i32,
+    _p2: i32,
+};
+
+struct ContactHitGpu {
+    v0: u32,
+    v1: u32,
+    v2: u32,
+    v3: u32,
+    w0: f32,
+    w1: f32,
+    w2: f32,
+    w3: f32,
+    snx: f32,
+    sny: f32,
+    snz: f32,
+    d_target: f32,
+};
+
+struct RenderVertexGpu {
+    px: f32,
+    py: f32,
+    pz: f32,
+    nx: f32,
+    ny: f32,
+    nz: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    _pad: f32,
+};
+
+struct SeamEdgeMetaGpu {
+    v0: u32,
+    v1: u32,
+    stitch0: u32,
+    stitch1: u32,
+    seam_idx: u32,
+    r: f32,
+    g: f32,
+    b: f32,
+};
+
+struct LineVertexGpu {
+    px: f32,
+    py: f32,
+    pz: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+};
+
+struct WeightBindGpu {
+    weight_slot: u32,
+    vert_idx: u32,
+    wt: f32,
+    _pad: f32,
+};
+
+fn get_chamber_pressure(u: SimUniforms, cid: i32) -> f32 {
+    if (cid < 0 || cid >= 32) {
+        return 0.0;
+    }
+    let idx = u32(cid);
+    let vec_idx = idx >> 2u;
+    let lane = idx & 3u;
+    let v = u.p_table[vec_idx];
+    if (lane == 0u) { return v.x; }
+    if (lane == 1u) { return v.y; }
+    if (lane == 2u) { return v.z; }
+    return v.w;
+}
+
+fn hash_cell(ix: i32, iy: i32, iz: i32) -> u32 {
+    let h = (bitcast<u32>(ix) * 73856093u) ^ (bitcast<u32>(iy) * 19349663u) ^ (bitcast<u32>(iz) * 83492791u);
+    return h & HASH_MASK;
+}
+
+fn poly5(x: f32, c0: f32, c1: f32, c2: f32, c3: f32, c4: f32, c5: f32) -> f32 {
+    return clamp((((((c5 * x + c4) * x + c3) * x + c2) * x + c1) * x + c0), 0.0, 1.0);
+}
+
+fn scalar_to_rgb_cmap(t_in: f32, cmap: u32) -> vec3<f32> {
+    let x = clamp(t_in, 0.0, 1.0);
+    if (cmap == 1u) {
+        // Viridis (matches src/ui/colormap.rs)
+        return vec3<f32>(
+            poly5(x, 0.277727327, 0.105093043, -0.330861829, -4.634230499, 6.228269936, -0.663042900),
+            poly5(x, 0.005407345, 1.404613530, 0.214847559, -5.799100973, 14.179933367, -9.092849907),
+            poly5(x, 0.334099805, 1.384590163, 0.095095163, -19.332440956, 56.690552601, -39.000596776)
+        );
+    } else if (cmap == 2u) {
+        // Cividis (matches src/ui/colormap.rs)
+        return vec3<f32>(
+            poly5(x, -0.025216, 0.562135, 0.996401, -0.822959, 0.514231, -0.231438),
+            poly5(x, 0.130417, 0.654032, 0.123027, 0.014933, 0.020964, -0.024189),
+            poly5(x, 0.305525, 0.946529, -2.999935, 4.101146, -2.536434, 0.422757)
+        );
+    }
+    // Default (0): Turbo (matches src/ui/colormap.rs)
+    return vec3<f32>(
+        poly5(x, 0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943),
+        poly5(x, 0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604),
+        poly5(x, 0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973)
+    );
+}
+
+fn closest_point_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> array<vec3<f32>, 2> {
+    // Returns [closest_point, vec3(u, v, w)]
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) {
+        return array<vec3<f32>, 2>(a, vec3<f32>(1.0, 0.0, 0.0));
+    }
+    let bp = p - b;
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) {
+        return array<vec3<f32>, 2>(b, vec3<f32>(0.0, 1.0, 0.0));
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+        let v = d1 / (d1 - d3);
+        return array<vec3<f32>, 2>(a + v * ab, vec3<f32>(1.0 - v, v, 0.0));
+    }
+    let cp = p - c;
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) {
+        return array<vec3<f32>, 2>(c, vec3<f32>(0.0, 0.0, 1.0));
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+        let w = d2 / (d2 - d6);
+        return array<vec3<f32>, 2>(a + w * ac, vec3<f32>(1.0 - w, 0.0, w));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return array<vec3<f32>, 2>(b + w * (c - b), vec3<f32>(0.0, 1.0 - w, w));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    let u = 1.0 - v - w;
+    return array<vec3<f32>, 2>(a + ab * v + ac * w, vec3<f32>(u, v, w));
+}
+
+struct SegSegRes {
+    s: f32,
+    r: f32,
+    ca: vec3<f32>,
+    cb: vec3<f32>,
+};
+
+fn closest_points_segments(p0: vec3<f32>, p1: vec3<f32>, q0: vec3<f32>, q1: vec3<f32>) -> SegSegRes {
+    let d1 = p1 - p0;
+    let d2 = q1 - q0;
+    let r_vec = p0 - q0;
+    let a = dot(d1, d1);
+    let e = dot(d2, d2);
+    let f = dot(d2, r_vec);
+    var s = 0.0;
+    var t = 0.0;
+    if (a <= 1e-12 && e <= 1e-12) {
+        s = 0.0;
+        t = 0.0;
+    } else if (a <= 1e-12) {
+        s = 0.0;
+        t = clamp(f / e, 0.0, 1.0);
+    } else {
+        let c = dot(d1, r_vec);
+        if (e <= 1e-12) {
+            t = 0.0;
+            s = clamp(-c / a, 0.0, 1.0);
+        } else {
+            let b = dot(d1, d2);
+            let denom = a * e - b * b;
+            if (denom > 1e-12) {
+                s = clamp((b * f - c * e) / denom, 0.0, 1.0);
+            } else {
+                s = 0.0;
+            }
+            t = (b * s + f) / e;
+            if (t < 0.0) {
+                t = 0.0;
+                s = clamp(-c / a, 0.0, 1.0);
+            } else if (t > 1.0) {
+                t = 1.0;
+                s = clamp((b - c) / a, 0.0, 1.0);
+            }
+        }
+    }
+    return SegSegRes(s, t, p0 + d1 * s, q0 + d2 * t);
+}
+
+fn dist_sq_point_tri_2d(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
+    let res = closest_point_on_triangle(
+        vec3<f32>(p, 0.0),
+        vec3<f32>(a, 0.0),
+        vec3<f32>(b, 0.0),
+        vec3<f32>(c, 0.0),
+    );
+    let d = vec3<f32>(p, 0.0) - res[0];
+    return dot(d, d);
+}
+
+fn dist_sq_seg_seg_2d(p0: vec2<f32>, p1: vec2<f32>, q0: vec2<f32>, q1: vec2<f32>) -> f32 {
+    let res = closest_points_segments(
+        vec3<f32>(p0, 0.0),
+        vec3<f32>(p1, 0.0),
+        vec3<f32>(q0, 0.0),
+        vec3<f32>(q1, 0.0),
+    );
+    let d = res.ca - res.cb;
+    return dot(d, d);
+}
+
+fn eval_cubic(c0: f32, c1: f32, c2: f32, c3: f32, t: f32) -> f32 {
+    return ((c3 * t + c2) * t + c1) * t + c0;
+}
+
+struct CubicRoots {
+    r: vec3<f32>,
+    n: u32,
+};
+
+fn cubic_roots_01(c0: f32, c1: f32, c2: f32, c3: f32) -> CubicRoots {
+    let scale = max(max(abs(c0), abs(c1)), max(abs(c2), abs(c3)));
+    if (scale < 1e-18) {
+        return CubicRoots(vec3<f32>(0.0), 0u);
+    }
+    var pts = array<f32, 4>(0.0, 0.0, 0.0, 1.0);
+    var n_pts = 1u;
+    let a = 3.0 * c3;
+    let b = 2.0 * c2;
+    let c = c1;
+    if (abs(a) > 1e-6 * scale) {
+        let disc = b * b - 4.0 * a * c;
+        if (disc > 0.0) {
+            let sd = sqrt(disc);
+            let inv_2a = 0.5 / a;
+            var r1 = (-b - sd) * inv_2a;
+            var r2 = (-b + sd) * inv_2a;
+            if (r1 > r2) {
+                let tmp = r1;
+                r1 = r2;
+                r2 = tmp;
+            }
+            if (r1 > 1e-5 && r1 < 1.0 - 1e-5) {
+                pts[n_pts] = r1;
+                n_pts = n_pts + 1u;
+            }
+            if (r2 > 1e-5 && r2 < 1.0 - 1e-5 && (n_pts == 1u || r2 > pts[n_pts - 1u] + 1e-5)) {
+                pts[n_pts] = r2;
+                n_pts = n_pts + 1u;
+            }
+        }
+    } else if (abs(b) > 1e-6 * scale) {
+        let r = -c / b;
+        if (r > 1e-5 && r < 1.0 - 1e-5) {
+            pts[n_pts] = r;
+            n_pts = n_pts + 1u;
+        }
+    }
+    pts[n_pts] = 1.0;
+    n_pts = n_pts + 1u;
+
+    var roots = array<f32, 3>(0.0, 0.0, 0.0);
+    var n_roots = 0u;
+    for (var seg = 0u; seg < n_pts - 1u; seg = seg + 1u) {
+        var lo = pts[seg];
+        var hi = pts[seg + 1u];
+        var flo = eval_cubic(c0, c1, c2, c3, lo);
+        let fhi = eval_cubic(c0, c1, c2, c3, hi);
+        if (abs(flo) <= 1e-12 * scale) {
+            if (n_roots == 0u || abs(lo - roots[n_roots - 1u]) > 1e-4) {
+                if (n_roots < 3u) {
+                    roots[n_roots] = lo;
+                    n_roots = n_roots + 1u;
+                }
+            }
+            continue;
+        }
+        if ((flo > 0.0 && fhi > 0.0) || (flo < 0.0 && fhi < 0.0)) {
+            continue;
+        }
+        for (var it = 0u; it < 14u; it = it + 1u) {
+            let mid = 0.5 * (lo + hi);
+            let fmid = eval_cubic(c0, c1, c2, c3, mid);
+            if ((flo > 0.0 && fmid > 0.0) || (flo < 0.0 && fmid < 0.0)) {
+                lo = mid;
+                flo = fmid;
+            } else {
+                hi = mid;
+            }
+        }
+        let r = 0.5 * (lo + hi);
+        if (n_roots == 0u || abs(r - roots[n_roots - 1u]) > 1e-4) {
+            if (n_roots < 3u) {
+                roots[n_roots] = r;
+                n_roots = n_roots + 1u;
+            }
+        }
+    }
+    return CubicRoots(vec3<f32>(roots[0], roots[1], roots[2]), n_roots);
+}
+
+struct CcdVtRes {
+    hit: bool,
+    bary: vec3<f32>,
+    sn: vec3<f32>,
+};
+
+fn vt_ccd_crossing(
+    p0: vec3<f32>, p1: vec3<f32>,
+    a0: vec3<f32>, a1: vec3<f32>,
+    b0: vec3<f32>, b1: vec3<f32>,
+    c0: vec3<f32>, c1: vec3<f32>,
+    tol: f32,
+) -> CcdVtRes {
+    let vp = p1 - p0;
+    let va = a1 - a0;
+    let vb = b1 - b0;
+    let vc = c1 - c0;
+
+    let x0 = p0 - a0;
+    let xv = vp - va;
+    let e10 = b0 - a0;
+    let e1v = vb - va;
+    let e20 = c0 - a0;
+    let e2v = vc - va;
+
+    let n0 = cross(e10, e20);
+    let n1 = cross(e10, e2v) + cross(e1v, e20);
+    let n2 = cross(e1v, e2v);
+
+    let k0 = dot(x0, n0);
+    let k1 = dot(x0, n1) + dot(xv, n0);
+    let k2 = dot(x0, n2) + dot(xv, n1);
+    let k3 = dot(xv, n2);
+
+    let cr = cubic_roots_01(k0, k1, k2, k3);
+    let tol_sq = tol * tol;
+    for (var ri = 0u; ri < cr.n; ri = ri + 1u) {
+        let t = select(select(cr.r.x, cr.r.y, ri == 1u), cr.r.z, ri == 2u);
+        let pt = mix(p0, p1, t);
+        let at = mix(a0, a1, t);
+        let bt = mix(b0, b1, t);
+        let ct = mix(c0, c1, t);
+        let cp_res = closest_point_on_triangle(pt, at, bt, ct);
+        let diff = pt - cp_res[0];
+        if (dot(diff, diff) <= tol_sq) {
+            let nt_raw = cross(bt - at, ct - at);
+            let nt_len = length(nt_raw);
+            if (nt_len < 1e-9) { continue; }
+            let nt = nt_raw / nt_len;
+            let bary = cp_res[1];
+            let v_tri = bary.x * va + bary.y * vb + bary.z * vc;
+            let v_dot = dot(vp - v_tri, nt);
+            var side = 0.0;
+            if (abs(v_dot) > 1e-8) {
+                side = select(-1.0, 1.0, v_dot < 0.0);
+            } else if (abs(k0) > 1e-12) {
+                side = select(-1.0, 1.0, k0 > 0.0);
+            } else {
+                continue;
+            }
+            let sn_t = nt * side;
+            let n1_raw = cross(b1 - a1, c1 - a1);
+            let n1_len = length(n1_raw);
+            var sn = sn_t;
+            if (n1_len > 1e-9) {
+                let n1_u = n1_raw / n1_len;
+                sn = select(-n1_u, n1_u, dot(n1_u, sn_t) >= 0.0);
+            }
+            return CcdVtRes(true, bary, sn);
+        }
+    }
+    return CcdVtRes(false, vec3<f32>(0.0), vec3<f32>(0.0));
+}
+
+struct CcdEeRes {
+    hit: bool,
+    s: f32,
+    r: f32,
+    sn: vec3<f32>,
+};
+
+fn ee_ccd_crossing(
+    p0_0: vec3<f32>, p0_1: vec3<f32>,
+    p1_0: vec3<f32>, p1_1: vec3<f32>,
+    q0_0: vec3<f32>, q0_1: vec3<f32>,
+    q1_0: vec3<f32>, q1_1: vec3<f32>,
+    tol: f32,
+) -> CcdEeRes {
+    let vp0 = p0_1 - p0_0;
+    let vp1 = p1_1 - p1_0;
+    let vq0 = q0_1 - q0_0;
+    let vq1 = q1_1 - q1_0;
+
+    let x0 = p0_0 - q0_0;
+    let xv = vp0 - vq0;
+    let e10 = p1_0 - p0_0;
+    let e1v = vp1 - vp0;
+    let e20 = q1_0 - q0_0;
+    let e2v = vq1 - vq0;
+
+    let n0 = cross(e10, e20);
+    let n1 = cross(e10, e2v) + cross(e1v, e20);
+    let n2 = cross(e1v, e2v);
+
+    let k0 = dot(x0, n0);
+    let k1 = dot(x0, n1) + dot(xv, n0);
+    let k2 = dot(x0, n2) + dot(xv, n1);
+    let k3 = dot(xv, n2);
+
+    let cr = cubic_roots_01(k0, k1, k2, k3);
+    let tol_sq = tol * tol;
+    for (var ri = 0u; ri < cr.n; ri = ri + 1u) {
+        let t = select(select(cr.r.x, cr.r.y, ri == 1u), cr.r.z, ri == 2u);
+        let pa = mix(p0_0, p0_1, t);
+        let pb = mix(p1_0, p1_1, t);
+        let qa = mix(q0_0, q0_1, t);
+        let qb = mix(q1_0, q1_1, t);
+        let ss = closest_points_segments(pa, pb, qa, qb);
+        let diff = ss.ca - ss.cb;
+        if (dot(diff, diff) <= tol_sq) {
+            let v_a = (1.0 - ss.s) * vp0 + ss.s * vp1;
+            let v_b = (1.0 - ss.r) * vq0 + ss.r * vq1;
+            let v_rel = v_a - v_b;
+            let nt_raw = cross(pb - pa, qb - qa);
+            let nt_len = length(nt_raw);
+            var sn = vec3<f32>(0.0);
+            if (nt_len > 1e-8) {
+                let nt = nt_raw / nt_len;
+                let v_dot = dot(v_rel, nt);
+                if (abs(v_dot) > 1e-8) {
+                    sn = nt * select(-1.0, 1.0, v_dot < 0.0);
+                } else if (abs(k0) > 1e-12) {
+                    sn = nt * select(-1.0, 1.0, k0 > 0.0);
+                } else {
+                    continue;
+                }
+            } else {
+                let vr_len = length(v_rel);
+                if (vr_len > 1e-8) {
+                    sn = -v_rel / vr_len;
+                } else {
+                    continue;
+                }
+            }
+            return CcdEeRes(true, ss.s, ss.r, sn);
+        }
+    }
+    return CcdEeRes(false, 0.0, 0.0, vec3<f32>(0.0));
+}
+
+// ============================================================================
+// GROUP 1: Shared Dynamic Dispatch Argument
+// ============================================================================
+@group(1) @binding(0) var<uniform> d_arg: DispatchArg;
+
+// ============================================================================
+// PASS 1A: Copy & Seam-Weld Pressure Positions
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_weld: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_weld: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> ppos_rw_weld: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> weld_groups_buf: array<u32>;
+
+@compute @workgroup_size(64)
+fn copy_pressure_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_weld.num_verts) { return; }
+    ppos_rw_weld[i] = pos_r_weld[i];
+}
+
+@compute @workgroup_size(64)
+fn weld_pressure_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let g = gid.x;
+    if (g >= u_weld.num_weld_groups) { return; }
+    let off_base = u_weld.num_weld_groups + 1u;
+    let s = weld_groups_buf[g];
+    let e = weld_groups_buf[g + 1u];
+    let cnt = e - s;
+    if (cnt < 2u) { return; }
+    var mean = vec3<f32>(0.0);
+    for (var k = s; k < e; k = k + 1u) {
+        let vi = weld_groups_buf[off_base + k];
+        mean = mean + pos_r_weld[vi].xyz;
+    }
+    mean = mean / f32(cnt);
+    for (var k = s; k < e; k = k + 1u) {
+        let vi = weld_groups_buf[off_base + k];
+        let d = pos_r_weld[vi].xyz - mean;
+        if (dot(d, d) > u_weld.weld_tol_sq) {
+            return;
+        }
+    }
+    for (var k = s; k < e; k = k + 1u) {
+        let vi = weld_groups_buf[off_base + k];
+        ppos_rw_weld[vi] = vec4<f32>(mean, pos_r_weld[vi].w);
+    }
+}
+
+// ============================================================================
+// PASS 1B: Per-Triangle Pressure Forces + Fused Normal-Aligned Aerodynamic Drag
+// (6 storage buffers <= 7)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_ptri: SimUniforms;
+@group(0) @binding(1) var<storage, read> ppos_r_ptri: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> tri_woven_r_ptri: array<WovenTriGpu>;
+@group(0) @binding(3) var<storage, read> tri_meta_r_ptri: array<vec4<i32>>;
+@group(0) @binding(4) var<storage, read_write> tri_aux_rw_ptri: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> vel_r_ptri: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> live_gas_r_ptri: array<LiveGasGpu>;
+
+@compute @workgroup_size(64)
+fn compute_pressure_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let t = gid.x;
+    if (t >= u_ptri.num_tris) { return; }
+    let tmeta = tri_meta_r_ptri[t];
+    var p_in = 0.0;
+    if (tmeta.x >= 0 && tmeta.x < 32) {
+        p_in = live_gas_r_ptri[u32(tmeta.x)].p_gauge_pa;
+    }
+    var p_out = 0.0;
+    if (tmeta.y >= 0 && tmeta.y < 32) {
+        p_out = live_gas_r_ptri[u32(tmeta.y)].p_gauge_pa;
+    }
+    var net_p = p_in - p_out;
+    let wt = tri_woven_r_ptri[t];
+    let p0_4 = ppos_r_ptri[wt.i0];
+    let p1_4 = ppos_r_ptri[wt.i1];
+    let p2_4 = ppos_r_ptri[wt.i2];
+    // Hydrostatic internal gas weight & ambient air displacement buoyancy under gravity (flag bit 5)
+    if ((u_ptri.flags & 32u) != 0u && u_ptri.ext_load_scale > 0.0) {
+        let rho_atm = GAS_P_ATM / (GAS_R_AIR * GAS_T_AIR);
+        var rho_in = rho_atm;
+        if (tmeta.x >= 0 && tmeta.x < 32) {
+            let ti = max(live_gas_r_ptri[u32(tmeta.x)].temp_k, 100.0);
+            rho_in = max(p_in + GAS_P_ATM, GAS_P_ATM * 0.05) / (GAS_R_AIR * ti);
+        }
+        var rho_out = rho_atm;
+        if (tmeta.y >= 0 && tmeta.y < 32) {
+            let to = max(live_gas_r_ptri[u32(tmeta.y)].temp_k, 100.0);
+            rho_out = max(p_out + GAS_P_ATM, GAS_P_ATM * 0.05) / (GAS_R_AIR * to);
+        }
+        let y_tri = (p0_4.y + p1_4.y + p2_4.y) * (1.0 / 3.0) - u_ptri.floor_y;
+        net_p = net_p - (rho_in - rho_out) * 9.81 * u_ptri.ext_load_scale * y_tri;
+    }
+    let cvec = cross(p1_4.xyz - p0_4.xyz, p2_4.xyz - p0_4.xyz);
+    var f = cvec * (net_p / 6.0);
+
+    // Fused quadratic normal-aligned aerodynamic drag + light tangential skin friction
+    let twice_area_sq = dot(cvec, cvec);
+    if (twice_area_sq > 1e-14) {
+        let vc = (vel_r_ptri[wt.i0].xyz + vel_r_ptri[wt.i1].xyz + vel_r_ptri[wt.i2].xyz) * (1.0 / 3.0);
+        if (dot(vc, vc) > 1e-10) {
+            let twice_area = sqrt(twice_area_sq);
+            let n = cvec / twice_area;
+            let area = 0.5 * twice_area;
+            let vn = dot(vc, n);
+            let vt = vc - vn * n;
+            let vt_len = length(vt);
+
+            let im_avg = ((p0_4.w + p1_4.w + p2_4.w) * (1.0 / 3.0)) * u_ptri.inv_mass_scale;
+            let max_dv_over_dt = select(0.0, 0.35 / (im_avg * u_ptri.dt), im_avg > 1e-10);
+            let raw_fn_v = (0.77056 * area * abs(vn) * vn) * (1.0 / 3.0);
+            let fn_lim = max_dv_over_dt * abs(vn);
+            let fn_v = clamp(raw_fn_v, -fn_lim, fn_lim);
+
+            let raw_ft_scale = (0.012 * area * vt_len) * (1.0 / 3.0);
+            let ft_scale = min(raw_ft_scale, max_dv_over_dt * 0.25);
+
+            f = f - (fn_v * n + ft_scale * vt);
+        }
+    }
+    tri_aux_rw_ptri[t] = vec4<f32>(f, wt.area);
+}
+
+// ============================================================================
+// PASS 2: Gather Pressure + Gravity + Weights & Symplectic Euler Prediction
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_euler: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_euler: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> prev_pos_rw_euler: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> vel_r_euler: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> tri_aux_r_euler: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> vert_tri_csr_euler: array<u32>;
+
+@compute @workgroup_size(64)
+fn euler_predict(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_euler.num_verts) { return; }
+    let off_base = u_euler.num_verts + 1u;
+    let s = vert_tri_csr_euler[i];
+    let e = vert_tri_csr_euler[i + 1u];
+    var f = vec3<f32>(0.0);
+    for (var k = s; k < e; k = k + 1u) {
+        let t = vert_tri_csr_euler[off_base + k];
+        f = f + tri_aux_r_euler[t].xyz;
+    }
+    let v4 = vel_r_euler[i];
+    f.y = f.y + v4.w * u_euler.ext_load_scale; // gravity + mounted payload weights (ramped during startup inflation)
+
+    let p4 = pos_rw_euler[i];
+    let prev_area = prev_pos_rw_euler[i].w;
+    prev_pos_rw_euler[i] = vec4<f32>(p4.xyz, prev_area);
+
+    let im = p4.w * u_euler.inv_mass_scale;
+    var disp = (v4.xyz + f * (im * u_euler.dt)) * u_euler.dt;
+    let len_sq = dot(disp, disp);
+    let max_d = u_euler.max_step_disp;
+    if (len_sq > max_d * max_d) {
+        disp = disp * (max_d * inverseSqrt(len_sq));
+    }
+    pos_rw_euler[i] = vec4<f32>(p4.xyz + disp, p4.w);
+}
+
+// ============================================================================
+// PASS 3A: Seam Stitches (Graph-Colored Gauss-Seidel XPBD)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_st: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_st: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> stitches_rw: array<StitchGpu>;
+@group(0) @binding(3) var<storage, read> color_order_st: array<u32>;
+@group(0) @binding(4) var<storage, read_write> seam_f_accum_st: array<atomic<i32>>;
+
+const SEAM_FORCE_FIXED_SCALE: f32 = 1000.0; // mN precision, +/- 2.14e6 N range
+
+@compute @workgroup_size(64)
+fn reset_stitches(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let s = gid.x;
+    if (s >= u_st.num_stitches) { return; }
+    stitches_rw[s].lambda = 0.0;
+}
+
+@compute @workgroup_size(64)
+fn project_stitches(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    let s = color_order_st[d_arg.start + local_idx];
+    var st = stitches_rw[s];
+    let pa4 = pos_rw_st[st.v_a];
+    let pb4 = pos_rw_st[st.v_b];
+    let d = pb4.xyz - pa4.xyz;
+    let dist = length(d);
+    if (dist < 1e-9) { return; }
+    let wa = pa4.w * u_st.inv_mass_scale;
+    let wb = pb4.w * u_st.inv_mass_scale;
+    let eff_dist = min(dist, u_st.max_seam_gap);
+    let k_st = max(st.k_stitch, 1.0);
+    let alpha_lin = u_st.inv_dt_sq / k_st;
+    let inv_slip = 1.0 / 0.15;
+    var c_eff = eff_dist;
+    var eff_alpha = alpha_lin;
+    if (st.slip_gap_m > 0.0 && eff_dist > st.slip_gap_m) {
+        c_eff = eff_dist + (inv_slip - 1.0) * st.slip_gap_m;
+        eff_alpha = alpha_lin * inv_slip;
+    }
+    let dl = (-c_eff - eff_alpha * st.lambda) / (wa + wb + eff_alpha);
+    st.lambda = st.lambda + dl;
+    stitches_rw[s].lambda = st.lambda;
+    let corr = -dl / dist;
+    let cvec = d * corr;
+    pos_rw_st[st.v_a] = vec4<f32>(pa4.xyz + cvec * wa, pa4.w);
+    pos_rw_st[st.v_b] = vec4<f32>(pb4.xyz - cvec * wb, pb4.w);
+}
+
+@compute @workgroup_size(64)
+fn clear_seam_force_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let n_slots = arrayLength(&seam_f_accum_st) / 4u;
+    if (i >= n_slots) { return; }
+    let b = i * 4u;
+    atomicStore(&seam_f_accum_st[b], 0);
+    atomicStore(&seam_f_accum_st[b + 1u], 0);
+    atomicStore(&seam_f_accum_st[b + 2u], 0);
+    atomicStore(&seam_f_accum_st[b + 3u], 0);
+}
+
+@compute @workgroup_size(64)
+fn accum_multiway_seam_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let s = gid.x;
+    if (s >= u_st.num_stitches) { return; }
+    let st = stitches_rw[s];
+    if (st.stiffness_scale >= 0.99) { return; }
+    let pa = pos_rw_st[st.v_a].xyz;
+    let pb = pos_rw_st[st.v_b].xyz;
+    let d = pb - pa;
+    let dist = length(d);
+    if (dist < 1e-9) { return; }
+    let fvec = d * ((-st.lambda * u_st.inv_dt_sq) / dist);
+    let fx = i32(clamp(fvec.x * SEAM_FORCE_FIXED_SCALE, -2e8, 2e8));
+    let fy = i32(clamp(fvec.y * SEAM_FORCE_FIXED_SCALE, -2e8, 2e8));
+    let fz = i32(clamp(fvec.z * SEAM_FORCE_FIXED_SCALE, -2e8, 2e8));
+    let ba = st.node_a * 4u;
+    let bb = st.node_b * 4u;
+    atomicAdd(&seam_f_accum_st[ba], fx);
+    atomicAdd(&seam_f_accum_st[ba + 1u], fy);
+    atomicAdd(&seam_f_accum_st[ba + 2u], fz);
+    atomicAdd(&seam_f_accum_st[bb], -fx);
+    atomicAdd(&seam_f_accum_st[bb + 1u], -fy);
+    atomicAdd(&seam_f_accum_st[bb + 2u], -fz);
+}
+
+@compute @workgroup_size(64)
+fn update_stitch_tensions(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let s = gid.x;
+    if (s >= u_st.num_stitches) { return; }
+    let st = stitches_rw[s];
+    var f_n = abs(st.lambda) * u_st.inv_dt_sq;
+    if (st.stiffness_scale < 0.99) {
+        let ba = st.node_a * 4u;
+        let bb = st.node_b * 4u;
+        let fa = vec3<f32>(
+            f32(atomicLoad(&seam_f_accum_st[ba])),
+            f32(atomicLoad(&seam_f_accum_st[ba + 1u])),
+            f32(atomicLoad(&seam_f_accum_st[ba + 2u])),
+        ) / SEAM_FORCE_FIXED_SCALE;
+        let fb = vec3<f32>(
+            f32(atomicLoad(&seam_f_accum_st[bb])),
+            f32(atomicLoad(&seam_f_accum_st[bb + 1u])),
+            f32(atomicLoad(&seam_f_accum_st[bb + 2u])),
+        ) / SEAM_FORCE_FIXED_SCALE;
+        f_n = max(length(fa), length(fb));
+    }
+    let n_per_cm = f_n / max(st.spacing_m * 100.0, 0.1);
+    stitches_rw[s].tension_n_per_cm = st.tension_n_per_cm * 0.75 + n_per_cm * 0.25;
+}
+
+// ============================================================================
+// PASS 3B: Woven Orthotropic Continuum Triangles (Graph-Colored Gauss-Seidel)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_wv: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_wv: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> tri_woven_r_wv: array<WovenTriGpu>;
+@group(0) @binding(3) var<storage, read_write> tri_lam_rw_wv: array<TriLambdaGpu>;
+@group(0) @binding(4) var<storage, read> color_order_wv: array<u32>;
+@group(0) @binding(5) var<storage, read> mats_wv: array<MatGpu>;
+
+// Bilinear J-curve: toe modulus up to the crimp strain, then full modulus with a rest offset
+// so force is continuous at the knee. Returns (constraint, compliance).
+fn jcurve_branch(eps: f32, crimp: f32, toe: f32, inv_e: f32) -> vec2<f32> {
+    if (toe < 1.0 && eps < crimp) {
+        return vec2<f32>(eps, inv_e / toe);
+    }
+    return vec2<f32>(eps - crimp * (1.0 - toe), inv_e);
+}
+
+@compute @workgroup_size(64)
+fn project_woven_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    let t = color_order_wv[d_arg.start + local_idx];
+    let wt = tri_woven_r_wv[t];
+    let reset_lam = (d_arg.flags & 1u) != 0u;
+    var lam = tri_lam_rw_wv[t];
+    if (reset_lam) {
+        lam.lam_u = 0.0;
+        lam.comp_u = 0.0;
+        lam.lam_v = 0.0;
+        lam.comp_v = 0.0;
+        lam.lam_s = 0.0;
+        lam.lock_s = 0.0;
+    }
+    if (wt.inv_area == 0.0) {
+        if (reset_lam) {
+            tri_lam_rw_wv[t] = lam;
+        }
+        return;
+    }
+
+    let p0_4 = pos_rw_wv[wt.i0];
+    let p1_4 = pos_rw_wv[wt.i1];
+    let p2_4 = pos_rw_wv[wt.i2];
+    var p0 = p0_4.xyz;
+    var p1 = p1_4.xyz;
+    var p2 = p2_4.xyz;
+
+    let w0 = p0_4.w * u_wv.inv_mass_scale;
+    let w1 = p1_4.w * u_wv.inv_mass_scale;
+    let w2 = p2_4.w * u_wv.inv_mass_scale;
+
+    let mt = mats_wv[wt.mat];
+    let a0 = wt.a0; let a1 = wt.a1; let a2 = wt.a2;
+    let b0 = wt.b0; let b1 = wt.b1; let b2 = wt.b2;
+    let wa0 = w0 * a0; let wa1 = w1 * a1; let wa2 = w2 * a2;
+    let wb0 = w0 * b0; let wb1 = w1 * b1; let wb2 = w2 * b2;
+
+    // 1. Weft yarn stretch: C_u = ||w_u|| - 1  (relative edges avoid FP32 cancellation!)
+    {
+        let e1 = p1 - p0;
+        let e2 = p2 - p0;
+        let wu = a1 * e1 + a2 * e2;
+        let len_u = length(wu);
+        if (len_u > 1e-7) {
+            let cu = len_u - 1.0;
+            let denom_u = wa0 * a0 + wa1 * a1 + wa2 * a2;
+            var dl = 0.0;
+            if (cu > 0.0 || lam.lam_u < 0.0) {
+                let br = jcurve_branch(cu, mt.weft_crimp, mt.toe, u_wv.inv_e_weft / mt.k_weft);
+                let alpha = br.y * wt.inv_area;
+                let raw = (-br.x - alpha * lam.lam_u) / (denom_u + alpha);
+                let nxt = min(lam.lam_u + raw, 0.0);
+                dl = nxt - lam.lam_u;
+                lam.lam_u = nxt;
+            } else if (cu < 0.0 || lam.comp_u > 0.0) {
+                let alpha = u_wv.inv_e_weft_comp / mt.k_weft * wt.inv_area;
+                let raw = (-cu - alpha * lam.comp_u) / (denom_u + alpha);
+                let nxt = max(lam.comp_u + raw, 0.0);
+                dl = nxt - lam.comp_u;
+                lam.comp_u = nxt;
+            }
+            if (dl != 0.0) {
+                let uvec = wu * (dl / len_u);
+                p0 = p0 + uvec * wa0;
+                p1 = p1 + uvec * wa1;
+                p2 = p2 + uvec * wa2;
+            }
+        }
+    }
+
+    // 2. Warp yarn stretch: C_v = ||w_v|| - 1
+    {
+        let e1 = p1 - p0;
+        let e2 = p2 - p0;
+        let wv = b1 * e1 + b2 * e2;
+        let len_v = length(wv);
+        if (len_v > 1e-7) {
+            let cv = len_v - 1.0;
+            let denom_v = wb0 * b0 + wb1 * b1 + wb2 * b2;
+            var dl = 0.0;
+            if (cv > 0.0 || lam.lam_v < 0.0) {
+                let br = jcurve_branch(cv, mt.warp_crimp, mt.toe, u_wv.inv_e_warp / mt.k_warp);
+                let alpha = br.y * wt.inv_area;
+                let raw = (-br.x - alpha * lam.lam_v) / (denom_v + alpha);
+                let nxt = min(lam.lam_v + raw, 0.0);
+                dl = nxt - lam.lam_v;
+                lam.lam_v = nxt;
+            } else if (cv < 0.0 || lam.comp_v > 0.0) {
+                let alpha = u_wv.inv_e_warp_comp / mt.k_warp * wt.inv_area;
+                let raw = (-cv - alpha * lam.comp_v) / (denom_v + alpha);
+                let nxt = max(lam.comp_v + raw, 0.0);
+                dl = nxt - lam.comp_v;
+                lam.comp_v = nxt;
+            }
+            if (dl != 0.0) {
+                let vvec = wv * (dl / len_v);
+                p0 = p0 + vvec * wb0;
+                p1 = p1 + vvec * wb1;
+                p2 = p2 + vvec * wb2;
+            }
+        }
+    }
+
+    // 3. Diagonal Bias / Trellis Shear + Weave Shear-Locking: C_s = w_u · w_v
+    {
+        let e1 = p1 - p0;
+        let e2 = p2 - p0;
+        let wu = a1 * e1 + a2 * e2;
+        let wv = b1 * e1 + b2 * e2;
+        let cs = dot(wu, wv);
+        let g0 = a0 * wv + b0 * wu;
+        let g1 = a1 * wv + b1 * wu;
+        let g2 = a2 * wv + b2 * wu;
+        let denom_s = w0 * dot(g0, g0) + w1 * dot(g1, g1) + w2 * dot(g2, g2);
+        if (denom_s > 1e-10) {
+            let alpha_s = u_wv.inv_g_bias / mt.k_bias * wt.inv_area;
+            let d_ls = (-cs - alpha_s * lam.lam_s) / (denom_s + alpha_s);
+            lam.lam_s = lam.lam_s + d_ls;
+
+            var d_lock = 0.0;
+            let sl = mt.sin_lock;
+            if (cs > sl || lam.lock_s < 0.0) {
+                let alpha_l = u_wv.inv_g_lock / mt.k_lock * wt.inv_area;
+                let raw = (-(cs - sl) - alpha_l * lam.lock_s) / (denom_s + alpha_l);
+                let nxt = min(lam.lock_s + raw, 0.0);
+                d_lock = nxt - lam.lock_s;
+                lam.lock_s = nxt;
+            } else if (cs < -sl || lam.lock_s > 0.0) {
+                let alpha_l = u_wv.inv_g_lock / mt.k_lock * wt.inv_area;
+                let raw = (-(cs + sl) - alpha_l * lam.lock_s) / (denom_s + alpha_l);
+                let nxt = max(lam.lock_s + raw, 0.0);
+                d_lock = nxt - lam.lock_s;
+                lam.lock_s = nxt;
+            }
+
+            let d_tot = d_ls + d_lock;
+            if (d_tot != 0.0) {
+                p0 = p0 + g0 * (w0 * d_tot);
+                p1 = p1 + g1 * (w1 * d_tot);
+                p2 = p2 + g2 * (w2 * d_tot);
+            }
+        }
+    }
+
+    tri_lam_rw_wv[t] = lam;
+    pos_rw_wv[wt.i0] = vec4<f32>(p0, p0_4.w);
+    pos_rw_wv[wt.i1] = vec4<f32>(p1, p1_4.w);
+    pos_rw_wv[wt.i2] = vec4<f32>(p2, p2_4.w);
+}
+
+// Evaluate triangle strain & exact XPBD Lagrange-multiplier principal tension (N/cm)
+@compute @workgroup_size(64)
+fn eval_tri_strain_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let t = gid.x;
+    if (t >= u_wv.num_tris) { return; }
+    let wt = tri_woven_r_wv[t];
+    let p0 = pos_rw_wv[wt.i0].xyz;
+    let p1 = pos_rw_wv[wt.i1].xyz;
+    let p2 = pos_rw_wv[wt.i2].xyz;
+    let e1 = p1 - p0;
+    let e2 = p2 - p0;
+    let f0 = wt.a1 * e1 + wt.a2 * e2;
+    let f1 = wt.b1 * e1 + wt.b2 * e2;
+    let c00 = dot(f0, f0);
+    let c01 = dot(f0, f1);
+    let c11 = dot(f1, f1);
+    let trace = c00 + c11;
+    let diff = c00 - c11;
+    let disc = sqrt(diff * diff + 4.0 * c01 * c01);
+    let lam_max = max(0.5 * (trace + disc), 0.0);
+    let strain_pct = min(max(sqrt(lam_max) - 1.0, 0.0) * 100.0, 100.0);
+
+    var lam = tri_lam_rw_wv[t];
+    lam.tri_strain = strain_pct;
+    if ((u_wv.flags & 1u) != 0u) {
+        let area = max(wt.area, 1e-10);
+        let inv_a = u_wv.inv_dt_sq / area;
+        let n_u = max(-lam.lam_u, 0.0) * inv_a;
+        let n_v = max(-lam.lam_v, 0.0) * inv_a;
+        let n_s = -(lam.lam_s + lam.lock_s) * inv_a;
+        let half_diff = 0.5 * (n_u - n_v);
+        let n_principal_n_per_cm = (0.5 * (n_u + n_v) + sqrt(half_diff * half_diff + n_s * n_s)) / 100.0;
+        lam.tri_tension = lam.tri_tension * 0.75 + n_principal_n_per_cm * 0.25;
+        let mt = mats_wv[wt.mat];
+        let util = max(max((n_v / 100.0) / mt.s_warp, (n_u / 100.0) / mt.s_weft),
+                       n_principal_n_per_cm / max(mt.s_warp, mt.s_weft));
+        lam.tri_util = lam.tri_util * 0.75 + util * 0.25;
+    } else {
+        // Isotropic fallback: compute principal membrane tension (N/cm) from E_iso * principal strain
+        // so isotropic mode reports real tension & safety factor instead of 0.0 / SF=99.9.
+        let e_iso = select(0.0, u_wv.inv_dt_sq / u_wv.inv_e_warp, u_wv.inv_e_warp > 1e-18);
+        let eps_max = max(sqrt(lam_max) - 1.0, 0.0);
+        let n_principal_n_per_cm = (e_iso * mats_wv[wt.mat].k_warp * eps_max) / 100.0;
+        lam.tri_tension = lam.tri_tension * 0.75 + n_principal_n_per_cm * 0.25;
+        let mt = mats_wv[wt.mat];
+        lam.tri_util = lam.tri_util * 0.75 + n_principal_n_per_cm / min(mt.s_warp, mt.s_weft) * 0.25;
+    }
+    tri_lam_rw_wv[t] = lam;
+}
+
+// ============================================================================
+// PASS 3C: Cloth Edges (Isotropic Fallback) & Rayleigh Edge Damping
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_ed: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_ed: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel_rw_ed: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> edges_rw: array<EdgeGpu>;
+@group(0) @binding(4) var<storage, read> color_order_ed: array<u32>;
+
+@compute @workgroup_size(64)
+fn reset_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let e = gid.x;
+    if (e >= u_ed.num_edges) { return; }
+    edges_rw[e].lambda = 0.0;
+    edges_rw[e].comp_lambda = 0.0;
+}
+
+@compute @workgroup_size(64)
+fn project_cloth_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    let e = color_order_ed[d_arg.start + local_idx];
+    var ed = edges_rw[e];
+    let pa4 = pos_rw_ed[ed.v0];
+    let pb4 = pos_rw_ed[ed.v1];
+    let d = pb4.xyz - pa4.xyz;
+    let dist = length(d);
+    if (dist < 1e-9) { return; }
+    let c = dist - ed.rest_len_m;
+    let wa = pa4.w * u_ed.inv_mass_scale;
+    let wb = pb4.w * u_ed.inv_mass_scale;
+    var dl = 0.0;
+    if (c > 0.0 || ed.lambda < 0.0) {
+        let alpha = 1.0 / (ed.stiffness * u_ed.dt_sq);
+        let raw = (-c - alpha * ed.lambda) / (wa + wb + alpha);
+        let nxt = min(ed.lambda + raw, 0.0);
+        dl = nxt - ed.lambda;
+        ed.lambda = nxt;
+    } else if (c < 0.0 || ed.comp_lambda > 0.0) {
+        let alpha = 1.0 / (ed.stiffness * 0.015 * u_ed.dt_sq);
+        let raw = (-c - alpha * ed.comp_lambda) / (wa + wb + alpha);
+        let nxt = max(ed.comp_lambda + raw, 0.0);
+        dl = nxt - ed.comp_lambda;
+        ed.comp_lambda = nxt;
+    }
+    edges_rw[e] = ed;
+    if (abs(dl) < 1e-13) { return; }
+    let cvec = d * (-dl / dist);
+    pos_rw_ed[ed.v0] = vec4<f32>(pa4.xyz + cvec * wa, pa4.w);
+    pos_rw_ed[ed.v1] = vec4<f32>(pb4.xyz - cvec * wb, pb4.w);
+}
+
+@compute @workgroup_size(64)
+fn apply_rayleigh_damping(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    let e = color_order_ed[d_arg.start + local_idx];
+    let ed = edges_rw[e];
+    let pa4 = pos_rw_ed[ed.v0];
+    let pb4 = pos_rw_ed[ed.v1];
+    let d = pb4.xyz - pa4.xyz;
+    let d_sq = dot(d, d);
+    if (d_sq < 1e-12) { return; }
+    let wa = pa4.w;
+    let wb = pb4.w;
+    let w_sum = wa + wb;
+    if (w_sum < 1e-12) { return; }
+    let va4 = vel_rw_ed[ed.v0];
+    let vb4 = vel_rw_ed[ed.v1];
+    let proj = dot(vb4.xyz - va4.xyz, d) / d_sq;
+    let k = (proj * u_ed.rayleigh_beta) / w_sum;
+    let j = d * k;
+    vel_rw_ed[ed.v0] = vec4<f32>(va4.xyz + j * wa, va4.w);
+    vel_rw_ed[ed.v1] = vec4<f32>(vb4.xyz - j * wb, vb4.w);
+}
+
+@compute @workgroup_size(64)
+fn update_edge_tensions(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let e = gid.x;
+    if (e >= u_ed.num_edges) { return; }
+    let ed = edges_rw[e];
+    let f_n = max(-ed.lambda, 0.0) * u_ed.inv_dt_sq;
+    let n_per_cm = f_n / max(ed.rest_len_m * 100.0, 0.1);
+    edges_rw[e].tension_n_per_cm = ed.tension_n_per_cm * 0.75 + n_per_cm * 0.25;
+}
+
+// ============================================================================
+// PASS 3D: True 4-Vertex XPBD Signed Dihedral Shell Bending (Graph-Colored Gauss-Seidel)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_bd: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_bd: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> bends_r: array<BendGpu>;
+@group(0) @binding(3) var<storage, read> color_order_bd: array<u32>;
+
+@compute @workgroup_size(64)
+fn project_bending_pairs(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count || u_bd.bend_alpha >= 1e29) { return; }
+    let b = color_order_bd[d_arg.start + local_idx];
+    let bp = bends_r[b];
+
+    let seam_e0 = bp.e0_b != bp.e0;
+    let seam_e1 = bp.e1_b != bp.e1;
+
+    let pa0_4 = pos_rw_bd[bp.e0];
+    let pa1_4 = pos_rw_bd[bp.e1];
+    let pb0_4 = select(pa0_4, pos_rw_bd[bp.e0_b], seam_e0);
+    let pb1_4 = select(pa1_4, pos_rw_bd[bp.e1_b], seam_e1);
+    let po0_4 = pos_rw_bd[bp.opp0];
+    let po1_4 = pos_rw_bd[bp.opp1];
+
+    let pe0 = select(pa0_4.xyz, 0.5 * (pa0_4.xyz + pb0_4.xyz), seam_e0);
+    let pe1 = select(pa1_4.xyz, 0.5 * (pa1_4.xyz + pb1_4.xyz), seam_e1);
+    let po0 = po0_4.xyz;
+    let po1 = po1_4.xyz;
+
+    let e = pe1 - pe0;
+    let e_len_sq = dot(e, e);
+    if (e_len_sq < 1e-12) { return; }
+    let e_len = sqrt(e_len_sq);
+    let e_hat = e / e_len;
+
+    let n1_raw = cross(e, po0 - pe0);
+    let n2_raw = cross(po1 - pe0, e);
+    let a1_sq = dot(n1_raw, n1_raw);
+    let a2_sq = dot(n2_raw, n2_raw);
+    if (a1_sq < 1e-14 || a2_sq < 1e-14) { return; }
+    let a1 = sqrt(a1_sq);
+    let a2 = sqrt(a2_sq);
+    let n1 = n1_raw / a1;
+    let n2 = n2_raw / a2;
+
+    let cos_th = clamp(dot(n1, n2), -1.0, 1.0);
+    let sin_th = dot(cross(n2, n1), e_hat);
+    let theta = atan2(sin_th, cos_th);
+    let c = clamp(theta - bp.rest_angle, -0.6, 0.6);
+    if (abs(c) < 1e-5) { return; }
+
+    let inv_e_sq = 1.0 / e_len_sq;
+    let qo0 = n1 * (e_len / a1);
+    let qo1 = n2 * (e_len / a2);
+
+    let c01 = dot(po0 - pe1, e) * inv_e_sq;
+    let c00 = dot(pe0 - po0, e) * inv_e_sq;
+    let c11 = dot(po1 - pe1, e) * inv_e_sq;
+    let c10 = dot(pe0 - po1, e) * inv_e_sq;
+
+    let qe0 = qo0 * c01 + qo1 * c11;
+    let qe1 = qo0 * c00 + qo1 * c10;
+
+    let wa0 = pa0_4.w * u_bd.inv_mass_scale;
+    var we0 = wa0;
+    if (seam_e0) {
+        let wb0 = pb0_4.w * u_bd.inv_mass_scale;
+        let s = wa0 + wb0;
+        we0 = select(0.0, (wa0 * wb0) / s, s > 0.0);
+    }
+    let wa1 = pa1_4.w * u_bd.inv_mass_scale;
+    var we1 = wa1;
+    if (seam_e1) {
+        let wb1 = pb1_4.w * u_bd.inv_mass_scale;
+        let s = wa1 + wb1;
+        we1 = select(0.0, (wa1 * wb1) / s, s > 0.0);
+    }
+    let wo0 = po0_4.w * u_bd.inv_mass_scale;
+    let wo1 = po1_4.w * u_bd.inv_mass_scale;
+
+    let denom = we0 * dot(qe0, qe0) + we1 * dot(qe1, qe1) + wo0 * dot(qo0, qo0) + wo1 * dot(qo1, qo1);
+    let alpha = u_bd.bend_alpha / max(bp.geom_weight, 1e-6);
+    if (denom + alpha < 1e-14) { return; }
+    let lam = -c / (denom + alpha);
+
+    let dx0 = qe0 * (lam * we0);
+    let dx1 = qe1 * (lam * we1);
+    pos_rw_bd[bp.e0] = vec4<f32>(pa0_4.xyz + dx0, pa0_4.w);
+    if (seam_e0) {
+        pos_rw_bd[bp.e0_b] = vec4<f32>(pb0_4.xyz + dx0, pb0_4.w);
+    }
+    pos_rw_bd[bp.e1] = vec4<f32>(pa1_4.xyz + dx1, pa1_4.w);
+    if (seam_e1) {
+        pos_rw_bd[bp.e1_b] = vec4<f32>(pb1_4.xyz + dx1, pb1_4.w);
+    }
+    pos_rw_bd[bp.opp0] = vec4<f32>(po0 + qo0 * (lam * wo0), po0_4.w);
+    pos_rw_bd[bp.opp1] = vec4<f32>(po1 + qo1 * (lam * wo1), po1_4.w);
+}
+
+// ============================================================================
+// PASS 3E & 4: Base Stabilize, Floor, Press Plate, Velocity Update
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_con: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_con: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> prev_pos_r_con: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> vel_rw_con: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> base_stab_r: array<BaseStabGpu>;
+@group(0) @binding(5) var<storage, read_write> state_f32: array<f32>; // [plate_y, plate_vel, prev_plate_y, last_plate_force, last_plate_area, ...]
+@group(0) @binding(6) var<storage, read_write> state_atomic: array<atomic<i32>>;
+
+@compute @workgroup_size(1)
+fn frame_reset_telemetry() {
+    atomicStore(&state_atomic[ST_PLATE_IMP], 0);
+    atomicStore(&state_atomic[ST_PLATE_AREA], 0);
+    atomicStore(&state_atomic[ST_CONTACT_CNT], 0);
+    atomicStore(&state_atomic[ST_MAX_STRAIN], 0);
+    atomicStore(&state_atomic[ST_MAX_CLOTH_TENS], 0);
+    atomicStore(&state_atomic[ST_MAX_SEAM_TENS], 0);
+    atomicStore(&state_atomic[ST_MAX_CLOTH_UTIL], 0);
+    atomicStore(&state_atomic[ST_PEAK_CLOTH_TENS], 0);
+    atomicStore(&state_atomic[ST_PEAK_SEAM_TENS], 0);
+    atomicStore(&state_atomic[ST_PEAK_CLOTH_UTIL], 0);
+    for (var i = 8u; i < 121u; i = i + 1u) {
+        atomicStore(&state_atomic[i], 0);
+    }
+    atomicStore(&state_atomic[ST_AABB_MIN_X], 100000000);
+    atomicStore(&state_atomic[ST_AABB_MIN_Y], 100000000);
+    atomicStore(&state_atomic[ST_AABB_MIN_Z], 100000000);
+    atomicStore(&state_atomic[ST_AABB_MAX_X], -100000000);
+    atomicStore(&state_atomic[ST_AABB_MAX_Y], -100000000);
+    atomicStore(&state_atomic[ST_AABB_MAX_Z], -100000000);
+    atomicStore(&state_atomic[ST_NON_FINITE], 0);
+}
+
+@compute @workgroup_size(1)
+fn plate_predict() {
+    let py = state_f32[0];
+    state_f32[2] = py; // prev_plate_y
+    if ((u_con.flags & 4u) != 0u) {
+        let acc = -u_con.press_plate_load_n / u_con.plate_mass_eff;
+        let dp = clamp((state_f32[1] + acc * u_con.dt) * u_con.dt, -u_con.max_step_disp, u_con.max_step_disp);
+        var next_y = py + dp;
+        let min_clear = max(u_con.d_contact, 0.001);
+        if ((u_con.flags & 2u) != 0u && next_y < u_con.floor_y + min_clear) {
+            next_y = u_con.floor_y + min_clear;
+        }
+        state_f32[0] = next_y;
+    }
+}
+
+@compute @workgroup_size(64)
+fn stabilize_base(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let k = gid.x;
+    if (k >= u_con.num_base_stab) { return; }
+    let bs = base_stab_r[k];
+    let p4 = pos_rw_con[bs.vert_idx];
+    let nx = p4.x + (bs.tx - p4.x) * 0.75;
+    let ny = p4.y + (bs.ty - p4.y) * 0.95;
+    let nz = p4.z + (bs.tz - p4.z) * 0.75;
+    pos_rw_con[bs.vert_idx] = vec4<f32>(nx, ny, nz, p4.w);
+}
+
+@compute @workgroup_size(64)
+fn project_floor(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_con.num_verts) { return; }
+    let p4 = pos_rw_con[i];
+    if (p4.y < u_con.floor_y) {
+        let pen = u_con.floor_y - p4.y;
+        var nx = p4.x;
+        var nz = p4.z;
+        // Physical Coulomb friction applied ONCE per substep (d_arg.flags bit 0)
+        if ((d_arg.flags & 1u) != 0u && u_con.contact_friction > 1e-4) {
+            let prev = prev_pos_r_con[i].xyz;
+            let dtx = p4.x - prev.x;
+            let dtz = p4.z - prev.z;
+            let dt_len = sqrt(dtx * dtx + dtz * dtz);
+            let max_fric = u_con.contact_friction * pen;
+            if (dt_len <= max_fric) {
+                nx = prev.x;
+                nz = prev.z;
+            } else if (dt_len > 1e-10) {
+                let s = (dt_len - max_fric) / dt_len;
+                nx = prev.x + dtx * s;
+                nz = prev.z + dtz * s;
+            }
+        }
+        pos_rw_con[i] = vec4<f32>(nx, u_con.floor_y, nz, p4.w);
+    }
+}
+
+@compute @workgroup_size(1)
+fn plate_clear_iter() {
+    atomicStore(&state_atomic[ST_PLATE_NUM], 0);
+    atomicStore(&state_atomic[ST_PLATE_DEN], 0);
+}
+
+@compute @workgroup_size(64)
+fn plate_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_con.num_verts) { return; }
+    let p4 = pos_rw_con[i];
+    let py = state_f32[0];
+    if (p4.y > py) {
+        let pen = p4.y - py;
+        let wv = p4.w * u_con.inv_mass_scale;
+        if (wv > 1e-10) {
+            let mv = 1.0 / wv;
+            let num_i = i32(clamp(pen * mv * PLATE_NUM_SCALE, -1e8, 1e8));
+            let den_i = i32(clamp(mv * PLATE_DEN_SCALE, 0.0, 1e8));
+            atomicAdd(&state_atomic[ST_PLATE_NUM], num_i);
+            atomicAdd(&state_atomic[ST_PLATE_DEN], den_i);
+        }
+    }
+}
+
+@compute @workgroup_size(1)
+fn plate_resolve() {
+    let num = f32(atomicLoad(&state_atomic[ST_PLATE_NUM])) / PLATE_NUM_SCALE;
+    let den = f32(atomicLoad(&state_atomic[ST_PLATE_DEN])) / PLATE_DEN_SCALE;
+    if (den > 1e-9 && num > 0.0) {
+        let dy = num / (u_con.plate_mass_eff + den);
+        state_f32[0] = state_f32[0] + dy;
+        if ((d_arg.flags & 1u) != 0u) {
+            let imp = dy * u_con.plate_mass_eff;
+            atomicAdd(&state_atomic[ST_PLATE_IMP], i32(clamp(imp * 1e8, 0.0, 1e8)));
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn plate_clamp_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_con.num_verts) { return; }
+    let p4 = pos_rw_con[i];
+    let py = state_f32[0];
+    if (p4.y > py) {
+        let dp_n = p4.y - py;
+        var nx = p4.x;
+        var nz = p4.z;
+        // Physical Coulomb friction applied ONCE per substep (d_arg.flags bit 1)
+        if ((d_arg.flags & 2u) != 0u && u_con.contact_friction > 1e-4) {
+            let prev = prev_pos_r_con[i].xyz;
+            let dtx = p4.x - prev.x;
+            let dtz = p4.z - prev.z;
+            let dt_len = sqrt(dtx * dtx + dtz * dtz);
+            let max_fric = u_con.contact_friction * dp_n;
+            if (dt_len <= max_fric) {
+                nx = prev.x;
+                nz = prev.z;
+            } else if (dt_len > 1e-10) {
+                let s = (dt_len - max_fric) / dt_len;
+                nx = prev.x + dtx * s;
+                nz = prev.z + dtz * s;
+            }
+        }
+        pos_rw_con[i] = vec4<f32>(nx, py, nz, p4.w);
+        if ((d_arg.flags & 1u) != 0u) {
+            let area = prev_pos_r_con[i].w;
+            atomicAdd(&state_atomic[ST_PLATE_AREA], i32(clamp(area * 1e8, 0.0, 1e7)));
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn update_velocities(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_con.num_verts) { return; }
+    let p = pos_rw_con[i].xyz;
+    let prev = prev_pos_r_con[i].xyz;
+    var v = (p - prev) * u_con.inv_dt_damp;
+    let spd_sq = dot(v, v);
+    let ms = u_con.max_speed;
+    if (spd_sq > ms * ms) {
+        v = v * (ms * inverseSqrt(spd_sq));
+    }
+    vel_rw_con[i] = vec4<f32>(v, vel_rw_con[i].w);
+    if (i == 0u && (u_con.flags & 4u) != 0u) {
+        let pv = (state_f32[0] - state_f32[2]) * u_con.inv_dt_damp;
+        state_f32[1] = clamp(pv, -ms, ms);
+    }
+}
+
+@compute @workgroup_size(1)
+fn finalize_plate_metrics() {
+    if ((u_con.flags & 4u) != 0u) {
+        let imp = f32(atomicLoad(&state_atomic[ST_PLATE_IMP])) / 1e8;
+        let f_plate = imp * u_con.inv_dt_sq;
+        state_f32[3] = state_f32[3] * 0.75 + f_plate * 0.25;
+        state_f32[4] = f32(atomicLoad(&state_atomic[ST_PLATE_AREA])) / 1e8;
+    } else {
+        state_f32[3] = 0.0;
+        state_f32[4] = 0.0;
+    }
+}
+
+// ============================================================================
+// PASS 5: Vertex Normals (Zero-Atomic Triangle + Gather)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_nt: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_nt: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> tri_woven_r_nt: array<WovenTriGpu>;
+@group(0) @binding(3) var<storage, read_write> tri_aux_rw_nt: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn compute_tri_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let t = gid.x;
+    if (t >= u_nt.num_tris) { return; }
+    let wt = tri_woven_r_nt[t];
+    let p0 = pos_r_nt[wt.i0].xyz;
+    let p1 = pos_r_nt[wt.i1].xyz;
+    let p2 = pos_r_nt[wt.i2].xyz;
+    let n = cross(p1 - p0, p2 - p0);
+    tri_aux_rw_nt[t] = vec4<f32>(n, wt.area);
+}
+
+fn pack_oct_normal_f32(n: vec3<f32>) -> f32 {
+    let l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    var p = n.xy / max(l1, 1e-8);
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, p.x >= 0.0);
+        let sy = select(-1.0, 1.0, p.y >= 0.0);
+        p = vec2<f32>((1.0 - abs(p.y)) * sx, (1.0 - abs(p.x)) * sy);
+    }
+    let ix = u32(clamp(p.x * 0.5 + 0.5, 0.0, 1.0) * 2047.0 + 0.5);
+    let iy = u32(clamp(p.y * 0.5 + 0.5, 0.0, 1.0) * 2047.0 + 0.5);
+    // Stored inside [1.0, 2.0) mantissa bits: guaranteed finite normal f32 on all GPUs
+    return bitcast<f32>(0x3f800000u | (ix << 11u) | iy);
+}
+
+fn unpack_oct_normal_f32(val: f32) -> vec3<f32> {
+    let bits = bitcast<u32>(val);
+    let ix = (bits >> 11u) & 2047u;
+    let iy = bits & 2047u;
+    let p = vec2<f32>(f32(ix) / 2047.0 * 2.0 - 1.0, f32(iy) / 2047.0 * 2.0 - 1.0);
+    var n = vec3<f32>(p.x, p.y, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, n.x >= 0.0);
+        let sy = select(-1.0, 1.0, n.y >= 0.0);
+        n = vec3<f32>((1.0 - abs(n.y)) * sx, (1.0 - abs(n.x)) * sy, n.z);
+    }
+    return normalize(n);
+}
+
+@group(0) @binding(0) var<uniform> u_nv: SimUniforms;
+@group(0) @binding(1) var<storage, read> tri_aux_r_nv: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> vert_tri_csr_nv: array<u32>;
+@group(0) @binding(3) var<storage, read_write> vert_norm_rw_nv: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> contact_prev_rw_nv: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn compute_vert_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_nv.num_verts) { return; }
+    let off_base = u_nv.num_verts + 1u;
+    let s = vert_tri_csr_nv[i];
+    let e = vert_tri_csr_nv[i + 1u];
+    var n = vec3<f32>(0.0);
+    for (var k = s; k < e; k = k + 1u) {
+        let t = vert_tri_csr_nv[off_base + k];
+        n = n + tri_aux_r_nv[t].xyz;
+    }
+    let l = length(n);
+    if (l > 1e-10) {
+        n = n / l;
+    } else {
+        n = vec3<f32>(0.0, 1.0, 0.0);
+    }
+    vert_norm_rw_nv[i] = vec4<f32>(n, vert_norm_rw_nv[i].w);
+    let cp = contact_prev_rw_nv[i];
+    contact_prev_rw_nv[i] = vec4<f32>(cp.xyz, pack_oct_normal_f32(n));
+}
+
+// ============================================================================
+// PASS 6: GPU 16,384-Bucket Swept Spatial Hash Build (Triangles & Edges)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_cc: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_cc: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> contact_prev_rw_cc: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn copy_contact_prev_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_cc.num_verts) { return; }
+    let prev_w = contact_prev_rw_cc[i].w;
+    contact_prev_rw_cc[i] = vec4<f32>(pos_r_cc[i].xyz, prev_w);
+}
+
+@group(0) @binding(0) var<uniform> u_sh: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_sh: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> tri_woven_r_sh: array<WovenTriGpu>;
+@group(0) @binding(3) var<storage, read_write> tri_aabb_rw: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> tri_cells_rw: array<vec4<i32>>;
+@group(0) @binding(5) var<storage, read_write> hash_data: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read> contact_prev_r_sh: array<vec4<f32>>;
+
+@compute @workgroup_size(256)
+fn hash_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i < HASH_BUCKETS) {
+        atomicStore(&hash_data[HASH_OFF_COUNTS + i], 0u);
+    }
+    if (i == 0u && (d_arg.flags & 1u) != 0u) {
+        atomicStore(&hash_data[HASH_OFF_CONTACT_CNT], 0u);
+    }
+}
+
+@compute @workgroup_size(64)
+fn hash_count(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let t = gid.x;
+    if (t >= u_sh.num_tris) { return; }
+    let wt = tri_woven_r_sh[t];
+    let pa1 = pos_r_sh[wt.i0].xyz;
+    let pb1 = pos_r_sh[wt.i1].xyz;
+    let pc1 = pos_r_sh[wt.i2].xyz;
+    let pa0 = contact_prev_r_sh[wt.i0].xyz;
+    let pb0 = contact_prev_r_sh[wt.i1].xyz;
+    let pc0 = contact_prev_r_sh[wt.i2].xyz;
+    let pad = vec3<f32>(max(u_sh.d_contact, u_sh.contact_cell * 0.25));
+    let mn = min(min(min(pa1, pb1), pc1), min(min(pa0, pb0), pc0)) - pad;
+    let mx = max(max(max(pa1, pb1), pc1), max(max(pa0, pb0), pc0)) + pad;
+    tri_aabb_rw[t * 2u] = vec4<f32>(mn, 0.0);
+    tri_aabb_rw[t * 2u + 1u] = vec4<f32>(mx, 0.0);
+
+    let inv_cell = 1.0 / u_sh.contact_cell;
+    let ix0 = i32(floor(mn.x * inv_cell));
+    let iy0 = i32(floor(mn.y * inv_cell));
+    let iz0 = i32(floor(mn.z * inv_cell));
+    let ix1 = min(i32(floor(mx.x * inv_cell)), ix0 + 5);
+    let iy1 = min(i32(floor(mx.y * inv_cell)), iy0 + 5);
+    let iz1 = min(i32(floor(mx.z * inv_cell)), iz0 + 5);
+    tri_cells_rw[t * 2u] = vec4<i32>(ix0, iy0, iz0, 1);
+    tri_cells_rw[t * 2u + 1u] = vec4<i32>(ix1, iy1, iz1, 0);
+
+    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
+        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
+            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                atomicAdd(&hash_data[HASH_OFF_COUNTS + h], 1u);
+            }
+        }
+    }
+}
+
+var<workgroup> wg_scan: array<u32, 256>;
+
+@compute @workgroup_size(256)
+fn hash_scan_blocks(
+    @builtin(workgroup_id) wgid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let tid = lid.x;
+    let idx = wgid.x * 256u + tid;
+    let val = atomicLoad(&hash_data[HASH_OFF_COUNTS + idx]);
+    wg_scan[tid] = val;
+    workgroupBarrier();
+
+    // Inclusive Hillis-Steele scan within 256-thread block
+    var offset = 1u;
+    for (var s = 0u; s < 8u; s = s + 1u) {
+        var add_v = 0u;
+        if (tid >= offset) {
+            add_v = wg_scan[tid - offset];
+        }
+        workgroupBarrier();
+        wg_scan[tid] = wg_scan[tid] + add_v;
+        workgroupBarrier();
+        offset = offset << 1u;
+    }
+
+    let excl = wg_scan[tid] - val;
+    atomicStore(&hash_data[HASH_OFF_STARTS + idx], excl);
+    if (tid == 255u) {
+        atomicStore(&hash_data[HASH_OFF_BLOCKS + wgid.x], wg_scan[255]);
+    }
+}
+
+@compute @workgroup_size(64)
+fn hash_scan_block_sums(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let val = atomicLoad(&hash_data[HASH_OFF_BLOCKS + tid]);
+    wg_scan[tid] = val;
+    workgroupBarrier();
+
+    var offset = 1u;
+    for (var s = 0u; s < 6u; s = s + 1u) {
+        var add_v = 0u;
+        if (tid >= offset) {
+            add_v = wg_scan[tid - offset];
+        }
+        workgroupBarrier();
+        wg_scan[tid] = wg_scan[tid] + add_v;
+        workgroupBarrier();
+        offset = offset << 1u;
+    }
+
+    let excl = wg_scan[tid] - val;
+    atomicStore(&hash_data[HASH_OFF_BLOCKS + tid], excl);
+    if (tid == 63u) {
+        atomicStore(&hash_data[HASH_OFF_STARTS + HASH_BUCKETS], wg_scan[63]);
+    }
+}
+
+@compute @workgroup_size(256)
+fn hash_add_block_offsets(
+    @builtin(workgroup_id) wgid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let idx = wgid.x * 256u + lid.x;
+    let base = atomicLoad(&hash_data[HASH_OFF_BLOCKS + wgid.x]);
+    let s = atomicLoad(&hash_data[HASH_OFF_STARTS + idx]) + base;
+    atomicStore(&hash_data[HASH_OFF_STARTS + idx], s);
+    atomicStore(&hash_data[HASH_OFF_CURSOR + idx], s);
+}
+
+@compute @workgroup_size(64)
+fn hash_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let t = gid.x;
+    if (t >= u_sh.num_tris) { return; }
+    let c0 = tri_cells_rw[t * 2u];
+    if (c0.w == 0) { return; }
+    let c1 = tri_cells_rw[t * 2u + 1u];
+    for (var ix = c0.x; ix <= c1.x; ix = ix + 1) {
+        for (var iy = c0.y; iy <= c1.y; iy = iy + 1) {
+            for (var iz = c0.z; iz <= c1.z; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                let dst = atomicAdd(&hash_data[HASH_OFF_CURSOR + h], 1u);
+                if (dst < u_sh.max_hash_entries) {
+                    atomicStore(&hash_data[HASH_OFF_ENTRIES + dst], t);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// PASS 6B: Swept Edge Spatial Hash Count & Scatter (6 storage buffers)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_esh: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_esh: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> contact_prev_r_esh: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> edge_geom_r_esh: array<EdgeContactGeomGpu>;
+@group(0) @binding(4) var<storage, read_write> edge_aabb_rw: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> edge_cells_rw: array<vec4<i32>>;
+@group(0) @binding(6) var<storage, read_write> hash_data_esh: array<atomic<u32>>;
+
+@compute @workgroup_size(64)
+fn edge_hash_count(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let e = gid.x;
+    if (e >= u_esh.num_edges) { return; }
+    let eg = edge_geom_r_esh[e];
+    let pa1 = pos_r_esh[eg.v0].xyz;
+    let pb1 = pos_r_esh[eg.v1].xyz;
+    let pa0 = contact_prev_r_esh[eg.v0].xyz;
+    let pb0 = contact_prev_r_esh[eg.v1].xyz;
+    let pad = vec3<f32>(u_esh.d_contact);
+    let mn = min(min(pa1, pb1), min(pa0, pb0)) - pad;
+    let mx = max(max(pa1, pb1), max(pa0, pb0)) + pad;
+    edge_aabb_rw[e * 2u] = vec4<f32>(mn, 0.0);
+    edge_aabb_rw[e * 2u + 1u] = vec4<f32>(mx, 0.0);
+
+    let inv_cell = 1.0 / u_esh.contact_cell;
+    let ix0 = i32(floor(mn.x * inv_cell));
+    let iy0 = i32(floor(mn.y * inv_cell));
+    let iz0 = i32(floor(mn.z * inv_cell));
+    let ix1 = min(i32(floor(mx.x * inv_cell)), ix0 + 5);
+    let iy1 = min(i32(floor(mx.y * inv_cell)), iy0 + 5);
+    let iz1 = min(i32(floor(mx.z * inv_cell)), iz0 + 5);
+    edge_cells_rw[e * 2u] = vec4<i32>(ix0, iy0, iz0, 1);
+    edge_cells_rw[e * 2u + 1u] = vec4<i32>(ix1, iy1, iz1, 0);
+
+    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
+        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
+            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                atomicAdd(&hash_data_esh[HASH_OFF_COUNTS + h], 1u);
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn edge_hash_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let e = gid.x;
+    if (e >= u_esh.num_edges) { return; }
+    let c0 = edge_cells_rw[e * 2u];
+    if (c0.w == 0) { return; }
+    let c1 = edge_cells_rw[e * 2u + 1u];
+    for (var ix = c0.x; ix <= c1.x; ix = ix + 1) {
+        for (var iy = c0.y; iy <= c1.y; iy = iy + 1) {
+            for (var iz = c0.z; iz <= c1.z; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                let dst = atomicAdd(&hash_data_esh[HASH_OFF_CURSOR + h], 1u);
+                if (dst < u_esh.max_hash_entries) {
+                    atomicStore(&hash_data_esh[HASH_OFF_ENTRIES + dst], e);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// PASS 7A: GPU Narrow-Phase VT Proximity & CCD Contact Detection (7 storage buffers)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_cd: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_cd: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> contact_prev_r_cd: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> tri_geom_r_cd: array<TriContactGeomGpu>;
+@group(0) @binding(4) var<storage, read> tri_aabb_r_cd: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> hash_data_cd: array<atomic<u32>>;
+// Packed vert contact metadata:
+// [0 .. num_verts*4): [cin, cout, piece_idx, weld_group]
+// [num_verts*4 .. num_verts*6): [bitcast<i32>(rest_u), bitcast<i32>(rest_v)]
+// [num_verts*6 .. num_verts*7 + 1): excl_offsets
+// [num_verts*7 + 1 .. end): sorted excl weld groups
+@group(0) @binding(6) var<storage, read> vert_cmeta_cd: array<i32>;
+@group(0) @binding(7) var<storage, read_write> contacts_rw_cd: array<ContactHitGpu>;
+
+fn get_vert_rest_uv(vi: u32) -> vec2<f32> {
+    let base = u_cd.num_verts * 4u + vi * 2u;
+    return vec2<f32>(
+        bitcast<f32>(vert_cmeta_cd[base]),
+        bitcast<f32>(vert_cmeta_cd[base + 1u]),
+    );
+}
+
+fn excl_contains_cd(off_base: u32, start: u32, end: u32, needle: i32) -> bool {
+    var lo = start;
+    var hi = end;
+    while (lo < hi) {
+        let mid = (lo + hi) >> 1u;
+        let val = vert_cmeta_cd[off_base + mid];
+        if (val == needle) {
+            return true;
+        } else if (val < needle) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return false;
+}
+
+@compute @workgroup_size(64)
+fn contact_detect(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let v = gid.x;
+    if (v >= u_cd.num_verts) { return; }
+    let p1 = pos_r_cd[v].xyz;
+    let cp4 = contact_prev_r_cd[v];
+    let p0 = cp4.xyz;
+    let vn = unpack_oct_normal_f32(cp4.w);
+    let disp_v = length(p1 - p0);
+
+    let vmin = min(p0, p1);
+    let vmax = max(p0, p1);
+    let inv_cell = 1.0 / u_cd.contact_cell;
+    let ix0 = i32(floor(vmin.x * inv_cell));
+    let ix1 = min(i32(floor(vmax.x * inv_cell)), ix0 + 2);
+    let iy0 = i32(floor(vmin.y * inv_cell));
+    let iy1 = min(i32(floor(vmax.y * inv_cell)), iy0 + 2);
+    let iz0 = i32(floor(vmin.z * inv_cell));
+    let iz1 = min(i32(floor(vmax.z * inv_cell)), iz0 + 2);
+    let multi_cell = (ix0 != ix1) || (iy0 != iy1) || (iz0 != iz1);
+
+    let vmeta_idx = v * 4u;
+    let vin = vert_cmeta_cd[vmeta_idx];
+    let vout = vert_cmeta_cd[vmeta_idx + 1u];
+    let vp = vert_cmeta_cd[vmeta_idx + 2u];
+    let vg = vert_cmeta_cd[vmeta_idx + 3u];
+    let v_is_internal = (vin >= 0 && vout >= 0);
+    let v_uv = get_vert_rest_uv(v);
+    let excl_off_base = u_cd.num_verts * 6u;
+    let excl_data_base = u_cd.num_verts * 7u + 1u;
+    let excl_s = u32(vert_cmeta_cd[excl_off_base + v]);
+    let excl_e = u32(vert_cmeta_cd[excl_off_base + v + 1u]);
+
+    let capture_sq = 0.028 * 0.028;
+    let d_contact = u_cd.d_contact;
+    var seen = array<u32, 32>();
+    var n_seen = 0u;
+
+    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
+        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
+            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                let b_start = atomicLoad(&hash_data_cd[HASH_OFF_STARTS + h]);
+                let b_end = min(atomicLoad(&hash_data_cd[HASH_OFF_STARTS + h + 1u]), u_cd.max_hash_entries);
+                for (var bi = b_start; bi < b_end; bi = bi + 1u) {
+                    let t = atomicLoad(&hash_data_cd[HASH_OFF_ENTRIES + bi]);
+
+                    let mn = tri_aabb_r_cd[t * 2u].xyz;
+                    let mx = tri_aabb_r_cd[t * 2u + 1u].xyz;
+                    if (vmax.x < mn.x || vmin.x > mx.x
+                        || vmax.y < mn.y || vmin.y > mx.y
+                        || vmax.z < mn.z || vmin.z > mx.z)
+                    {
+                        continue;
+                    }
+
+                    let tg = tri_geom_r_cd[t];
+                    let tin = tg.cin;
+                    let tout = tg.cout;
+                    let tp = tg.piece_idx;
+                    let t_is_internal = (tin >= 0 && tout >= 0);
+
+                    let wga = vert_cmeta_cd[tg.i0 * 4u + 3u];
+                    let wgb = vert_cmeta_cd[tg.i1 * 4u + 3u];
+                    let wgc = vert_cmeta_cd[tg.i2 * 4u + 3u];
+                    if (vp != tp && (v_is_internal != t_is_internal)) {
+                        if (excl_contains_cd(excl_data_base, excl_s, excl_e, wga)
+                            || excl_contains_cd(excl_data_base, excl_s, excl_e, wgb)
+                            || excl_contains_cd(excl_data_base, excl_s, excl_e, wgc))
+                        {
+                            continue;
+                        }
+                    } else {
+                        if (wga == vg || wgb == vg || wgc == vg) {
+                            continue;
+                        }
+                    }
+
+                    if (multi_cell) {
+                        var dup = false;
+                        for (var si = 0u; si < n_seen; si = si + 1u) {
+                            if (seen[si] == t) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (dup) { continue; }
+                        if (n_seen < 32u) {
+                            seen[n_seen] = t;
+                            n_seen = n_seen + 1u;
+                        }
+                    }
+
+                    let a1 = pos_r_cd[tg.i0].xyz;
+                    let b1 = pos_r_cd[tg.i1].xyz;
+                    let c1 = pos_r_cd[tg.i2].xyz;
+                    let cp1_res = closest_point_on_triangle(p1, a1, b1, c1);
+                    let r1 = p1 - cp1_res[0];
+                    let bary1 = cp1_res[1];
+                    let dist1_sq = dot(r1, r1);
+
+                    // Multi-chamber internal pocket walls retain exact topological side recovery
+                    // ONLY when `p1` projects onto (or within d_contact of) the opposing facing
+                    // triangle — preventing phantom forces across curved/angled walls on fine meshes.
+                    if (vp != tp && v_is_internal && t_is_internal) {
+                        if (dist1_sq <= capture_sq) {
+                            let n_raw = cross(b1 - a1, c1 - a1);
+                            let n_len = length(n_raw);
+                            if (n_len >= 1e-10) {
+                                let n1 = n_raw / n_len;
+                                var dir_sign = 0.0;
+                                if (vin >= 0 && vin == tin) {
+                                    dir_sign = -1.0;
+                                } else if (vout >= 0 && vout == tout) {
+                                    dir_sign = 1.0;
+                                }
+                                if (dir_sign != 0.0 && dot(vn, n1) < -0.15) {
+                                    let sn = n1 * dir_sign;
+                                    let signed_dist = dot(r1, sn);
+                                    let tan_sq = max(dist1_sq - signed_dist * signed_dist, 0.0);
+                                    let tan_lim = max(d_contact * 1.5, -signed_dist);
+                                    let valid_prox = (signed_dist >= 0.0) && (dist1_sq < d_contact * d_contact);
+                                    let valid_recov = (signed_dist < 0.0) && (signed_dist >= -0.025) && (tan_sq <= tan_lim * tan_lim);
+                                    if (valid_prox || valid_recov) {
+                                        let slot = atomicAdd(&hash_data_cd[HASH_OFF_CONTACT_CNT], 1u);
+                                        if (slot < u_cd.max_contacts) {
+                                            contacts_rw_cd[slot] = ContactHitGpu(
+                                                v, tg.i0, tg.i1, tg.i2,
+                                                1.0, -bary1.x, -bary1.y, -bary1.z,
+                                                sn.x, sn.y, sn.z, d_contact,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    let a0 = contact_prev_r_cd[tg.i0].xyz;
+                    let b0 = contact_prev_r_cd[tg.i1].xyz;
+                    let c0 = contact_prev_r_cd[tg.i2].xyz;
+
+                    // Exact triangle-inequality early out
+                    let disp_t = sqrt(max(max(dot(a1 - a0, a1 - a0), dot(b1 - b0, b1 - b0)), dot(c1 - c0, c1 - c0)));
+                    let ccd_bound = disp_v + disp_t + d_contact;
+                    if (dist1_sq >= ccd_bound * ccd_bound) {
+                        continue;
+                    }
+
+                    // Rest-UV sliver guard on same piece
+                    var eff_d = d_contact;
+                    if (vp == tp) {
+                        let rd2 = dist_sq_point_tri_2d(
+                            v_uv,
+                            get_vert_rest_uv(tg.i0),
+                            get_vert_rest_uv(tg.i1),
+                            get_vert_rest_uv(tg.i2),
+                        );
+                        if (rd2 < 1e-10) { continue; }
+                        let thresh = d_contact * 1.5;
+                        if (rd2 < thresh * thresh) {
+                            eff_d = max(sqrt(rd2) * 0.5, 1e-5);
+                        }
+                    }
+
+                    // 1a. Exact cubic VT CCD
+                    let ccd_tol = clamp(eff_d * 0.25, 1e-5, 2e-4);
+                    let ccd_reach = disp_v + disp_t + ccd_tol;
+                    if (dist1_sq <= ccd_reach * ccd_reach) {
+                        let ccd = vt_ccd_crossing(p0, p1, a0, a1, b0, b1, c0, c1, ccd_tol);
+                        if (ccd.hit) {
+                            let slot = atomicAdd(&hash_data_cd[HASH_OFF_CONTACT_CNT], 1u);
+                            if (slot < u_cd.max_contacts) {
+                                contacts_rw_cd[slot] = ContactHitGpu(
+                                    v, tg.i0, tg.i1, tg.i2,
+                                    1.0, -ccd.bary.x, -ccd.bary.y, -ccd.bary.z,
+                                    ccd.sn.x, ccd.sn.y, ccd.sn.z, eff_d,
+                                );
+                            }
+                            continue;
+                        }
+                    }
+
+                    // 1b. Pre-step-anchored VT proximity
+                    if (dist1_sq >= eff_d * eff_d) {
+                        continue;
+                    }
+
+                    let cp0_res = closest_point_on_triangle(p0, a0, b0, c0);
+                    let r0 = p0 - cp0_res[0];
+                    let dist0_sq = dot(r0, r0);
+                    var sn = vec3<f32>(0.0);
+                    if (dist1_sq > 1e-12) {
+                        let u1 = r1 * inverseSqrt(dist1_sq);
+                        if (dist0_sq > 1e-12 && dot(u1, r0) < 0.0) {
+                            sn = r0 * inverseSqrt(dist0_sq);
+                        } else {
+                            sn = u1;
+                        }
+                    } else if (dist0_sq > 1e-12) {
+                        sn = r0 * inverseSqrt(dist0_sq);
+                    } else {
+                        let n_raw = cross(b1 - a1, c1 - a1);
+                        let n_len = length(n_raw);
+                        if (n_len < 1e-10) { continue; }
+                        let n1 = n_raw / n_len;
+                        sn = n1 * select(-1.0, 1.0, dot(p0 - a0, n1) >= 0.0);
+                    }
+
+                    let slot = atomicAdd(&hash_data_cd[HASH_OFF_CONTACT_CNT], 1u);
+                    if (slot < u_cd.max_contacts) {
+                        contacts_rw_cd[slot] = ContactHitGpu(
+                            v, tg.i0, tg.i1, tg.i2,
+                            1.0, -bary1.x, -bary1.y, -bary1.z,
+                            sn.x, sn.y, sn.z, eff_d,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// PASS 7A-EE: GPU Narrow-Phase Edge-Edge Proximity & CCD (7 storage buffers)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_ee: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_ee: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> contact_prev_r_ee: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> edge_geom_r_ee: array<EdgeContactGeomGpu>;
+@group(0) @binding(4) var<storage, read> edge_aabb_r_ee: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> hash_data_ee: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> contacts_rw_ee: array<ContactHitGpu>;
+@group(0) @binding(7) var<storage, read> vert_cmeta_ee: array<i32>;
+
+fn excl_contains_ee(off_base: u32, start: u32, end: u32, needle: i32) -> bool {
+    var lo = start;
+    var hi = end;
+    while (lo < hi) {
+        let mid = (lo + hi) >> 1u;
+        let val = vert_cmeta_ee[off_base + mid];
+        if (val == needle) {
+            return true;
+        } else if (val < needle) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return false;
+}
+
+@compute @workgroup_size(64)
+fn contact_detect_ee(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let ea = gid.x;
+    if (ea >= u_ee.num_edges) { return; }
+    let eg_a = edge_geom_r_ee[ea];
+    let amn = edge_aabb_r_ee[ea * 2u].xyz;
+    let amx = edge_aabb_r_ee[ea * 2u + 1u].xyz;
+
+    let inv_cell = 1.0 / u_ee.contact_cell;
+    let ix0 = i32(floor(amn.x * inv_cell));
+    let ix1 = min(i32(floor(amx.x * inv_cell)), ix0 + 5);
+    let iy0 = i32(floor(amn.y * inv_cell));
+    let iy1 = min(i32(floor(amx.y * inv_cell)), iy0 + 5);
+    let iz0 = i32(floor(amn.z * inv_cell));
+    let iz1 = min(i32(floor(amx.z * inv_cell)), iz0 + 5);
+    let multi_cell = (ix0 != ix1) || (iy0 != iy1) || (iz0 != iz1);
+
+    let p0_0 = contact_prev_r_ee[eg_a.v0].xyz;
+    let p0_1 = pos_r_ee[eg_a.v0].xyz;
+    let p1_0 = contact_prev_r_ee[eg_a.v1].xyz;
+    let p1_1 = pos_r_ee[eg_a.v1].xyz;
+    let disp_a = sqrt(max(dot(p0_1 - p0_0, p0_1 - p0_0), dot(p1_1 - p1_0, p1_1 - p1_0)));
+    let d_contact = u_ee.d_contact;
+    var seen = array<u32, 32>();
+    var n_seen = 0u;
+
+    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
+        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
+            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                let b_start = atomicLoad(&hash_data_ee[HASH_OFF_STARTS + h]);
+                let b_end = min(atomicLoad(&hash_data_ee[HASH_OFF_STARTS + h + 1u]), u_ee.max_hash_entries);
+                for (var bi = b_start; bi < b_end; bi = bi + 1u) {
+                    let eb = atomicLoad(&hash_data_ee[HASH_OFF_ENTRIES + bi]);
+                    if (eb <= ea) { continue; }
+
+                    let bmn = edge_aabb_r_ee[eb * 2u].xyz;
+                    let bmx = edge_aabb_r_ee[eb * 2u + 1u].xyz;
+                    if (amx.x < bmn.x || amn.x > bmx.x
+                        || amx.y < bmn.y || amn.y > bmx.y
+                        || amx.z < bmn.z || amn.z > bmx.z)
+                    {
+                        continue;
+                    }
+
+                    let eg_b = edge_geom_r_ee[eb];
+                    if (eg_a.wg0 == eg_b.wg0 || eg_a.wg0 == eg_b.wg1
+                        || eg_a.wg1 == eg_b.wg0 || eg_a.wg1 == eg_b.wg1)
+                    {
+                        continue;
+                    }
+                    if (eg_a.piece_idx != eg_b.piece_idx) {
+                        if (eg_a.is_internal != 0 && eg_b.is_internal != 0) {
+                            continue;
+                        }
+                        if (eg_a.is_internal != eg_b.is_internal) {
+                            let off_b = u_ee.num_verts * 6u;
+                            let dat_b = u_ee.num_verts * 7u + 1u;
+                            let s0 = u32(vert_cmeta_ee[off_b + eg_a.v0]);
+                            let e0 = u32(vert_cmeta_ee[off_b + eg_a.v0 + 1u]);
+                            let s1 = u32(vert_cmeta_ee[off_b + eg_a.v1]);
+                            let e1 = u32(vert_cmeta_ee[off_b + eg_a.v1 + 1u]);
+                            let wgb0 = i32(eg_b.wg0);
+                            let wgb1 = i32(eg_b.wg1);
+                            if (excl_contains_ee(dat_b, s0, e0, wgb0)
+                                || excl_contains_ee(dat_b, s0, e0, wgb1)
+                                || excl_contains_ee(dat_b, s1, e1, wgb0)
+                                || excl_contains_ee(dat_b, s1, e1, wgb1))
+                            {
+                                continue;
+                            }
+                        }
+                    }
+
+                    if (multi_cell) {
+                        var dup = false;
+                        for (var si = 0u; si < n_seen; si = si + 1u) {
+                            if (seen[si] == eb) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (dup) { continue; }
+                        if (n_seen < 32u) {
+                            seen[n_seen] = eb;
+                            n_seen = n_seen + 1u;
+                        }
+                    }
+
+                    let q0_0 = contact_prev_r_ee[eg_b.v0].xyz;
+                    let q0_1 = pos_r_ee[eg_b.v0].xyz;
+                    let q1_0 = contact_prev_r_ee[eg_b.v1].xyz;
+                    let q1_1 = pos_r_ee[eg_b.v1].xyz;
+
+                    let ss1 = closest_points_segments(p0_1, p1_1, q0_1, q1_1);
+                    let diff1 = ss1.ca - ss1.cb;
+                    let dist1_sq = dot(diff1, diff1);
+
+                    let disp_b = sqrt(max(dot(q0_1 - q0_0, q0_1 - q0_0), dot(q1_1 - q1_0, q1_1 - q1_0)));
+                    let ccd_bound = disp_a + disp_b + d_contact;
+                    if (dist1_sq >= ccd_bound * ccd_bound) {
+                        continue;
+                    }
+
+                    var eff_d = d_contact;
+                    if (eg_a.piece_idx == eg_b.piece_idx) {
+                        let rd2 = dist_sq_seg_seg_2d(
+                            vec2<f32>(eg_a.u0, eg_a.rv0),
+                            vec2<f32>(eg_a.u1, eg_a.rv1),
+                            vec2<f32>(eg_b.u0, eg_b.rv0),
+                            vec2<f32>(eg_b.u1, eg_b.rv1),
+                        );
+                        if (rd2 < 1e-10) { continue; }
+                        let thresh = d_contact * 1.5;
+                        if (rd2 < thresh * thresh) {
+                            eff_d = max(sqrt(rd2) * 0.5, 1e-5);
+                        }
+                    }
+
+                    // 2a. Exact cubic EE CCD
+                    let ccd_tol = clamp(eff_d * 0.25, 1e-5, 2e-4);
+                    let ccd_reach = disp_a + disp_b + ccd_tol;
+                    if (dist1_sq <= ccd_reach * ccd_reach) {
+                        let ccd = ee_ccd_crossing(p0_0, p0_1, p1_0, p1_1, q0_0, q0_1, q1_0, q1_1, ccd_tol);
+                        if (ccd.hit) {
+                            let slot = atomicAdd(&hash_data_ee[HASH_OFF_CONTACT_CNT], 1u);
+                            if (slot < u_ee.max_contacts) {
+                                contacts_rw_ee[slot] = ContactHitGpu(
+                                    eg_a.v0, eg_a.v1, eg_b.v0, eg_b.v1,
+                                    1.0 - ccd.s, ccd.s, -(1.0 - ccd.r), -ccd.r,
+                                    ccd.sn.x, ccd.sn.y, ccd.sn.z, eff_d,
+                                );
+                            }
+                            continue;
+                        }
+                    }
+
+                    // 2b. Pre-step-anchored interior EE proximity
+                    if (ss1.s <= 0.01 || ss1.s >= 0.99 || ss1.r <= 0.01 || ss1.r >= 0.99) {
+                        continue;
+                    }
+                    if (dist1_sq >= eff_d * eff_d) {
+                        continue;
+                    }
+
+                    let ss0 = closest_points_segments(p0_0, p1_0, q0_0, q1_0);
+                    let r0 = ss0.ca - ss0.cb;
+                    let dist0_sq = dot(r0, r0);
+                    var sn = vec3<f32>(0.0);
+                    if (dist1_sq > 1e-12) {
+                        let u1 = diff1 * inverseSqrt(dist1_sq);
+                        if (dist0_sq > 1e-12 && dot(u1, r0) < 0.0) {
+                            sn = r0 * inverseSqrt(dist0_sq);
+                        } else {
+                            sn = u1;
+                        }
+                    } else if (dist0_sq > 1e-12) {
+                        sn = r0 * inverseSqrt(dist0_sq);
+                    } else {
+                        continue;
+                    }
+
+                    let slot = atomicAdd(&hash_data_ee[HASH_OFF_CONTACT_CNT], 1u);
+                    if (slot < u_ee.max_contacts) {
+                        contacts_rw_ee[slot] = ContactHitGpu(
+                            eg_a.v0, eg_a.v1, eg_b.v0, eg_b.v1,
+                            1.0 - ss1.s, ss1.s, -(1.0 - ss1.r), -ss1.r,
+                            sn.x, sn.y, sn.z, eff_d,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// PASS 7B: Unified VT+EE Live Contact Jacobi Projection + Coulomb Friction & Velocity Damping
+// (7 storage buffers <= 7)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_cp: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_cp: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel_rw_cp: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> contacts_r_cp: array<ContactHitGpu>;
+@group(0) @binding(4) var<storage, read_write> delta_fixed_cp: array<atomic<i32>>;
+@group(0) @binding(5) var<storage, read> hash_data_r_cp: array<u32>;
+@group(0) @binding(6) var<storage, read_write> state_atomic_cp: array<atomic<i32>>;
+@group(0) @binding(7) var<storage, read> prev_pos_r_cp: array<vec4<f32>>;
+
+fn add_delta_vec(v_idx: u32, d: vec3<f32>, scale: f32, wt: f32) {
+    let base = v_idx * 4u;
+    atomicAdd(&delta_fixed_cp[base], i32(clamp(d.x * scale, -1e8, 1e8)));
+    atomicAdd(&delta_fixed_cp[base + 1u], i32(clamp(d.y * scale, -1e8, 1e8)));
+    atomicAdd(&delta_fixed_cp[base + 2u], i32(clamp(d.z * scale, -1e8, 1e8)));
+    atomicAdd(&delta_fixed_cp[base + 3u], max(i32(wt * 1000.0 + 0.5), 1));
+}
+
+@compute @workgroup_size(64)
+fn contact_clear_deltas(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_cp.num_verts) { return; }
+    let base = i * 4u;
+    atomicStore(&delta_fixed_cp[base], 0);
+    atomicStore(&delta_fixed_cp[base + 1u], 0);
+    atomicStore(&delta_fixed_cp[base + 2u], 0);
+    atomicStore(&delta_fixed_cp[base + 3u], 0);
+}
+
+@compute @workgroup_size(64)
+fn contact_project_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let ci = gid.x;
+    let cnt = min(hash_data_r_cp[HASH_OFF_CONTACT_CNT], u_cp.max_contacts);
+    if (ci == 0u && (d_arg.flags & 1u) != 0u) {
+        atomicMax(&state_atomic_cp[ST_CONTACT_CNT], i32(cnt));
+    }
+    if (ci >= cnt) { return; }
+    let c = contacts_r_cp[ci];
+    let p0 = pos_rw_cp[c.v0];
+    let p1 = pos_rw_cp[c.v1];
+    let p2 = pos_rw_cp[c.v2];
+    let p3 = pos_rw_cp[c.v3];
+    let sn = vec3<f32>(c.snx, c.sny, c.snz);
+    let r = c.w0 * p0.xyz + c.w1 * p1.xyz + c.w2 * p2.xyz + c.w3 * p3.xyz;
+    let sep = dot(r, sn);
+    if (sep >= c.d_target) { return; }
+    let pen = min(c.d_target - sep, 0.015);
+    let relax = select(0.85, 1.0, sep < 0.0);
+
+    let im0 = p0.w * u_cp.inv_mass_scale;
+    let im1 = p1.w * u_cp.inv_mass_scale;
+    let im2 = p2.w * u_cp.inv_mass_scale;
+    let im3 = p3.w * u_cp.inv_mass_scale;
+    let denom = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+    if (denom < 1e-10) { return; }
+    let d_n = pen * relax;
+    var imp = sn * (d_n / denom);
+
+    // Position-level Coulomb tangential friction (static lock + kinetic clamp at mu * d_n)
+    let mu = u_cp.contact_friction;
+    if (mu > 1e-4) {
+        let dp = c.w0 * (p0.xyz - prev_pos_r_cp[c.v0].xyz)
+            + c.w1 * (p1.xyz - prev_pos_r_cp[c.v1].xyz)
+            + c.w2 * (p2.xyz - prev_pos_r_cp[c.v2].xyz)
+            + c.w3 * (p3.xyz - prev_pos_r_cp[c.v3].xyz);
+        let dp_t = dp - dot(dp, sn) * sn;
+        let t_len = length(dp_t);
+        if (t_len > 1e-8) {
+            let corr_t = min(t_len, mu * d_n) / (t_len * denom);
+            imp = imp - dp_t * corr_t;
+        }
+    }
+
+    add_delta_vec(c.v0, imp * (c.w0 * im0), POS_FIXED_SCALE, abs(c.w0));
+    add_delta_vec(c.v1, imp * (c.w1 * im1), POS_FIXED_SCALE, abs(c.w1));
+    add_delta_vec(c.v2, imp * (c.w2 * im2), POS_FIXED_SCALE, abs(c.w2));
+    add_delta_vec(c.v3, imp * (c.w3 * im3), POS_FIXED_SCALE, abs(c.w3));
+}
+
+@compute @workgroup_size(64)
+fn contact_apply_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_cp.num_verts) { return; }
+    let base = i * 4u;
+    let wt_milli = atomicLoad(&delta_fixed_cp[base + 3u]);
+    if (wt_milli <= 0) { return; }
+    let wt_norm = max(f32(wt_milli) * 0.001, 1.0);
+    let inv = 1.0 / (POS_FIXED_SCALE * wt_norm);
+    let dx = f32(atomicLoad(&delta_fixed_cp[base])) * inv;
+    let dy = f32(atomicLoad(&delta_fixed_cp[base + 1u])) * inv;
+    let dz = f32(atomicLoad(&delta_fixed_cp[base + 2u])) * inv;
+    let p4 = pos_rw_cp[i];
+    pos_rw_cp[i] = vec4<f32>(p4.xyz + vec3<f32>(dx, dy, dz), p4.w);
+    atomicStore(&delta_fixed_cp[base], 0);
+    atomicStore(&delta_fixed_cp[base + 1u], 0);
+    atomicStore(&delta_fixed_cp[base + 2u], 0);
+    atomicStore(&delta_fixed_cp[base + 3u], 0);
+}
+
+@compute @workgroup_size(64)
+fn contact_damp_vel_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let ci = gid.x;
+    let cnt = min(hash_data_r_cp[HASH_OFF_CONTACT_CNT], u_cp.max_contacts);
+    if (ci >= cnt) { return; }
+    let c = contacts_r_cp[ci];
+    let rv = c.w0 * vel_rw_cp[c.v0].xyz
+        + c.w1 * vel_rw_cp[c.v1].xyz
+        + c.w2 * vel_rw_cp[c.v2].xyz
+        + c.w3 * vel_rw_cp[c.v3].xyz;
+    let sn = vec3<f32>(c.snx, c.sny, c.snz);
+    let rel_vn = dot(rv, sn);
+    if (rel_vn >= -1e-8) { return; }
+    let im0 = pos_rw_cp[c.v0].w;
+    let im1 = pos_rw_cp[c.v1].w;
+    let im2 = pos_rw_cp[c.v2].w;
+    let im3 = pos_rw_cp[c.v3].w;
+    let denom = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+    if (denom < 1e-10) { return; }
+    let j_n = (rel_vn * 0.75) / denom;
+    var imp = sn * j_n;
+    let mu = u_cp.contact_friction;
+    if (mu > 1e-4) {
+        let vt = rv - rel_vn * sn;
+        let vt_len = length(vt);
+        if (vt_len > 1e-8) {
+            let j_t = min(vt_len / denom, mu * abs(j_n));
+            imp = imp + vt * (j_t / vt_len);
+        }
+    }
+    add_delta_vec(c.v0, -imp * (c.w0 * im0), VEL_FIXED_SCALE, abs(c.w0));
+    add_delta_vec(c.v1, -imp * (c.w1 * im1), VEL_FIXED_SCALE, abs(c.w1));
+    add_delta_vec(c.v2, -imp * (c.w2 * im2), VEL_FIXED_SCALE, abs(c.w2));
+    add_delta_vec(c.v3, -imp * (c.w3 * im3), VEL_FIXED_SCALE, abs(c.w3));
+}
+
+@compute @workgroup_size(64)
+fn contact_apply_vel(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_cp.num_verts) { return; }
+    let base = i * 4u;
+    let wt_milli = atomicLoad(&delta_fixed_cp[base + 3u]);
+    if (wt_milli <= 0) { return; }
+    let wt_norm = max(f32(wt_milli) * 0.001, 1.0);
+    let inv = 1.0 / (VEL_FIXED_SCALE * wt_norm);
+    let dvx = f32(atomicLoad(&delta_fixed_cp[base])) * inv;
+    let dvy = f32(atomicLoad(&delta_fixed_cp[base + 1u])) * inv;
+    let dvz = f32(atomicLoad(&delta_fixed_cp[base + 2u])) * inv;
+    let v4 = vel_rw_cp[i];
+    vel_rw_cp[i] = vec4<f32>(v4.xyz + vec3<f32>(dvx, dvy, dvz), v4.w);
+    atomicStore(&delta_fixed_cp[base], 0);
+    atomicStore(&delta_fixed_cp[base + 1u], 0);
+    atomicStore(&delta_fixed_cp[base + 2u], 0);
+    atomicStore(&delta_fixed_cp[base + 3u], 0);
+}
+
+// ============================================================================
+// PASS 8: Zero-Copy Render VBO Generation + Vertex Telemetry Reduction
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_rv: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_rv: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> prev_pos_r_rv: array<vec4<f32>>; // .w = vert_area
+@group(0) @binding(3) var<storage, read_write> vnorm_rw_rv: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> tri_lam_r_rv: array<TriLambdaGpu>;
+@group(0) @binding(5) var<storage, read> tri_aux_r_rv: array<vec4<f32>>; // .w = tri_area
+@group(0) @binding(6) var<storage, read> vert_tri_csr_rv: array<u32>;
+@group(0) @binding(7) var<storage, read_write> render_verts_rw: array<RenderVertexGpu>;
+@group(0) @binding(8) var<storage, read_write> state_atomic_rv: array<atomic<i32>>;
+
+// Note: uses Group 1? No, we need vert_static_meta + state_atomic for colors & telemetry!
+// Keep strictly <= 7 storage buffers by splitting:
+//   8A: gather_vert_strain_tension (6 storage) -> writes vnorm.w = strain, vert_tension[i] = tension
+//   8B: build_render_verts (6 storage) -> writes render_verts_rw directly + updates max_strain/max_tension/bend_axes!
+
+@compute @workgroup_size(64)
+fn gather_vert_strain_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_rv.num_verts) { return; }
+    let off_base = u_rv.num_verts + 1u;
+    let s = vert_tri_csr_rv[i];
+    let e = vert_tri_csr_rv[i + 1u];
+    var max_strain = 0.0;
+    var tens_sum = 0.0;
+    var util_sum = 0.0;
+    for (var k = s; k < e; k = k + 1u) {
+        let t = vert_tri_csr_rv[off_base + k];
+        let tl = tri_lam_r_rv[t];
+        max_strain = max(max_strain, tl.tri_strain);
+        let area = tri_aux_r_rv[t].w;
+        tens_sum = tens_sum + tl.tri_tension * (area / 3.0);
+        util_sum = util_sum + tl.tri_util * (area / 3.0);
+    }
+    let va = prev_pos_r_rv[i].w;
+    var vt = 0.0;
+    var vu = 0.0;
+    if (va > 1e-10) {
+        vt = tens_sum / va;
+        vu = util_sum / va;
+        atomicMax(&state_atomic_rv[ST_PEAK_CLOTH_TENS], bitcast<i32>(max(vt, 0.0)));
+        atomicMax(&state_atomic_rv[ST_PEAK_CLOTH_UTIL], bitcast<i32>(max(vu, 0.0)));
+    }
+    let vn = vnorm_rw_rv[i].xyz;
+    vnorm_rw_rv[i] = vec4<f32>(vn, max_strain);
+    // Stash nodal (tension, utilization) temporarily in render_verts_rw[i] for 8A2 & 8B!
+    render_verts_rw[i].px = vt;
+    render_verts_rw[i].py = vu;
+    render_verts_rw[i]._pad = vt;
+}
+
+// ============================================================================
+// PASS 8A2: Mesh-Independent Characteristic-Length (1.5 cm) Failure Averaging (5 storage buffers)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_fa: SimUniforms;
+@group(0) @binding(1) var<storage, read> cloth_avg_r: array<u32>;
+@group(0) @binding(2) var<storage, read> seam_avg_r: array<u32>;
+@group(0) @binding(3) var<storage, read> render_verts_fa: array<RenderVertexGpu>;
+@group(0) @binding(4) var<storage, read> stitches_fa: array<StitchGpu>;
+@group(0) @binding(5) var<storage, read_write> state_atomic_fa: array<atomic<i32>>;
+
+@compute @workgroup_size(64)
+fn smooth_cloth_failure_metric(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let n = u_fa.num_verts;
+    if (i >= n) { return; }
+    let s = cloth_avg_r[i];
+    let e = cloth_avg_r[i + 1u];
+    let nnz = cloth_avg_r[n];
+    let nbr_base = n + 1u;
+    let wt_base = nbr_base + nnz;
+    var avg_t = 0.0;
+    var avg_u = 0.0;
+    for (var k = s; k < e; k = k + 1u) {
+        let u = cloth_avg_r[nbr_base + k];
+        let w = bitcast<f32>(cloth_avg_r[wt_base + k]);
+        let rv = render_verts_fa[u];
+        avg_t = avg_t + rv.px * w;
+        avg_u = avg_u + rv.py * w;
+    }
+    atomicMax(&state_atomic_fa[ST_MAX_CLOTH_TENS], bitcast<i32>(max(avg_t, 0.0)));
+    atomicMax(&state_atomic_fa[ST_MAX_CLOTH_UTIL], bitcast<i32>(max(avg_u, 0.0)));
+}
+
+@compute @workgroup_size(64)
+fn smooth_seam_failure_metric(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let n = u_fa.num_stitches;
+    if (i >= n) { return; }
+    let raw_t = stitches_fa[i].tension_n_per_cm;
+    atomicMax(&state_atomic_fa[ST_PEAK_SEAM_TENS], bitcast<i32>(max(raw_t, 0.0)));
+    let s = seam_avg_r[i];
+    let e = seam_avg_r[i + 1u];
+    let nnz = seam_avg_r[n];
+    let nbr_base = n + 1u;
+    let wt_base = nbr_base + nnz;
+    var avg_st = 0.0;
+    for (var k = s; k < e; k = k + 1u) {
+        let j = seam_avg_r[nbr_base + k];
+        let w = bitcast<f32>(seam_avg_r[wt_base + k]);
+        avg_st = avg_st + stitches_fa[j].tension_n_per_cm * w;
+    }
+    atomicMax(&state_atomic_fa[ST_MAX_SEAM_TENS], bitcast<i32>(max(avg_st, 0.0)));
+}
+
+// ============================================================================
+// PASS 8B: Build Zero-Copy Render VBO + Reduce Max Strain/Tension & Bend Axes
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_br: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_br: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> vnorm_r_br: array<vec4<f32>>; // .xyz = normal, .w = strain
+@group(0) @binding(3) var<storage, read> vert_cmeta_br: array<i32>; // [cin, cout, piece_idx, weld_group]
+@group(0) @binding(4) var<storage, read> bend_role_flags_br: array<u32>; // 0=none, 1=u_top, 2=u_bot, 3=l_top, 4=l_bot
+@group(0) @binding(5) var<storage, read_write> render_verts_br: array<RenderVertexGpu>;
+@group(0) @binding(6) var<storage, read_write> state_atomic_br: array<atomic<i32>>;
+
+@compute @workgroup_size(64)
+fn build_render_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_br.num_verts) { return; }
+    let p = pos_r_br[i].xyz;
+    if (!(abs(p.x) < 1e6) || !(abs(p.y) < 1e6) || !(abs(p.z) < 1e6)) {
+        atomicStore(&state_atomic_br[ST_NON_FINITE], 1);
+    }
+    let vn4 = vnorm_r_br[i];
+    let n = vn4.xyz;
+    let strain = vn4.w;
+    let tension = render_verts_br[i]._pad;
+
+    let cm = u_br.color_mode & 0xFFu;
+    let cmap = (u_br.color_mode >> 8u) & 0xFFu;
+    var col = vec3<f32>(0.55, 0.60, 0.68);
+    if (cm == 0u) {
+        let cin = vert_cmeta_br[i * 4u];
+        let cout = vert_cmeta_br[i * 4u + 1u];
+        if (cin >= 0 && cout >= 0) {
+            col = vec3<f32>(0.92, 0.58, 0.18);
+        } else if (cin >= 0 && cin < 32) {
+            col = u_br.ch_colors[u32(cin)].xyz;
+        } else if (cout >= 0 && cout < 32) {
+            col = u_br.ch_colors[u32(cout)].xyz;
+        }
+    } else if (cm == 1u) {
+        col = scalar_to_rgb_cmap(strain / max(u_br.high_strain, 1.0), cmap);
+    } else {
+        col = scalar_to_rgb_cmap(tension / max(u_br.cloth_break * 0.65, 1.0), cmap);
+    }
+
+    render_verts_br[i] = RenderVertexGpu(
+        p.x, p.y, p.z,
+        n.x, n.y, n.z,
+        col.x, col.y, col.z,
+        tension
+    );
+
+    // Parallel telemetry reductions (non-negative f32 bit-order == i32 order!)
+    // Note: ST_MAX_CLOTH_TENS / ST_MAX_CLOTH_UTIL are reduced by smooth_cloth_failure_metric.
+    let strain_bits = bitcast<i32>(max(strain, 0.0));
+    atomicMax(&state_atomic_br[ST_MAX_STRAIN], strain_bits);
+    let px_mm = i32(clamp(p.x * 1000.0, -99999999.0, 99999999.0));
+    let py_mm = i32(clamp(p.y * 1000.0, -99999999.0, 99999999.0));
+    let pz_mm = i32(clamp(p.z * 1000.0, -99999999.0, 99999999.0));
+    atomicMin(&state_atomic_br[ST_AABB_MIN_X], px_mm);
+    atomicMin(&state_atomic_br[ST_AABB_MIN_Y], py_mm);
+    atomicMin(&state_atomic_br[ST_AABB_MIN_Z], pz_mm);
+    atomicMax(&state_atomic_br[ST_AABB_MAX_X], px_mm);
+    atomicMax(&state_atomic_br[ST_AABB_MAX_Y], py_mm);
+    atomicMax(&state_atomic_br[ST_AABB_MAX_Z], pz_mm);
+
+    let rf = bend_role_flags_br[i];
+    if (rf >= 1u && rf <= 4u) {
+        let base = ST_BEND_AXES + (rf - 1u) * 4u;
+        atomicAdd(&state_atomic_br[base], i32(clamp(p.x * AXIS_FIXED_SCALE, -1e8, 1e8)));
+        atomicAdd(&state_atomic_br[base + 1u], i32(clamp(p.y * AXIS_FIXED_SCALE, -1e8, 1e8)));
+        atomicAdd(&state_atomic_br[base + 2u], i32(clamp(p.z * AXIS_FIXED_SCALE, -1e8, 1e8)));
+        atomicAdd(&state_atomic_br[base + 3u], 1);
+    }
+}
+
+// ============================================================================
+// PASS 9: Telemetry Reductions (Chamber Volumes, Seam Tension, Weights) & Seam VBO
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_tel: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_tel: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> chamber_tris_r: array<vec4<u32>>; // [i0, i1, i2, chamber_slot]
+@group(0) @binding(3) var<storage, read> stitches_r_tel: array<StitchGpu>;
+@group(0) @binding(4) var<storage, read> weight_binds_r: array<WeightBindGpu>;
+@group(0) @binding(5) var<storage, read_write> state_atomic_tel: array<atomic<i32>>;
+
+@compute @workgroup_size(64)
+fn reduce_chamber_volumes(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= u_tel.num_chamber_tris) { return; }
+    let ct = chamber_tris_r[idx];
+    let a = pos_r_tel[ct.x].xyz;
+    let b = pos_r_tel[ct.y].xyz;
+    let c = pos_r_tel[ct.z].xyz;
+    let vol_l = dot(a, cross(b, c)) * (1000.0 / 6.0);
+    let slot = ct.w;
+    if (slot < 32u) {
+        atomicAdd(&state_atomic_tel[ST_CHAMBER_VOLS + slot], i32(clamp(vol_l * VOL_FIXED_SCALE, -1e8, 1e8)));
+    }
+}
+
+@compute @workgroup_size(64)
+fn reduce_stitch_telemetry(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let s = gid.x;
+    if (s >= u_tel.num_stitches) { return; }
+    let t = stitches_r_tel[s].tension_n_per_cm;
+    atomicMax(&state_atomic_tel[ST_MAX_SEAM_TENS], bitcast<i32>(max(t, 0.0)));
+}
+
+@compute @workgroup_size(64)
+fn reduce_weight_centroids(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let k = gid.x;
+    if (k >= u_tel.num_weight_bindings) { return; }
+    let wb = weight_binds_r[k];
+    if (wb.weight_slot >= 16u) { return; }
+    let p = pos_r_tel[wb.vert_idx].xyz * wb.wt;
+    let base = ST_WEIGHTS + wb.weight_slot * 4u;
+    atomicAdd(&state_atomic_tel[base], i32(clamp(p.x * WEIGHT_FIXED_SCALE, -1e8, 1e8)));
+    atomicAdd(&state_atomic_tel[base + 1u], i32(clamp(p.y * WEIGHT_FIXED_SCALE, -1e8, 1e8)));
+    atomicAdd(&state_atomic_tel[base + 2u], i32(clamp(p.z * WEIGHT_FIXED_SCALE, -1e8, 1e8)));
+}
+
+// ============================================================================
+// PASS 10: Zero-Copy Seam Line VBO Generation
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_sl: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_sl: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> stitches_r_sl: array<StitchGpu>;
+@group(0) @binding(3) var<storage, read> seam_edges_r_sl: array<SeamEdgeMetaGpu>;
+@group(0) @binding(4) var<storage, read_write> seam_line_verts_rw: array<LineVertexGpu>;
+@group(0) @binding(5) var<storage, read_write> highlight_line_verts_rw: array<LineVertexGpu>;
+
+@compute @workgroup_size(64)
+fn build_seam_lines(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= u_sl.num_seam_edges) { return; }
+    let se = seam_edges_r_sl[idx];
+    let pa = pos_r_sl[se.v0].xyz;
+    let pb = pos_r_sl[se.v1].xyz;
+    let is_hl = (u_sl.highlighted_seam_idx >= 0) && (i32(se.seam_idx) == u_sl.highlighted_seam_idx);
+
+    let cm = u_sl.color_mode & 0xFFu;
+    let cmap = (u_sl.color_mode >> 8u) & 0xFFu;
+    var col = vec3<f32>(se.r, se.g, se.b);
+    if (cm == 2u) {
+        let t0 = select(0.0, stitches_r_sl[se.stitch0].tension_n_per_cm, se.stitch0 < u_sl.num_stitches);
+        let t1 = select(0.0, stitches_r_sl[se.stitch1].tension_n_per_cm, se.stitch1 < u_sl.num_stitches);
+        col = scalar_to_rgb_cmap(((t0 + t1) * 0.5) / max(u_sl.seam_break * 0.8, 1.0), cmap);
+    } else if (cm == 1u) {
+        let t0 = select(0.0, stitches_r_sl[se.stitch0].tension_n_per_cm, se.stitch0 < u_sl.num_stitches);
+        let t1 = select(0.0, stitches_r_sl[se.stitch1].tension_n_per_cm, se.stitch1 < u_sl.num_stitches);
+        col = scalar_to_rgb_cmap(((t0 + t1) * 0.5) / max(u_sl.seam_break, 1.0), cmap);
+    }
+
+    let v_idx = idx * 2u;
+    if (is_hl) {
+        // Degenerate zero-length line in normal seam pass; bright cyan in highlight pass
+        seam_line_verts_rw[v_idx] = LineVertexGpu(pa.x, pa.y, pa.z, col.x, col.y, col.z);
+        seam_line_verts_rw[v_idx + 1u] = LineVertexGpu(pa.x, pa.y, pa.z, col.x, col.y, col.z);
+        highlight_line_verts_rw[v_idx] = LineVertexGpu(pa.x, pa.y, pa.z, 0.13, 0.83, 0.93);
+        highlight_line_verts_rw[v_idx + 1u] = LineVertexGpu(pb.x, pb.y, pb.z, 0.13, 0.83, 0.93);
+    } else {
+        seam_line_verts_rw[v_idx] = LineVertexGpu(pa.x, pa.y, pa.z, col.x, col.y, col.z);
+        seam_line_verts_rw[v_idx + 1u] = LineVertexGpu(pb.x, pb.y, pb.z, col.x, col.y, col.z);
+        highlight_line_verts_rw[v_idx] = LineVertexGpu(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        highlight_line_verts_rw[v_idx + 1u] = LineVertexGpu(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    }
+}
+
+// ============================================================================
+// PASS 11: GPU Spatial-Hash Non-Adjacent Edge-Triangle Intersection Counter (6 storage buffers)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_isect: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_isect: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> edge_geom_r_isect: array<EdgeContactGeomGpu>;
+@group(0) @binding(3) var<storage, read> tri_geom_r_isect: array<TriContactGeomGpu>;
+@group(0) @binding(4) var<storage, read> vert_cmeta_isect: array<i32>;
+@group(0) @binding(5) var<storage, read> hash_data_isect: array<u32>;
+@group(0) @binding(6) var<storage, read_write> state_atomic_isect: array<atomic<i32>>;
+
+@compute @workgroup_size(64)
+fn detect_mesh_intersections(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let e = gid.x;
+    if (e >= u_isect.num_edges) { return; }
+
+    let eg = edge_geom_r_isect[e];
+    let p0 = pos_r_isect[eg.v0].xyz;
+    let p1 = pos_r_isect[eg.v1].xyz;
+    let d = p1 - p0;
+    let emin = min(p0, p1);
+    let emax = max(p0, p1);
+    let wg0 = i32(eg.wg0);
+    let wg1 = i32(eg.wg1);
+
+    let inv_cell = 1.0 / max(u_isect.contact_cell, 1e-4);
+    let ix0 = i32(floor(emin.x * inv_cell));
+    let ix1 = min(i32(floor(emax.x * inv_cell)), ix0 + 4);
+    let iy0 = i32(floor(emin.y * inv_cell));
+    let iy1 = min(i32(floor(emax.y * inv_cell)), iy0 + 4);
+    let iz0 = i32(floor(emin.z * inv_cell));
+    let iz1 = min(i32(floor(emax.z * inv_cell)), iz0 + 4);
+    let multi_cell = (ix0 != ix1) || (iy0 != iy1) || (iz0 != iz1);
+
+    var seen = array<u32, 32>();
+    var n_seen = 0u;
+    var hits = 0i;
+
+    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
+        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
+            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
+                let h = hash_cell(ix, iy, iz);
+                let b_start = hash_data_isect[HASH_OFF_STARTS + h];
+                let b_end = min(hash_data_isect[HASH_OFF_STARTS + h + 1u], u_isect.max_hash_entries);
+                for (var bi = b_start; bi < b_end; bi = bi + 1u) {
+                    let t = hash_data_isect[HASH_OFF_ENTRIES + bi];
+                    let tg = tri_geom_r_isect[t];
+
+                    let wga = vert_cmeta_isect[tg.i0 * 4u + 3u];
+                    let wgb = vert_cmeta_isect[tg.i1 * 4u + 3u];
+                    let wgc = vert_cmeta_isect[tg.i2 * 4u + 3u];
+                    if (wg0 == wga || wg0 == wgb || wg0 == wgc
+                        || wg1 == wga || wg1 == wgb || wg1 == wgc)
+                    {
+                        continue;
+                    }
+
+                    let pa = pos_r_isect[tg.i0].xyz;
+                    let pb = pos_r_isect[tg.i1].xyz;
+                    let pc = pos_r_isect[tg.i2].xyz;
+                    let tmin = min(min(pa, pb), pc);
+                    let tmax = max(max(pa, pb), pc);
+                    if (emax.x < tmin.x || emin.x > tmax.x
+                        || emax.y < tmin.y || emin.y > tmax.y
+                        || emax.z < tmin.z || emin.z > tmax.z)
+                    {
+                        continue;
+                    }
+
+                    if (multi_cell) {
+                        var dup = false;
+                        for (var si = 0u; si < n_seen; si = si + 1u) {
+                            if (seen[si] == t) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (dup) { continue; }
+                        if (n_seen < 32u) {
+                            seen[n_seen] = t;
+                            n_seen = n_seen + 1u;
+                        }
+                    }
+
+                    // Strict interior Möller-Trumbore segment-vs-triangle pierce test
+                    let e1 = pb - pa;
+                    let e2 = pc - pa;
+                    let hv = cross(d, e2);
+                    let det = dot(e1, hv);
+                    if (abs(det) < 1e-8) { continue; }
+                    let inv_det = 1.0 / det;
+                    let sv = p0 - pa;
+                    let u = dot(sv, hv) * inv_det;
+                    if (u <= 1e-3 || u >= 1.0 - 1e-3) { continue; }
+                    let qv = cross(sv, e1);
+                    let v = dot(d, qv) * inv_det;
+                    if (v <= 1e-3 || u + v >= 1.0 - 1e-3) { continue; }
+                    let seg_t = dot(e2, qv) * inv_det;
+                    if (seg_t > 1e-3 && seg_t < 1.0 - 1e-3) {
+                        hits = hits + 1i;
+                    }
+                }
+            }
+        }
+    }
+
+    if (hits > 0i) {
+        atomicAdd(&state_atomic_isect[ST_INTERSECT_CNT], hits);
+    }
+}
+
+// ============================================================================
+// PASS 12: Indirect Dispatch Argument Builder for Contact Passes (3 storage buffers)
+// Writes 3 DispatchIndirectArgs (16-byte stride, 48 bytes total):
+//   [0..3]:  contact workgroups = ((min(cnt, max_contacts) + 63) / 64, 1, 1)
+//   [4..7]:  vertex workgroups  = (select(0, (num_verts + 63) / 64, cnt > 0), 1, 1)
+//   [8..11]: base-stab workgroups = (select(0, (num_base_stab + 63) / 64, cnt > 0), 1, 1)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_ind: SimUniforms;
+@group(0) @binding(1) var<storage, read> hash_data_r_ind: array<u32>;
+@group(0) @binding(2) var<storage, read_write> state_atomic_ind: array<atomic<i32>>;
+@group(0) @binding(3) var<storage, read_write> indirect_args_rw: array<u32>;
+
+@compute @workgroup_size(1)
+fn prepare_contact_indirect() {
+    let cnt = min(hash_data_r_ind[HASH_OFF_CONTACT_CNT], u_ind.max_contacts);
+    atomicMax(&state_atomic_ind[ST_CONTACT_CNT], i32(cnt));
+    let c_wg = (cnt + 63u) / 64u;
+    let v_wg = select(0u, (u_ind.num_verts + 63u) / 64u, cnt > 0u);
+    let bs_wg = select(0u, (u_ind.num_base_stab + 63u) / 64u, cnt > 0u);
+
+    indirect_args_rw[0] = c_wg;
+    indirect_args_rw[1] = 1u;
+    indirect_args_rw[2] = 1u;
+    indirect_args_rw[3] = 0u;
+
+    indirect_args_rw[4] = v_wg;
+    indirect_args_rw[5] = 1u;
+    indirect_args_rw[6] = 1u;
+    indirect_args_rw[7] = 0u;
+
+    indirect_args_rw[8] = bs_wg;
+    indirect_args_rw[9] = 1u;
+    indirect_args_rw[10] = 1u;
+    indirect_args_rw[11] = 0u;
+
+    // Optional per-color stitch workgroup counts stored in entry [3 + k].w (padding word)
+    let total_entries = arrayLength(&indirect_args_rw) / 4u;
+    for (var k = 3u; k < total_entries; k = k + 1u) {
+        let base = k * 4u;
+        let st_wg = indirect_args_rw[base + 3u];
+        indirect_args_rw[base] = select(0u, st_wg, cnt > 0u);
+        indirect_args_rw[base + 1u] = 1u;
+        indirect_args_rw[base + 2u] = 1u;
+    }
+}
+
+// ============================================================================
+// PASS 13: GPU-Resident Per-Substep Polytropic Sealed Gas + Valve/Hose Flow (4 storage buffers)
+// Exact CPU pneumatics.rs parity:
+//   - Adiabatic compression/expansion work T *= (V_prev / V)^(gamma - 1)
+//   - Per-substep ISO 6358 compressible orifice + Darcy-Weisbach hose bisection
+//   - Thin-fabric wall thermal relaxation (tau = 0.35 s)
+//   - GPU-owned live gas state across async pipelined frames (zero CPU overwrite)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_gas: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> state_atomic_gas: array<atomic<i32>>;
+@group(0) @binding(2) var<storage, read_write> live_gas_rw: array<LiveGasGpu>;
+@group(0) @binding(3) var<storage, read_write> state_f32_gas: array<f32>;
+@group(0) @binding(4) var<storage, read> gas_ctrl_r: array<GasCtrlGpu>;
+
+const GAS_PI: f32 = 3.14159265359;
+const GAS_P_ATM: f32 = 101325.0;
+const GAS_MIN_GAUGE_PA: f32 = -95000.0;
+const GAS_R_AIR: f32 = 287.05;
+const GAS_T_AIR: f32 = 293.15;
+const GAS_GAMMA: f32 = 1.4;
+const GAS_CV_AIR: f32 = 717.625; // R_AIR / (GAMMA - 1)
+const GAS_H_WALL: f32 = 25.0;    // overall wall heat transfer coeff W/(m^2*K)
+const GAS_MU_AIR: f32 = 1.81e-5;
+const GAS_ORIFICE_CD: f32 = 0.65;
+const GAS_HOSE_MINOR_K: f32 = 1.5;
+
+fn gpu_orifice_mass_flow_kg_s(p_up_abs: f32, p_down_abs: f32, orifice_diam_m: f32, t_up_k: f32) -> f32 {
+    if (p_up_abs <= p_down_abs || p_up_abs <= 1.0 || orifice_diam_m <= 1e-6) {
+        return 0.0;
+    }
+    let rt = GAS_R_AIR * clamp(t_up_k, 100.0, 2000.0);
+    let area = 0.25 * GAS_PI * orifice_diam_m * orifice_diam_m;
+    let r = clamp(p_down_abs / p_up_abs, 0.0, 1.0);
+    // (2 / (gamma + 1))^(gamma / (gamma - 1)) = 0.5282817877
+    let r_crit = 0.52828179;
+    if (r <= r_crit) {
+        // (2 / (gamma + 1))^((gamma + 1) / (gamma - 1)) = (2 / 2.4)^6 = 0.33489798
+        let choked_term = (GAS_GAMMA / rt) * 0.33489798;
+        return GAS_ORIFICE_CD * area * p_up_abs * sqrt(choked_term);
+    } else {
+        let r_safe = max(r, 1e-6);
+        let p1 = pow(r_safe, 2.0 / GAS_GAMMA);
+        let p2 = pow(r_safe, (GAS_GAMMA + 1.0) / GAS_GAMMA);
+        let sub_term = (2.0 * GAS_GAMMA / (rt * (GAS_GAMMA - 1.0))) * max(p1 - p2, 0.0);
+        return GAS_ORIFICE_CD * area * p_up_abs * sqrt(sub_term);
+    }
+}
+
+fn gpu_hose_pressure_drop_pa(mdot: f32, p_mean_abs: f32, hose_diam_m: f32, hose_len_m: f32, t_k: f32) -> f32 {
+    if (mdot <= 1e-12 || hose_diam_m <= 1e-6 || p_mean_abs <= 1.0) {
+        return 0.0;
+    }
+    let rt = GAS_R_AIR * clamp(t_k, 100.0, 2000.0);
+    let area = 0.25 * GAS_PI * hose_diam_m * hose_diam_m;
+    let rho = max(p_mean_abs / rt, 0.02);
+    let re = (4.0 * mdot) / (GAS_PI * hose_diam_m * GAS_MU_AIR);
+    var f_darcy: f32;
+    if (re <= 2300.0) {
+        f_darcy = 64.0 / max(re, 1.0);
+    } else if (re >= 4000.0) {
+        f_darcy = 0.3164 * pow(re, -0.25);
+    } else {
+        let t = (re - 2300.0) / 1700.0;
+        let f_lam = 64.0 / 2300.0;
+        let f_turb = 0.3164 * 0.12574334; // 4000^-0.25
+        f_darcy = f_lam + t * (f_turb - f_lam);
+    }
+    let k_tot = f_darcy * (max(hose_len_m, 0.0) / hose_diam_m) + GAS_HOSE_MINOR_K;
+    return k_tot * (mdot * mdot) / (2.0 * rho * area * area);
+}
+
+// Coupled series Valve -> Hose mass flow (fill direction)
+fn gpu_coupled_valve_hose_flow_kg_s(
+    p_up_abs: f32,
+    p_down_abs: f32,
+    orifice_diam_m: f32,
+    hose_diam_m: f32,
+    hose_len_m: f32,
+    t_up_k: f32,
+) -> f32 {
+    if (p_up_abs <= p_down_abs + 1e-3 || orifice_diam_m <= 1e-6 || hose_diam_m <= 1e-6) {
+        return 0.0;
+    }
+    var lo = p_down_abs;
+    var hi = p_up_abs;
+    for (var it = 0u; it < 24u; it = it + 1u) {
+        let mid = 0.5 * (lo + hi);
+        let mdot = gpu_orifice_mass_flow_kg_s(p_up_abs, mid, orifice_diam_m, t_up_k);
+        let p_hose_mean = 0.5 * (mid + p_down_abs);
+        let dp_hose = gpu_hose_pressure_drop_pa(mdot, p_hose_mean, hose_diam_m, hose_len_m, t_up_k);
+        let residual = (mid - p_down_abs) - dp_hose;
+        if (residual < 0.0) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let p_mid = 0.5 * (lo + hi);
+    return gpu_orifice_mass_flow_kg_s(p_up_abs, p_mid, orifice_diam_m, t_up_k);
+}
+
+// Coupled series Hose -> Valve mass flow (vent direction: chamber -> hose -> valve -> exhaust)
+fn gpu_coupled_hose_valve_vent_flow_kg_s(
+    p_up_abs: f32,
+    p_down_abs: f32,
+    orifice_diam_m: f32,
+    hose_diam_m: f32,
+    hose_len_m: f32,
+    t_up_k: f32,
+) -> f32 {
+    if (p_up_abs <= p_down_abs + 1e-3 || orifice_diam_m <= 1e-6 || hose_diam_m <= 1e-6) {
+        return 0.0;
+    }
+    var lo = p_down_abs;
+    var hi = p_up_abs;
+    for (var it = 0u; it < 24u; it = it + 1u) {
+        let mid = 0.5 * (lo + hi);
+        let mdot = gpu_orifice_mass_flow_kg_s(mid, p_down_abs, orifice_diam_m, t_up_k);
+        let p_hose_mean = 0.5 * (p_up_abs + mid);
+        let dp_hose = gpu_hose_pressure_drop_pa(mdot, p_hose_mean, hose_diam_m, hose_len_m, t_up_k);
+        let residual = (p_up_abs - mid) - dp_hose;
+        if (residual > 0.0) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let p_mid = 0.5 * (lo + hi);
+    return gpu_orifice_mass_flow_kg_s(p_mid, p_down_abs, orifice_diam_m, t_up_k);
+}
+
+@compute @workgroup_size(32)
+fn frame_init_sealed_gas(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let cid = gid.x;
+    if (cid >= 32u) { return; }
+    let ctrl = gas_ctrl_r[cid];
+    var g = live_gas_rw[cid];
+    let sealed_active = (ctrl.flags & 1u) != 0u;
+    let force_init = (ctrl.flags & 2u) != 0u;
+    if (!sealed_active) {
+        g.p_gauge_pa = ctrl.p_regulated_pa;
+        g.air_mass_kg = ctrl.init_air_mass_kg;
+        g.temp_k = ctrl.init_temp_k;
+        g.last_vol_m3 = ctrl.init_last_vol_m3;
+        g.flow_accum_kg = 0.0;
+        g.spool_pos = 0.0;
+    } else if (force_init || g.air_mass_kg <= 1e-12) {
+        g.p_gauge_pa = select(ctrl.p_regulated_pa, max(ctrl.init_air_mass_kg * GAS_R_AIR * ctrl.init_temp_k / max(ctrl.init_last_vol_m3, 1e-6) - GAS_P_ATM, GAS_MIN_GAUGE_PA), (ctrl.flags & 4u) != 0u);
+        g.air_mass_kg = ctrl.init_air_mass_kg;
+        g.temp_k = ctrl.init_temp_k;
+        g.last_vol_m3 = ctrl.init_last_vol_m3;
+        g.flow_accum_kg = 0.0;
+        g.spool_pos = ctrl._gpad;
+    } else {
+        // Active sealed / flow-limited chamber continuing from previous GPU frame: keep live GPU gas state!
+        g.flow_accum_kg = 0.0;
+    }
+    live_gas_rw[cid] = g;
+    if (ctrl.vol_slot < 32u) {
+        if (sealed_active) {
+            state_f32_gas[8u + ctrl.vol_slot] = g.p_gauge_pa;
+            state_f32_gas[40u + ctrl.vol_slot] = g.temp_k;
+            state_f32_gas[72u + ctrl.vol_slot] = g.air_mass_kg;
+            state_f32_gas[104u + ctrl.vol_slot] = 0.0;
+        } else {
+            // Regulated / startup-ramp mode: zero temp_k so CPU telemetry harvest does not
+            // overwrite target_pressures_pa with the mid-ramp effective pressure.
+            state_f32_gas[40u + ctrl.vol_slot] = 0.0;
+            state_f32_gas[104u + ctrl.vol_slot] = 0.0;
+        }
+    }
+}
+
+@compute @workgroup_size(32)
+fn clear_substep_chamber_vols(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let slot = gid.x;
+    if (slot < 32u) {
+        atomicStore(&state_atomic_gas[ST_CHAMBER_VOLS + slot], 0);
+    }
+}
+
+@compute @workgroup_size(32)
+fn update_sealed_gas_substep(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let cid = gid.x;
+    if (cid >= 32u) { return; }
+    let ctrl = gas_ctrl_r[cid];
+    if ((ctrl.flags & 1u) == 0u || ctrl.vol_slot >= 32u) { return; }
+    var g = live_gas_rw[cid];
+
+    let vol_l = abs(f32(atomicLoad(&state_atomic_gas[ST_CHAMBER_VOLS + ctrl.vol_slot])) / VOL_FIXED_SCALE);
+    let vol_m3 = max(vol_l * 0.001, 1e-6);
+
+    var temp_k = g.temp_k;
+    if (!(temp_k > 10.0) || !(temp_k < 10000.0)) { temp_k = GAS_T_AIR; }
+
+    // 1. Adiabatic compression/expansion work from live substep volume change
+    if (g.last_vol_m3 > 1e-6 && abs(g.last_vol_m3 - vol_m3) > 1e-12) {
+        let v_ratio = clamp(g.last_vol_m3 / vol_m3, 0.5, 2.0);
+        temp_k = temp_k * pow(v_ratio, GAS_GAMMA - 1.0);
+    }
+
+    // 2. Valve spool response lag & optional proportional pressure regulator
+    let p_ch_abs = max(g.air_mass_kg * GAS_R_AIR * temp_k / vol_m3, GAS_P_ATM * 0.05);
+    let p_ch_gauge = p_ch_abs - GAS_P_ATM;
+    let is_reg_ctrl = ((ctrl.flags & 4u) != 0u) && (ctrl.valve_dir == 0);
+    var spool_target = 0.0;
+    if (is_reg_ctrl) {
+        spool_target = clamp((ctrl.p_regulated_pa - p_ch_gauge) / 5000.0, -1.0, 1.0);
+    } else if (ctrl.valve_dir > 0) {
+        spool_target = 1.0;
+    } else if (ctrl.valve_dir < 0) {
+        spool_target = -1.0;
+    }
+    var spool = g.spool_pos;
+    if (ctrl.valve_open_frac > 1e-5) {
+        let av = 1.0 - exp(-u_gas.dt / ctrl.valve_open_frac);
+        spool = clamp(spool + (spool_target - spool) * av, -1.0, 1.0);
+    } else {
+        spool = spool_target;
+    }
+    g.spool_pos = spool;
+
+    // 3. Exact per-substep coupled ISO 6358 orifice + Darcy-Weisbach hose mass transfer
+    //    with upstream T, physical hose->valve vent ordering, and optional leakage
+    var mdot = 0.0;
+    if (spool > 1e-4) {
+        let d_eff = ctrl.orifice_diam_m * sqrt(spool);
+        if (ctrl.p_res_abs_pa >= p_ch_abs) {
+            mdot = gpu_coupled_valve_hose_flow_kg_s(
+                ctrl.p_res_abs_pa,
+                p_ch_abs,
+                d_eff,
+                ctrl.hose_diam_m,
+                ctrl.hose_len_m,
+                GAS_T_AIR,
+            );
+        } else {
+            mdot = -gpu_coupled_hose_valve_vent_flow_kg_s(
+                p_ch_abs,
+                ctrl.p_res_abs_pa,
+                d_eff,
+                ctrl.hose_diam_m,
+                ctrl.hose_len_m,
+                temp_k,
+            );
+        }
+    } else if (spool < -1e-4) {
+        let d_eff = ctrl.orifice_diam_m * sqrt(-spool);
+        if (p_ch_abs >= GAS_P_ATM) {
+            mdot = -gpu_coupled_hose_valve_vent_flow_kg_s(
+                p_ch_abs,
+                GAS_P_ATM,
+                d_eff,
+                ctrl.hose_diam_m,
+                ctrl.hose_len_m,
+                temp_k,
+            );
+        } else {
+            mdot = gpu_coupled_valve_hose_flow_kg_s(
+                GAS_P_ATM,
+                p_ch_abs,
+                d_eff,
+                ctrl.hose_diam_m,
+                ctrl.hose_len_m,
+                GAS_T_AIR,
+            );
+        }
+    }
+    if (ctrl.leak_diam_m > 1e-7) {
+        if (p_ch_abs > GAS_P_ATM + 1e-3) {
+            mdot = mdot - gpu_orifice_mass_flow_kg_s(p_ch_abs, GAS_P_ATM, ctrl.leak_diam_m, temp_k);
+        } else if (p_ch_abs + 1e-3 < GAS_P_ATM) {
+            mdot = mdot + gpu_orifice_mass_flow_kg_s(GAS_P_ATM, p_ch_abs, ctrl.leak_diam_m, GAS_T_AIR);
+        }
+    }
+
+    let m_prev = max(g.air_mass_kg, 1e-9);
+    var m_next = g.air_mass_kg + mdot * u_gas.dt;
+    let m_atm_min = GAS_P_ATM * vol_m3 / (GAS_R_AIR * max(temp_k, 100.0));
+    var has_tgt = false;
+    var p_tgt_abs = GAS_P_ATM;
+    if (is_reg_ctrl) {
+        has_tgt = true;
+        p_tgt_abs = max(GAS_P_ATM + max(ctrl.p_regulated_pa, GAS_MIN_GAUGE_PA), GAS_P_ATM * 0.05);
+    } else if (spool > 1e-4) {
+        has_tgt = true;
+        p_tgt_abs = ctrl.p_res_abs_pa;
+    } else if (spool < -1e-4 || ctrl.leak_diam_m > 1e-7) {
+        has_tgt = true;
+        p_tgt_abs = GAS_P_ATM;
+    }
+    if (has_tgt) {
+        if (p_ch_abs < p_tgt_abs) {
+            let dm_eq = max(((p_tgt_abs * vol_m3 / GAS_R_AIR) - m_prev * temp_k) / (GAS_GAMMA * GAS_T_AIR), 0.0);
+            m_next = min(m_next, m_prev + dm_eq);
+        } else if (p_ch_abs > p_tgt_abs) {
+            let m_eq = m_prev * pow(clamp(p_tgt_abs / p_ch_abs, 0.01, 1.0), 1.0 / GAS_GAMMA);
+            m_next = max(m_next, m_eq);
+        } else {
+            m_next = m_prev;
+        }
+    }
+    m_next = max(max(m_next, m_atm_min * 0.05), 1e-9);
+    let dm = m_next - g.air_mass_kg;
+
+    // 3. Open-system first-law energy balance (fill h_in = c_p*T_res, isentropic vent)
+    if (dm > 1e-12) {
+        temp_k = (m_prev * temp_k + dm * GAS_GAMMA * GAS_T_AIR) / max(m_next, 1e-9);
+    } else if (dm < -1e-12) {
+        let m_ratio = clamp(m_next / m_prev, 0.5, 1.0);
+        temp_k = temp_k * pow(m_ratio, GAS_GAMMA - 1.0);
+    }
+
+    // 4. Physical V/A-scaled chamber wall thermal relaxation toward ambient
+    let area = select(4.83597586 * pow(vol_m3, 0.6666667), ctrl.surface_area_m2, ctrl.surface_area_m2 > 1e-6);
+    let tau = clamp((m_next * GAS_CV_AIR) / (GAS_H_WALL * area), 0.05, 60.0);
+    let decay = exp(-u_gas.dt / tau);
+    temp_k = clamp(GAS_T_AIR + (temp_k - GAS_T_AIR) * decay, GAS_T_AIR * 0.55, GAS_T_AIR * 2.0);
+
+    let p_abs = m_next * GAS_R_AIR * temp_k / vol_m3;
+    let p_gauge = clamp(p_abs - GAS_P_ATM, GAS_MIN_GAUGE_PA, ctrl.p_cap_pa);
+
+    g.air_mass_kg = m_next;
+    g.temp_k = temp_k;
+    g.last_vol_m3 = vol_m3;
+    g.p_gauge_pa = p_gauge;
+    g.flow_accum_kg = g.flow_accum_kg + dm;
+    live_gas_rw[cid] = g;
+
+    // Mirror live pressure, temperature, air mass & frame-accumulated flow into state_f32
+    state_f32_gas[8u + ctrl.vol_slot] = p_gauge;
+    state_f32_gas[40u + ctrl.vol_slot] = temp_k;
+    state_f32_gas[72u + ctrl.vol_slot] = m_next;
+    state_f32_gas[104u + ctrl.vol_slot] = g.flow_accum_kg;
+}

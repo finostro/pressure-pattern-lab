@@ -1,0 +1,15 @@
+/target
+.agents/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Demo media
+*.gif
+*.mp4

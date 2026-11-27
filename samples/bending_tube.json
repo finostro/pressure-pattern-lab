@@ -1,0 +1,529 @@
+{
+  "version": 1,
+  "name": "Untitled Inflatable",
+  "description": "Blank 2D pattern canvas — add pieces and sew edges to simulate.",
+  "material": {
+    "id": "tpu-nylon-210d",
+    "name": "TPU-Coated Nylon (210D)",
+    "description": "Airtight heat-sealable inflatable robotics/packraft fabric (~240 gsm); strip break ~190 N/cm, lap weld/sewn+taped ~120 N/cm",
+    "tensileStiffnessNPerMm": 160.0,
+    "arealDensityGsm": 240.0,
+    "thicknessMm": 0.32,
+    "seamBreakStrengthNPerCm": 120.0,
+    "clothBreakStrengthNPerCm": 190.0,
+    "highStrainPct": 3.5,
+    "bendingFactor": 0.28,
+    "orthotropicEnabled": true,
+    "weftStiffnessRatio": 0.92,
+    "biasShearRatio": 0.18,
+    "shearLockDeg": 32.0
+  },
+  "chambers": [
+    {
+      "id": 1,
+      "name": "Chamber 1",
+      "pressureKPa": 20.0,
+      "color": "#2563EB"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "piece_123",
+      "name": "Rectangle",
+      "offsetX": 20.0,
+      "offsetY": 20.0,
+      "vertices": [
+        {
+          "id": "v_124",
+          "x": -9.22464370727539,
+          "y": -16.092828035354614,
+          "isAnchor": true
+        },
+        {
+          "id": "v_125",
+          "x": 39.22464370727539,
+          "y": -16.092828035354614,
+          "isAnchor": true
+        },
+        {
+          "id": "v_126",
+          "x": 25.218257904052734,
+          "y": 36.180580139160156,
+          "isAnchor": true
+        },
+        {
+          "id": "v_127",
+          "x": 4.781742095947266,
+          "y": 36.180580139160156,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "selfSymmetry": {
+        "axis": "x",
+        "coord": 15.0
+      }
+    },
+    {
+      "id": "piece_156",
+      "name": "Circle",
+      "offsetX": 24.600830078125,
+      "offsetY": -26.839599609375,
+      "vertices": [
+        {
+          "id": "v_128",
+          "x": 7.72714921326462,
+          "y": -1.2948565599819405e-16,
+          "isAnchor": true
+        },
+        {
+          "id": "v_129",
+          "x": 7.5333909467420055,
+          "y": 1.7194838786817106,
+          "isAnchor": false
+        },
+        {
+          "id": "v_130",
+          "x": 6.961903869510977,
+          "y": 3.352681257815296,
+          "isAnchor": false
+        },
+        {
+          "id": "v_131",
+          "x": 6.041342826570722,
+          "y": 4.817813141560381,
+          "isAnchor": false
+        },
+        {
+          "id": "v_132",
+          "x": 4.817813141560381,
+          "y": 6.041342826570721,
+          "isAnchor": false
+        },
+        {
+          "id": "v_133",
+          "x": 3.352681257815297,
+          "y": 6.961903869510979,
+          "isAnchor": false
+        },
+        {
+          "id": "v_134",
+          "x": 1.7194838786817104,
+          "y": 7.533390946742006,
+          "isAnchor": false
+        },
+        {
+          "id": "v_135",
+          "x": -1.0372980189579289e-17,
+          "y": 7.727149213264617,
+          "isAnchor": false
+        },
+        {
+          "id": "v_136",
+          "x": -1.7194838786817106,
+          "y": 7.533390946742006,
+          "isAnchor": false
+        },
+        {
+          "id": "v_137",
+          "x": -3.3526812578152962,
+          "y": 6.961903869510979,
+          "isAnchor": false
+        },
+        {
+          "id": "v_138",
+          "x": -4.8178131415603795,
+          "y": 6.041342826570721,
+          "isAnchor": false
+        },
+        {
+          "id": "v_139",
+          "x": -6.041342826570721,
+          "y": 4.817813141560381,
+          "isAnchor": false
+        },
+        {
+          "id": "v_140",
+          "x": -6.96190386951098,
+          "y": 3.352681257815296,
+          "isAnchor": false
+        },
+        {
+          "id": "v_141",
+          "x": -7.5333909467420055,
+          "y": 1.7194838786817106,
+          "isAnchor": false
+        },
+        {
+          "id": "v_142",
+          "x": -7.7271492132646165,
+          "y": -1.2948565599819405e-16,
+          "isAnchor": false
+        },
+        {
+          "id": "v_143",
+          "x": -7.5333909467420055,
+          "y": -1.7194838786817097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_144",
+          "x": -6.96190386951098,
+          "y": -3.3526812578152976,
+          "isAnchor": false
+        },
+        {
+          "id": "v_145",
+          "x": -6.041342826570721,
+          "y": -4.8178131415603795,
+          "isAnchor": false
+        },
+        {
+          "id": "v_146",
+          "x": -4.8178131415603795,
+          "y": -6.041342826570721,
+          "isAnchor": false
+        },
+        {
+          "id": "v_147",
+          "x": -3.3526812578152962,
+          "y": -6.961903869510979,
+          "isAnchor": false
+        },
+        {
+          "id": "v_148",
+          "x": -1.7194838786817106,
+          "y": -7.533390946742005,
+          "isAnchor": false
+        },
+        {
+          "id": "v_149",
+          "x": -1.0372980189579289e-17,
+          "y": -7.727149213264619,
+          "isAnchor": false
+        },
+        {
+          "id": "v_150",
+          "x": 1.7194838786817104,
+          "y": -7.533390946742005,
+          "isAnchor": false
+        },
+        {
+          "id": "v_151",
+          "x": 3.352681257815297,
+          "y": -6.961903869510979,
+          "isAnchor": false
+        },
+        {
+          "id": "v_152",
+          "x": 4.817813141560381,
+          "y": -6.041342826570721,
+          "isAnchor": false
+        },
+        {
+          "id": "v_153",
+          "x": 6.041342826570722,
+          "y": -4.8178131415603795,
+          "isAnchor": false
+        },
+        {
+          "id": "v_154",
+          "x": 6.961903869510977,
+          "y": -3.3526812578152976,
+          "isAnchor": false
+        },
+        {
+          "id": "v_155",
+          "x": 7.5333909467420055,
+          "y": -1.7194838786817097,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 7.727149213264618,
+        "segments": 28
+      }
+    },
+    {
+      "id": "piece_185",
+      "name": "Circle",
+      "offsetX": 30.0,
+      "offsetY": 80.1220703125,
+      "vertices": [
+        {
+          "id": "v_157",
+          "x": 3.2594082488207077,
+          "y": 5.205654776489931e-17,
+          "isAnchor": true
+        },
+        {
+          "id": "v_158",
+          "x": 3.1776785869815267,
+          "y": 0.7252998205688282,
+          "isAnchor": false
+        },
+        {
+          "id": "v_159",
+          "x": 2.9366181852458295,
+          "y": 1.4142029156924911,
+          "isAnchor": false
+        },
+        {
+          "id": "v_160",
+          "x": 2.5483140158696562,
+          "y": 2.0322138814043047,
+          "isAnchor": false
+        },
+        {
+          "id": "v_161",
+          "x": 2.0322138814043043,
+          "y": 2.548314015869656,
+          "isAnchor": false
+        },
+        {
+          "id": "v_162",
+          "x": 1.4142029156924916,
+          "y": 2.9366181852458304,
+          "isAnchor": false
+        },
+        {
+          "id": "v_163",
+          "x": 0.7252998205688282,
+          "y": 3.177678586981527,
+          "isAnchor": false
+        },
+        {
+          "id": "v_164",
+          "x": 1.2842189456037307e-16,
+          "y": 3.259408248820707,
+          "isAnchor": false
+        },
+        {
+          "id": "v_165",
+          "x": -0.7252998205688284,
+          "y": 3.177678586981527,
+          "isAnchor": false
+        },
+        {
+          "id": "v_166",
+          "x": -1.4142029156924905,
+          "y": 2.9366181852458304,
+          "isAnchor": false
+        },
+        {
+          "id": "v_167",
+          "x": -2.0322138814043034,
+          "y": 2.548314015869656,
+          "isAnchor": false
+        },
+        {
+          "id": "v_168",
+          "x": -2.5483140158696553,
+          "y": 2.0322138814043047,
+          "isAnchor": false
+        },
+        {
+          "id": "v_169",
+          "x": -2.93661818524583,
+          "y": 1.4142029156924911,
+          "isAnchor": false
+        },
+        {
+          "id": "v_170",
+          "x": -3.1776785869815267,
+          "y": 0.7252998205688282,
+          "isAnchor": false
+        },
+        {
+          "id": "v_171",
+          "x": -3.2594082488207055,
+          "y": 5.205654776489931e-17,
+          "isAnchor": false
+        },
+        {
+          "id": "v_172",
+          "x": -3.1776785869815267,
+          "y": -0.725299820568828,
+          "isAnchor": false
+        },
+        {
+          "id": "v_173",
+          "x": -2.93661818524583,
+          "y": -1.4142029156924913,
+          "isAnchor": false
+        },
+        {
+          "id": "v_174",
+          "x": -2.5483140158696553,
+          "y": -2.0322138814043034,
+          "isAnchor": false
+        },
+        {
+          "id": "v_175",
+          "x": -2.0322138814043034,
+          "y": -2.5483140158696553,
+          "isAnchor": false
+        },
+        {
+          "id": "v_176",
+          "x": -1.4142029156924905,
+          "y": -2.9366181852458304,
+          "isAnchor": false
+        },
+        {
+          "id": "v_177",
+          "x": -0.7252998205688284,
+          "y": -3.177678586981526,
+          "isAnchor": false
+        },
+        {
+          "id": "v_178",
+          "x": 1.2842189456037307e-16,
+          "y": -3.2594082488207072,
+          "isAnchor": false
+        },
+        {
+          "id": "v_179",
+          "x": 0.7252998205688282,
+          "y": -3.177678586981526,
+          "isAnchor": false
+        },
+        {
+          "id": "v_180",
+          "x": 1.4142029156924916,
+          "y": -2.9366181852458304,
+          "isAnchor": false
+        },
+        {
+          "id": "v_181",
+          "x": 2.0322138814043043,
+          "y": -2.5483140158696553,
+          "isAnchor": false
+        },
+        {
+          "id": "v_182",
+          "x": 2.5483140158696562,
+          "y": -2.0322138814043034,
+          "isAnchor": false
+        },
+        {
+          "id": "v_183",
+          "x": 2.9366181852458295,
+          "y": -1.4142029156924913,
+          "isAnchor": false
+        },
+        {
+          "id": "v_184",
+          "x": 3.1776785869815267,
+          "y": -0.725299820568828,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 3.259408248820707,
+        "segments": 28
+      }
+    }
+  ],
+  "seams": [
+    {
+      "id": "seam_186",
+      "name": "Seam 1 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "seam_187",
+      "name": "Seam 2 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_156",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#2563EB"
+    },
+    {
+      "id": "seam_188",
+      "name": "Seam 3 (2-way)",
+      "members": [
+        {
+          "pieceId": "piece_123",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "piece_185",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": true,
+      "color": "#0D9488"
+    }
+  ],
+  "weights": [
+    {
+      "id": "weight_125",
+      "name": "Weight 1",
+      "pieceId": "piece_185",
+      "x": 4.525882720947266,
+      "y": -4.440892098500626e-16,
+      "radiusCm": 3.0,
+      "massKg": 9.0,
+      "enabled": true
+    }
+  ],
+  "simSettings": {
+    "contactEnabled": true,
+    "settleBeforeContact": false,
+    "settleSteps": 90,
+    "floorEnabled": true,
+    "pressPlateEnabled": false,
+    "pressPlateLoadN": 50.0,
+    "meshResolutionCm": 1.0,
+    "gravityEnabled": true,
+    "stabilizeBase": true
+  },
+  "snapToGrid": false,
+  "gridSizeCm": 1.0,
+  "globalLockSeamLengths": false
+}
