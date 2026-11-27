@@ -42,4 +42,17 @@ Three plans, one feature branch and one git worktree each. They follow from [`..
    - No comments unless needed to understand the code.
    - New serialized fields use `#[serde(default)]`.
    - CPU and GPU stay in lockstep for XPBD changes (plan A).
-7. **Build output:** each worktree builds its own `target/` (about 6 GB). Two release builds at once are fine; three may compete for CPU. GPU tests need the headless Vulkan device, so avoid running all three full suites at the same time.
+7. **Build output:** each worktree builds its own `target/` (about 6 GB). Two release builds at once are fine; three may compete for CPU.
+8. **GPU and benchmark lock (mandatory).** All agents share one GPU, and parallel runs make GPU tests and timing numbers flaky. Any test run that may touch the GPU must hold the shared lock `/tmp/inflatacad-gpu.lock`. That includes every full-suite run and every performance or ms/frame measurement. GPU tests can't be picked out by name: some tests without "gpu" in the name still create a `GpuInflatableSolver`.
+   - Compile first, **without** the lock, so the lock is held only while tests run:
+     ```bash
+     cargo test --release --no-run
+     ```
+   - Then run under the lock. `flock` blocks until the other agent releases it:
+     ```bash
+     flock /tmp/inflatacad-gpu.lock cargo test --release
+     flock /tmp/inflatacad-gpu.lock cargo test --release <gpu_or_benchmark_test_name>
+     ```
+   - The lock is not needed for CPU-only tests in your own test module, for example `cargo test --release tests_vbd::`. That is only true if none of them creates a `GpuInflatableSolver`/`GpuContext` or measures timing.
+   - Never hold the lock while editing or compiling, and never delete the lock file.
+   - If a GPU test fails, rerun it once under the lock before treating it as a regression. `verify_gpu_120cm_2chamber_lifting_arm_valves` is known to be flaky (`REALISM_FIXES_HANDOFF.md` §1b).
