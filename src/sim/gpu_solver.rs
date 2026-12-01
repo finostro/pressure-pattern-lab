@@ -5297,6 +5297,7 @@ impl GpuInflatableSolver {
             stabilization_flags: self.stabilization_flags(),
             convergence_residual: f64::NAN,
             effective_mass_ratio: self.effective_mass_ratio(),
+            newton_ipc: None,
         }
     }
 }

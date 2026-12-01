@@ -13,10 +13,10 @@ use crate::sim::pneumatics::{
     air_mass_from_pv, step_chamber_gas_substeps,
 };
 
-mod newton_ipc;
+pub(crate) mod newton_ipc;
 mod vbd;
 
-pub use newton_ipc::NEWTON_IPC_AVAILABLE;
+pub use newton_ipc::{NEWTON_IPC_AVAILABLE, NewtonIpcTelemetry};
 pub use vbd::VBD_AVAILABLE;
 
 const HASH_BUCKETS: usize = 16_384;
@@ -933,6 +933,8 @@ pub struct SimTelemetry {
     pub convergence_residual: f64,
     /// Effective inertial fabric mass / real fabric mass (mass scaling, floor and pressure scaling).
     pub effective_mass_ratio: f64,
+    /// Newton-IPC solve progress; `None` for other solver methods.
+    pub newton_ipc: Option<NewtonIpcTelemetry>,
 }
 
 pub const STAB_STARTUP: u32 = 1;
@@ -1114,6 +1116,7 @@ pub struct InflatableSolver {
     failure_kernel: FailureAvgKernel,
     last_sub_tri_hash_valid: bool,
     checkpoint_scratch: SolverCheckpoint,
+    newton_state: Option<newton_ipc::NewtonState>,
 }
 
 impl InflatableSolver {
@@ -1373,6 +1376,7 @@ impl InflatableSolver {
             failure_kernel,
             last_sub_tri_hash_valid: false,
             checkpoint_scratch,
+            newton_state: None,
         };
         solver.rebuild_bound_weights(&project.weights);
         solver.compute_vertex_normals();
@@ -4842,6 +4846,7 @@ impl InflatableSolver {
             stabilization_flags: self.stab_flags,
             convergence_residual: self.last_convergence_residual,
             effective_mass_ratio: self.effective_mass_ratio(),
+            newton_ipc: self.newton_ipc_telemetry(),
         }
     }
 
