@@ -1,3 +1,4 @@
+pub mod contact;
 pub mod gpu_solver;
 pub mod materials;
 pub mod mesher;

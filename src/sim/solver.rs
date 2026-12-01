@@ -5,7 +5,15 @@ use std::time::Instant;
 use rayon::prelude::*;
 
 use crate::model::types::*;
-use crate::sim::materials::{FailureAvgKernel, MaterialTable, contact_thickness_m};
+use crate::sim::contact::{
+    CONTACT_COMPLIANCE, ContactCandidate, ContactConstraint, ContactSideMemory, FlatSpatialHash,
+    OGC_GAMMA, OGC_MAX_SUBSTEP_DT, apply_substep_contact_friction, capture_radius_m, check_ogc_saturation,
+    clamp_ogc_displacement, contact_cell_size_m, count_mesh_intersections_with_hash,
+    detect_candidates_and_ogc_bounds, enforcement_thickness_m, project_contacts_xpbd,
+    refresh_substep_constraints, untangle_initial_intersections, v3_add, v3_cross, v3_dot,
+    v3_scale, v3_sub,
+};
+use crate::sim::materials::{FailureAvgKernel, MaterialTable};
 use crate::sim::mesher::{DomainPartition, SimMesh, build_sim_mesh};
 use crate::sim::solver_method::SolverMethod;
 use crate::sim::pneumatics::{
@@ -18,9 +26,6 @@ mod vbd;
 
 pub use newton_ipc::NEWTON_IPC_AVAILABLE;
 pub use vbd::VBD_AVAILABLE;
-
-const HASH_BUCKETS: usize = 16_384;
-const HASH_MASK: usize = HASH_BUCKETS - 1;
 
 /// Raw mutable slice pointer wrapper for race-free spatial-domain parallel XPBD sweeps.
 /// Every domain in `DomainPartition::domains` is vertex-disjoint, so parallel threads touch
@@ -119,744 +124,6 @@ fn run_partition<F: Fn(usize) + Sync>(part: &DomainPartition, reverse: bool, f: 
     }
 }
 
-#[inline]
-fn hash_cell(ix: i32, iy: i32, iz: i32) -> usize {
-    let h = (ix.wrapping_mul(73_856_093))
-        ^ (iy.wrapping_mul(19_349_663))
-        ^ (iz.wrapping_mul(83_492_791));
-    (h as usize) & HASH_MASK
-}
-
-/// Zero-allocation flat counting-sort spatial hash table for swept triangle & edge AABBs.
-struct FlatSpatialHash {
-    counts: Vec<u32>,
-    starts: Vec<u32>,
-    cursor: Vec<u32>,
-    entries: Vec<u32>,
-    item_cells: Vec<(i32, i32, i32, i32, i32, i32)>,
-}
-
-impl FlatSpatialHash {
-    fn new(n_items: usize) -> Self {
-        Self {
-            counts: vec![0; HASH_BUCKETS],
-            starts: vec![0; HASH_BUCKETS + 1],
-            cursor: vec![0; HASH_BUCKETS],
-            entries: Vec::with_capacity(n_items * 4),
-            item_cells: vec![(0, 0, 0, 0, 0, 0); n_items],
-        }
-    }
-
-    fn finish_build(&mut self, n_items: usize) {
-        self.counts.fill(0);
-        let mut total_entries = 0usize;
-        for &(ix0, ix1, iy0, iy1, iz0, iz1) in &self.item_cells[..n_items] {
-            if ix0 > ix1 {
-                continue;
-            }
-            for ix in ix0..=ix1 {
-                for iy in iy0..=iy1 {
-                    for iz in iz0..=iz1 {
-                        self.counts[hash_cell(ix, iy, iz)] += 1;
-                        total_entries += 1;
-                    }
-                }
-            }
-        }
-
-        let mut acc = 0u32;
-        for b in 0..HASH_BUCKETS {
-            self.starts[b] = acc;
-            self.cursor[b] = acc;
-            acc += self.counts[b];
-        }
-        self.starts[HASH_BUCKETS] = acc;
-        self.entries.resize(total_entries, 0);
-
-        for t in 0..n_items {
-            let (ix0, ix1, iy0, iy1, iz0, iz1) = self.item_cells[t];
-            if ix0 > ix1 {
-                continue;
-            }
-            let tu = t as u32;
-            for ix in ix0..=ix1 {
-                for iy in iy0..=iy1 {
-                    for iz in iz0..=iz1 {
-                        let b = hash_cell(ix, iy, iz);
-                        let pos_idx = self.cursor[b] as usize;
-                        self.entries[pos_idx] = tu;
-                        self.cursor[b] += 1;
-                    }
-                }
-            }
-        }
-    }
-
-    fn build_swept_tris(
-        &mut self,
-        prev_pos: &[f64],
-        pos: &[f64],
-        tris: &[usize],
-        aabb: &mut [f64],
-        cell_size: f64,
-        pad: f64,
-    ) {
-        let n_t = tris.len() / 3;
-        let inv_cell = 1.0 / cell_size;
-        let compute_one = |t: usize, ab: &mut [f64], cell: &mut (i32, i32, i32, i32, i32, i32)| {
-            let a3 = tris[t * 3] * 3;
-            let b3 = tris[t * 3 + 1] * 3;
-            let c3 = tris[t * 3 + 2] * 3;
-            let min_x = pos[a3]
-                .min(pos[b3])
-                .min(pos[c3])
-                .min(prev_pos[a3])
-                .min(prev_pos[b3])
-                .min(prev_pos[c3])
-                - pad;
-            let max_x = pos[a3]
-                .max(pos[b3])
-                .max(pos[c3])
-                .max(prev_pos[a3])
-                .max(prev_pos[b3])
-                .max(prev_pos[c3])
-                + pad;
-            let min_y = pos[a3 + 1]
-                .min(pos[b3 + 1])
-                .min(pos[c3 + 1])
-                .min(prev_pos[a3 + 1])
-                .min(prev_pos[b3 + 1])
-                .min(prev_pos[c3 + 1])
-                - pad;
-            let max_y = pos[a3 + 1]
-                .max(pos[b3 + 1])
-                .max(pos[c3 + 1])
-                .max(prev_pos[a3 + 1])
-                .max(prev_pos[b3 + 1])
-                .max(prev_pos[c3 + 1])
-                + pad;
-            let min_z = pos[a3 + 2]
-                .min(pos[b3 + 2])
-                .min(pos[c3 + 2])
-                .min(prev_pos[a3 + 2])
-                .min(prev_pos[b3 + 2])
-                .min(prev_pos[c3 + 2])
-                - pad;
-            let max_z = pos[a3 + 2]
-                .max(pos[b3 + 2])
-                .max(pos[c3 + 2])
-                .max(prev_pos[a3 + 2])
-                .max(prev_pos[b3 + 2])
-                .max(prev_pos[c3 + 2])
-                + pad;
-            ab[0] = min_x;
-            ab[1] = max_x;
-            ab[2] = min_y;
-            ab[3] = max_y;
-            ab[4] = min_z;
-            ab[5] = max_z;
-            if !min_x.is_finite() || !min_y.is_finite() || !min_z.is_finite() {
-                *cell = (1, 0, 1, 0, 1, 0);
-            } else {
-                let ix0 = (min_x * inv_cell).floor() as i32;
-                let ix1 = ((max_x * inv_cell).floor() as i32).min(ix0 + 5);
-                let iy0 = (min_y * inv_cell).floor() as i32;
-                let iy1 = ((max_y * inv_cell).floor() as i32).min(iy0 + 5);
-                let iz0 = (min_z * inv_cell).floor() as i32;
-                let iz1 = ((max_z * inv_cell).floor() as i32).min(iz0 + 5);
-                *cell = (ix0, ix1, iy0, iy1, iz0, iz1);
-            }
-        };
-
-        if n_t >= 1536 {
-            aabb.par_chunks_exact_mut(6)
-                .zip(self.item_cells.par_iter_mut())
-                .enumerate()
-                .for_each(|(t, (ab, cell))| compute_one(t, ab, cell));
-        } else {
-            for t in 0..n_t {
-                compute_one(t, &mut aabb[t * 6..(t + 1) * 6], &mut self.item_cells[t]);
-            }
-        }
-        self.finish_build(n_t);
-    }
-
-    fn build_swept_edges(
-        &mut self,
-        prev_pos: &[f64],
-        pos: &[f64],
-        edges: &[crate::sim::mesher::ClothEdge],
-        aabb: &mut [f64],
-        cell_size: f64,
-        pad: f64,
-    ) {
-        let n_e = edges.len();
-        let inv_cell = 1.0 / cell_size;
-        let compute_one = |e: usize, ab: &mut [f64], cell: &mut (i32, i32, i32, i32, i32, i32)| {
-            let a3 = edges[e].v0 * 3;
-            let b3 = edges[e].v1 * 3;
-            let min_x = pos[a3].min(pos[b3]).min(prev_pos[a3]).min(prev_pos[b3]) - pad;
-            let max_x = pos[a3].max(pos[b3]).max(prev_pos[a3]).max(prev_pos[b3]) + pad;
-            let min_y = pos[a3 + 1]
-                .min(pos[b3 + 1])
-                .min(prev_pos[a3 + 1])
-                .min(prev_pos[b3 + 1])
-                - pad;
-            let max_y = pos[a3 + 1]
-                .max(pos[b3 + 1])
-                .max(prev_pos[a3 + 1])
-                .max(prev_pos[b3 + 1])
-                + pad;
-            let min_z = pos[a3 + 2]
-                .min(pos[b3 + 2])
-                .min(prev_pos[a3 + 2])
-                .min(prev_pos[b3 + 2])
-                - pad;
-            let max_z = pos[a3 + 2]
-                .max(pos[b3 + 2])
-                .max(prev_pos[a3 + 2])
-                .max(prev_pos[b3 + 2])
-                + pad;
-            ab[0] = min_x;
-            ab[1] = max_x;
-            ab[2] = min_y;
-            ab[3] = max_y;
-            ab[4] = min_z;
-            ab[5] = max_z;
-            if !min_x.is_finite() || !min_y.is_finite() || !min_z.is_finite() {
-                *cell = (1, 0, 1, 0, 1, 0);
-            } else {
-                let ix0 = (min_x * inv_cell).floor() as i32;
-                let ix1 = ((max_x * inv_cell).floor() as i32).min(ix0 + 5);
-                let iy0 = (min_y * inv_cell).floor() as i32;
-                let iy1 = ((max_y * inv_cell).floor() as i32).min(iy0 + 5);
-                let iz0 = (min_z * inv_cell).floor() as i32;
-                let iz1 = ((max_z * inv_cell).floor() as i32).min(iz0 + 5);
-                *cell = (ix0, ix1, iy0, iy1, iz0, iz1);
-            }
-        };
-
-        if n_e >= 1536 {
-            aabb.par_chunks_exact_mut(6)
-                .zip(self.item_cells.par_iter_mut())
-                .enumerate()
-                .for_each(|(e, (ab, cell))| compute_one(e, ab, cell));
-        } else {
-            for e in 0..n_e {
-                compute_one(e, &mut aabb[e * 6..(e + 1) * 6], &mut self.item_cells[e]);
-            }
-        }
-        self.finish_build(n_e);
-    }
-
-    #[inline]
-    fn bucket(&self, ix: i32, iy: i32, iz: i32) -> &[u32] {
-        let b = hash_cell(ix, iy, iz);
-        let s = self.starts[b] as usize;
-        let e = self.starts[b + 1] as usize;
-        &self.entries[s..e]
-    }
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn closest_point_on_triangle(
-    px: f64,
-    py: f64,
-    pz: f64,
-    ax: f64,
-    ay: f64,
-    az: f64,
-    bx: f64,
-    by: f64,
-    bz: f64,
-    cx: f64,
-    cy: f64,
-    cz: f64,
-) -> (f64, f64, f64, f64, f64, f64) {
-    let abx = bx - ax;
-    let aby = by - ay;
-    let abz = bz - az;
-    let acx = cx - ax;
-    let acy = cy - ay;
-    let acz = cz - az;
-    let apx = px - ax;
-    let apy = py - ay;
-    let apz = pz - az;
-    let d1 = abx * apx + aby * apy + abz * apz;
-    let d2 = acx * apx + acy * apy + acz * apz;
-    if d1 <= 0.0 && d2 <= 0.0 {
-        return (ax, ay, az, 1.0, 0.0, 0.0);
-    }
-
-    let bpx = px - bx;
-    let bpy = py - by;
-    let bpz = pz - bz;
-    let d3 = abx * bpx + aby * bpy + abz * bpz;
-    let d4 = acx * bpx + acy * bpy + acz * bpz;
-    if d3 >= 0.0 && d4 <= d3 {
-        return (bx, by, bz, 0.0, 1.0, 0.0);
-    }
-
-    let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        let v = d1 / (d1 - d3);
-        return (ax + v * abx, ay + v * aby, az + v * abz, 1.0 - v, v, 0.0);
-    }
-
-    let cpx = px - cx;
-    let cpy = py - cy;
-    let cpz = pz - cz;
-    let d5 = abx * cpx + aby * cpy + abz * cpz;
-    let d6 = acx * cpx + acy * cpy + acz * cpz;
-    if d6 >= 0.0 && d5 <= d6 {
-        return (cx, cy, cz, 0.0, 0.0, 1.0);
-    }
-
-    let vb = d5 * d2 - d1 * d6;
-    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        let w = d2 / (d2 - d6);
-        return (ax + w * acx, ay + w * acy, az + w * acz, 1.0 - w, 0.0, w);
-    }
-
-    let va = d3 * d6 - d5 * d4;
-    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return (
-            bx + w * (cx - bx),
-            by + w * (cy - by),
-            bz + w * (cz - bz),
-            0.0,
-            1.0 - w,
-            w,
-        );
-    }
-
-    let denom = 1.0 / (va + vb + vc);
-    let v = vb * denom;
-    let w = vc * denom;
-    let u = 1.0 - v - w;
-    (
-        ax + abx * v + acx * w,
-        ay + aby * v + acy * w,
-        az + abz * v + acz * w,
-        u,
-        v,
-        w,
-    )
-}
-
-#[inline]
-fn v3_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-#[inline]
-fn v3_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-#[inline]
-fn v3_scale(a: [f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-#[inline]
-fn v3_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-#[inline]
-fn v3_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-#[inline]
-fn v3_lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
-
-/// Exact closest points between two 3D line segments [p0, p1] and [q0, q1] (Ericson §5.1.9).
-/// Returns (s, r, c_a, c_b) with s, r in [0, 1].
-#[inline]
-fn closest_points_segments(
-    p0: [f64; 3],
-    p1: [f64; 3],
-    q0: [f64; 3],
-    q1: [f64; 3],
-) -> (f64, f64, [f64; 3], [f64; 3]) {
-    let d1 = v3_sub(p1, p0);
-    let d2 = v3_sub(q1, q0);
-    let r_vec = v3_sub(p0, q0);
-    let a = v3_dot(d1, d1);
-    let e = v3_dot(d2, d2);
-    let f = v3_dot(d2, r_vec);
-
-    let (s, t);
-    if a <= 1e-18 && e <= 1e-18 {
-        s = 0.0;
-        t = 0.0;
-    } else if a <= 1e-18 {
-        s = 0.0;
-        t = (f / e).clamp(0.0, 1.0);
-    } else {
-        let c = v3_dot(d1, r_vec);
-        if e <= 1e-18 {
-            t = 0.0;
-            s = (-c / a).clamp(0.0, 1.0);
-        } else {
-            let b = v3_dot(d1, d2);
-            let denom = a * e - b * b;
-            let mut s_tmp = if denom > 1e-18 {
-                ((b * f - c * e) / denom).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let mut t_tmp = (b * s_tmp + f) / e;
-            if t_tmp < 0.0 {
-                t_tmp = 0.0;
-                s_tmp = (-c / a).clamp(0.0, 1.0);
-            } else if t_tmp > 1.0 {
-                t_tmp = 1.0;
-                s_tmp = ((b - c) / a).clamp(0.0, 1.0);
-            }
-            s = s_tmp;
-            t = t_tmp;
-        }
-    }
-    let ca = v3_add(p0, v3_scale(d1, s));
-    let cb = v3_add(q0, v3_scale(d2, t));
-    (s, t, ca, cb)
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn dist_sq_point_tri_2d(
-    px: f64,
-    py: f64,
-    ax: f64,
-    ay: f64,
-    bx: f64,
-    by: f64,
-    cx: f64,
-    cy: f64,
-) -> f64 {
-    let (qx, qy, _, _, _, _) =
-        closest_point_on_triangle(px, py, 0.0, ax, ay, 0.0, bx, by, 0.0, cx, cy, 0.0);
-    let dx = px - qx;
-    let dy = py - qy;
-    dx * dx + dy * dy
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn dist_sq_seg_seg_2d(
-    p0x: f64,
-    p0y: f64,
-    p1x: f64,
-    p1y: f64,
-    q0x: f64,
-    q0y: f64,
-    q1x: f64,
-    q1y: f64,
-) -> f64 {
-    let (_, _, ca, cb) = closest_points_segments(
-        [p0x, p0y, 0.0],
-        [p1x, p1y, 0.0],
-        [q0x, q0y, 0.0],
-        [q1x, q1y, 0.0],
-    );
-    let d = v3_sub(ca, cb);
-    v3_dot(d, d)
-}
-
-#[inline]
-fn eval_cubic(c0: f64, c1: f64, c2: f64, c3: f64, t: f64) -> f64 {
-    ((c3 * t + c2) * t + c1) * t + c0
-}
-
-/// Derivative-bracketed real cubic root solver on [0, 1], returning up to 3 sorted roots.
-#[inline]
-fn cubic_roots_01(c0: f64, c1: f64, c2: f64, c3: f64) -> ([f64; 3], usize) {
-    let scale = c0.abs().max(c1.abs()).max(c2.abs()).max(c3.abs());
-    if scale < 1e-24 {
-        return ([0.0; 3], 0);
-    }
-    let mut pts = [0.0_f64; 4];
-    let mut n_pts = 1usize;
-    pts[0] = 0.0;
-
-    // Derivative f'(t) = 3*c3*t^2 + 2*c2*t + c1
-    let a = 3.0 * c3;
-    let b = 2.0 * c2;
-    let c = c1;
-    if a.abs() > 1e-8 * scale {
-        let disc = b * b - 4.0 * a * c;
-        if disc > 0.0 {
-            let sd = disc.sqrt();
-            let inv_2a = 0.5 / a;
-            let mut r1 = (-b - sd) * inv_2a;
-            let mut r2 = (-b + sd) * inv_2a;
-            if r1 > r2 {
-                std::mem::swap(&mut r1, &mut r2);
-            }
-            if r1 > 1e-6 && r1 < 1.0 - 1e-6 {
-                pts[n_pts] = r1;
-                n_pts += 1;
-            }
-            if r2 > 1e-6 && r2 < 1.0 - 1e-6 && (n_pts == 1 || r2 > pts[n_pts - 1] + 1e-6) {
-                pts[n_pts] = r2;
-                n_pts += 1;
-            }
-        }
-    } else if b.abs() > 1e-8 * scale {
-        let r = -c / b;
-        if r > 1e-6 && r < 1.0 - 1e-6 {
-            pts[n_pts] = r;
-            n_pts += 1;
-        }
-    }
-    pts[n_pts] = 1.0;
-    n_pts += 1;
-
-    let mut roots = [0.0_f64; 3];
-    let mut n_roots = 0usize;
-    for seg in 0..(n_pts - 1) {
-        let mut lo = pts[seg];
-        let mut hi = pts[seg + 1];
-        let mut flo = eval_cubic(c0, c1, c2, c3, lo);
-        let fhi = eval_cubic(c0, c1, c2, c3, hi);
-        if flo.abs() <= 1e-18 * scale {
-            if n_roots == 0 || (lo - roots[n_roots - 1]).abs() > 1e-5 {
-                roots[n_roots] = lo;
-                n_roots += 1;
-            }
-            continue;
-        }
-        if (flo > 0.0 && fhi > 0.0) || (flo < 0.0 && fhi < 0.0) {
-            continue;
-        }
-        for _ in 0..16 {
-            let mid = 0.5 * (lo + hi);
-            let fmid = eval_cubic(c0, c1, c2, c3, mid);
-            if (flo > 0.0 && fmid > 0.0) || (flo < 0.0 && fmid < 0.0) {
-                lo = mid;
-                flo = fmid;
-            } else {
-                hi = mid;
-            }
-        }
-        let r = 0.5 * (lo + hi);
-        if n_roots == 0 || (r - roots[n_roots - 1]).abs() > 1e-5 {
-            roots[n_roots] = r;
-            n_roots += 1;
-        }
-    }
-    (roots, n_roots)
-}
-
-/// Exact Continuous Collision Detection for a moving vertex p0->p1 vs moving triangle (a0,b0,c0)->(a1,b1,c1).
-/// Returns Some((u, vb, w, sn)) where `sn` points back toward the approach side of the crossing.
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn vt_ccd_crossing(
-    p0: [f64; 3],
-    p1: [f64; 3],
-    a0: [f64; 3],
-    a1: [f64; 3],
-    b0: [f64; 3],
-    b1: [f64; 3],
-    c0: [f64; 3],
-    c1: [f64; 3],
-    tol: f64,
-) -> Option<(f64, f64, f64, [f64; 3])> {
-    let vp = v3_sub(p1, p0);
-    let va = v3_sub(a1, a0);
-    let vb_vel = v3_sub(b1, b0);
-    let vc = v3_sub(c1, c0);
-
-    let x0 = v3_sub(p0, a0);
-    let xv = v3_sub(vp, va);
-    let e10 = v3_sub(b0, a0);
-    let e1v = v3_sub(vb_vel, va);
-    let e20 = v3_sub(c0, a0);
-    let e2v = v3_sub(vc, va);
-
-    let n0 = v3_cross(e10, e20);
-    let n1 = v3_add(v3_cross(e10, e2v), v3_cross(e1v, e20));
-    let n2 = v3_cross(e1v, e2v);
-
-    let k0 = v3_dot(x0, n0);
-    let k1 = v3_dot(x0, n1) + v3_dot(xv, n0);
-    let k2 = v3_dot(x0, n2) + v3_dot(xv, n1);
-    let k3 = v3_dot(xv, n2);
-
-    let (roots, n_roots) = cubic_roots_01(k0, k1, k2, k3);
-    let tol_sq = tol * tol;
-    for &t in &roots[..n_roots] {
-        let pt = v3_lerp(p0, p1, t);
-        let at = v3_lerp(a0, a1, t);
-        let bt = v3_lerp(b0, b1, t);
-        let ct = v3_lerp(c0, c1, t);
-        let (qx, qy, qz, u, vb, w) = closest_point_on_triangle(
-            pt[0], pt[1], pt[2], at[0], at[1], at[2], bt[0], bt[1], bt[2], ct[0], ct[1], ct[2],
-        );
-        let dx = pt[0] - qx;
-        let dy = pt[1] - qy;
-        let dz = pt[2] - qz;
-        if dx * dx + dy * dy + dz * dz <= tol_sq {
-            let nt_raw = v3_cross(v3_sub(bt, at), v3_sub(ct, at));
-            let nt_len = v3_dot(nt_raw, nt_raw).sqrt();
-            if nt_len < 1e-12 {
-                continue;
-            }
-            let nt = v3_scale(nt_raw, 1.0 / nt_len);
-            let v_tri = [
-                u * va[0] + vb * vb_vel[0] + w * vc[0],
-                u * va[1] + vb * vb_vel[1] + w * vc[1],
-                u * va[2] + vb * vb_vel[2] + w * vc[2],
-            ];
-            let v_rel = v3_sub(vp, v_tri);
-            let v_dot = v3_dot(v_rel, nt);
-            let side = if v_dot.abs() > 1e-10 {
-                if v_dot < 0.0 { 1.0 } else { -1.0 }
-            } else if k0.abs() > 1e-18 {
-                if k0 > 0.0 { 1.0 } else { -1.0 }
-            } else {
-                continue;
-            };
-            let sn_t = v3_scale(nt, side);
-            // Align current triangle normal with the impact approach side
-            let n1_raw = v3_cross(v3_sub(b1, a1), v3_sub(c1, a1));
-            let n1_len = v3_dot(n1_raw, n1_raw).sqrt();
-            let sn = if n1_len > 1e-12 {
-                let n1_u = v3_scale(n1_raw, 1.0 / n1_len);
-                if v3_dot(n1_u, sn_t) >= 0.0 {
-                    n1_u
-                } else {
-                    v3_scale(n1_u, -1.0)
-                }
-            } else {
-                sn_t
-            };
-            return Some((u, vb, w, sn));
-        }
-    }
-    None
-}
-
-/// Exact Continuous Collision Detection for two moving edges (p0,p1) and (q0,q1).
-/// Returns Some((s, r, sn)) where `sn` points from edge Q toward edge P on the approach side.
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn ee_ccd_crossing(
-    p0_0: [f64; 3],
-    p0_1: [f64; 3],
-    p1_0: [f64; 3],
-    p1_1: [f64; 3],
-    q0_0: [f64; 3],
-    q0_1: [f64; 3],
-    q1_0: [f64; 3],
-    q1_1: [f64; 3],
-    tol: f64,
-) -> Option<(f64, f64, [f64; 3])> {
-    let vp0 = v3_sub(p0_1, p0_0);
-    let vp1 = v3_sub(p1_1, p1_0);
-    let vq0 = v3_sub(q0_1, q0_0);
-    let vq1 = v3_sub(q1_1, q1_0);
-
-    let x0 = v3_sub(p0_0, q0_0);
-    let xv = v3_sub(vp0, vq0);
-    let e10 = v3_sub(p1_0, p0_0);
-    let e1v = v3_sub(vp1, vp0);
-    let e20 = v3_sub(q1_0, q0_0);
-    let e2v = v3_sub(vq1, vq0);
-
-    let n0 = v3_cross(e10, e20);
-    let n1 = v3_add(v3_cross(e10, e2v), v3_cross(e1v, e20));
-    let n2 = v3_cross(e1v, e2v);
-
-    let k0 = v3_dot(x0, n0);
-    let k1 = v3_dot(x0, n1) + v3_dot(xv, n0);
-    let k2 = v3_dot(x0, n2) + v3_dot(xv, n1);
-    let k3 = v3_dot(xv, n2);
-
-    let (roots, n_roots) = cubic_roots_01(k0, k1, k2, k3);
-    let tol_sq = tol * tol;
-    for &t in &roots[..n_roots] {
-        let pa = v3_lerp(p0_0, p0_1, t);
-        let pb = v3_lerp(p1_0, p1_1, t);
-        let qa = v3_lerp(q0_0, q0_1, t);
-        let qb = v3_lerp(q1_0, q1_1, t);
-        let (s, r, ca, cb) = closest_points_segments(pa, pb, qa, qb);
-        let diff = v3_sub(ca, cb);
-        if v3_dot(diff, diff) <= tol_sq {
-            let v_a = [
-                (1.0 - s) * vp0[0] + s * vp1[0],
-                (1.0 - s) * vp0[1] + s * vp1[1],
-                (1.0 - s) * vp0[2] + s * vp1[2],
-            ];
-            let v_b = [
-                (1.0 - r) * vq0[0] + r * vq1[0],
-                (1.0 - r) * vq0[1] + r * vq1[1],
-                (1.0 - r) * vq0[2] + r * vq1[2],
-            ];
-            let v_rel = v3_sub(v_a, v_b);
-            let nt_raw = v3_cross(v3_sub(pb, pa), v3_sub(qb, qa));
-            let nt_len = v3_dot(nt_raw, nt_raw).sqrt();
-            let sn = if nt_len > 1e-10 {
-                let nt = v3_scale(nt_raw, 1.0 / nt_len);
-                let v_dot = v3_dot(v_rel, nt);
-                let side = if v_dot.abs() > 1e-10 {
-                    if v_dot < 0.0 { 1.0 } else { -1.0 }
-                } else if k0.abs() > 1e-18 {
-                    if k0 > 0.0 { 1.0 } else { -1.0 }
-                } else {
-                    continue;
-                };
-                v3_scale(nt, side)
-            } else {
-                let vr_len = v3_dot(v_rel, v_rel).sqrt();
-                if vr_len > 1e-10 {
-                    v3_scale(v_rel, -1.0 / vr_len)
-                } else {
-                    continue;
-                }
-            };
-            return Some((s, r, sn));
-        }
-    }
-    None
-}
-
-/// Unified 4-vertex linear contact constraint for both Vertex-Triangle (VT) and Edge-Edge (EE):
-///   sep = dot(w0*pos[v0] + w1*pos[v1] + w2*pos[v2] + w3*pos[v3], sn) >= d_target
-///   VT: v=(v, ia, ib, ic), w=(+1, -u, -vb, -w)
-///   EE: v=(a0, a1, b0, b1), w=(+(1-s), +s, -(1-r), -r)
-#[derive(Clone, Copy)]
-struct ContactHit {
-    v0: usize,
-    v1: usize,
-    v2: usize,
-    v3: usize,
-    w0: f64,
-    w1: f64,
-    w2: f64,
-    w3: f64,
-    snx: f64,
-    sny: f64,
-    snz: f64,
-    d_target: f64,
-}
-
 #[derive(Debug, Clone)]
 pub struct ChamberVolumeInfo {
     pub chamber_id: i32,
@@ -919,6 +186,9 @@ pub struct SimTelemetry {
     pub weights: Vec<WeightTelemetry>,
     pub overlap_liters: f64,
     pub contact_count: usize,
+    pub total_contact_force_n: f64,
+    pub max_contact_pressure_kpa: f64,
+    pub max_penetration_mm: f64,
     pub floor_y: f64,
     pub press_plate_y: f64,
     pub effective_resolution_cm: f64,
@@ -1002,7 +272,10 @@ impl StepHealthMetrics {
 struct SolverCheckpoint {
     positions: Vec<f64>,
     prev_positions: Vec<f64>,
-    contact_prev_positions: Vec<f64>,
+    contact_detect_positions: Vec<f64>,
+    ogc_bounds: Vec<f64>,
+    contact_side_memory: ContactSideMemory,
+    contact_candidates: Vec<ContactCandidate>,
     velocities: Vec<f64>,
     tri_tension_n_per_cm: Vec<f64>,
     tri_util: Vec<f64>,
@@ -1016,6 +289,9 @@ struct SolverCheckpoint {
     step_count: usize,
     sim_time_s: f64,
     had_contacts_last_step: bool,
+    contact_was_allowed: bool,
+    ogc_saturated_last_frame: bool,
+    ogc_redetect_count: usize,
 }
 
 pub struct InflatableSolver {
@@ -1063,14 +339,30 @@ pub struct InflatableSolver {
     pub vert_strain: Vec<f64>,
     pub vert_tension_n_per_cm: Vec<f64>,
 
-    // Spatial hash & contacts
-    contact_prev_positions: Vec<f64>,
-    contact_deltas: Vec<[f64; 4]>,
+    // Spatial hash, XPBD Signorini contacts, persistent side memory & OGC bounds
+    contact_detect_positions: Vec<f64>,
+    ogc_bounds: Vec<f64>,
+    contact_side_memory: ContactSideMemory,
+    contact_candidates: Vec<ContactCandidate>,
+    contacts: Vec<ContactConstraint>,
+    contact_vert_deg: Vec<f64>,
+    contact_deltas: Vec<[f64; 3]>,
+    contact_touched: Vec<usize>,
+    pub vert_contact_force: Vec<[f64; 3]>,
+    vert_contact_pressure_scratch: Vec<f64>,
+    pub last_total_contact_force_n: f64,
+    pub last_max_contact_pressure_kpa: f64,
+    pub last_max_penetration_mm: f64,
+    pub last_active_contact_count: usize,
+    pub ogc_bounds_enabled: bool,
+    pub global_clamps_enabled: bool,
+    pub ogc_redetect_count: usize,
+    contact_was_allowed: bool,
+    ogc_saturated_last_frame: bool,
     tri_aabb: Vec<f64>,
     spatial_hash: FlatSpatialHash,
     edge_aabb: Vec<f64>,
     edge_spatial_hash: FlatSpatialHash,
-    contacts: Vec<ContactHit>,
     had_contacts_last_step: bool,
 
     // Floor & press plate
@@ -1126,7 +418,11 @@ impl InflatableSolver {
 
         let positions = mesh.init_positions.clone();
         let prev_positions = positions.clone();
-        let contact_prev_positions = positions.clone();
+        let contact_detect_positions = positions.clone();
+        let avg_edge_init = mesh.avg_edge_length_m.max(1e-5);
+        let d_init = enforcement_thickness_m(&project.material, avg_edge_init);
+        let rq_init = capture_radius_m(d_init, avg_edge_init);
+        let ogc_bounds = vec![OGC_GAMMA * rq_init; n_v];
         let base_target_positions = positions.clone();
         let velocities = vec![0.0; n_v * 3];
         let forces = vec![0.0; n_v * 3];
@@ -1254,7 +550,10 @@ impl InflatableSolver {
         let checkpoint_scratch = SolverCheckpoint {
             positions: positions.clone(),
             prev_positions: prev_positions.clone(),
-            contact_prev_positions: contact_prev_positions.clone(),
+            contact_detect_positions: contact_detect_positions.clone(),
+            ogc_bounds: ogc_bounds.clone(),
+            contact_side_memory: ContactSideMemory::new(),
+            contact_candidates: Vec::new(),
             velocities: velocities.clone(),
             tri_tension_n_per_cm: vec![0.0; n_t],
             tri_util: vec![0.0; n_t],
@@ -1268,6 +567,9 @@ impl InflatableSolver {
             step_count: 0,
             sim_time_s: 0.0,
             had_contacts_last_step: false,
+            contact_was_allowed: false,
+            ogc_saturated_last_frame: false,
+            ogc_redetect_count: 0,
         };
         let last_health = StepHealthMetrics {
             is_finite: true,
@@ -1332,12 +634,28 @@ impl InflatableSolver {
             vert_strain: vec![0.0; n_v],
             vert_tension_n_per_cm: vec![0.0; n_v],
             tri_aabb: vec![0.0; n_t * 6],
-            contact_prev_positions,
-            contact_deltas: vec![[0.0; 4]; n_v],
+            contact_detect_positions,
+            ogc_bounds,
+            contact_side_memory: ContactSideMemory::new(),
+            contact_candidates: Vec::with_capacity(n_v),
+            contacts: Vec::with_capacity(n_v),
+            contact_vert_deg: vec![0.0; n_v],
+            contact_deltas: vec![[0.0; 3]; n_v],
+            contact_touched: Vec::with_capacity(n_v),
+            vert_contact_force: vec![[0.0; 3]; n_v],
+            vert_contact_pressure_scratch: vec![0.0; n_v],
+            last_total_contact_force_n: 0.0,
+            last_max_contact_pressure_kpa: 0.0,
+            last_max_penetration_mm: 0.0,
+            last_active_contact_count: 0,
+            ogc_bounds_enabled: true,
+            global_clamps_enabled: false,
+            ogc_redetect_count: 0,
+            contact_was_allowed: false,
+            ogc_saturated_last_frame: false,
             spatial_hash: FlatSpatialHash::new(n_t),
             edge_aabb: vec![0.0; n_e * 6],
             edge_spatial_hash: FlatSpatialHash::new(n_e),
-            contacts: Vec::with_capacity(n_v),
             had_contacts_last_step: false,
             floor_y,
             press_plate_y,
@@ -1697,6 +1015,11 @@ impl InflatableSolver {
         }
     }
 
+    pub fn set_ogc_bounds_enabled(&mut self, enabled: bool) {
+        self.ogc_bounds_enabled = enabled;
+        self.global_clamps_enabled = !enabled;
+    }
+
     fn save_checkpoint(&mut self) {
         self.checkpoint_scratch
             .positions
@@ -1705,8 +1028,16 @@ impl InflatableSolver {
             .prev_positions
             .copy_from_slice(&self.prev_positions);
         self.checkpoint_scratch
-            .contact_prev_positions
-            .copy_from_slice(&self.contact_prev_positions);
+            .contact_detect_positions
+            .copy_from_slice(&self.contact_detect_positions);
+        self.checkpoint_scratch
+            .ogc_bounds
+            .copy_from_slice(&self.ogc_bounds);
+        self.checkpoint_scratch.contact_side_memory = self.contact_side_memory.clone();
+        self.checkpoint_scratch.contact_candidates.clear();
+        self.checkpoint_scratch
+            .contact_candidates
+            .extend_from_slice(&self.contact_candidates);
         self.checkpoint_scratch
             .velocities
             .copy_from_slice(&self.velocities);
@@ -1736,6 +1067,9 @@ impl InflatableSolver {
         self.checkpoint_scratch.step_count = self.step_count;
         self.checkpoint_scratch.sim_time_s = self.sim_time_s;
         self.checkpoint_scratch.had_contacts_last_step = self.had_contacts_last_step;
+        self.checkpoint_scratch.contact_was_allowed = self.contact_was_allowed;
+        self.checkpoint_scratch.ogc_saturated_last_frame = self.ogc_saturated_last_frame;
+        self.checkpoint_scratch.ogc_redetect_count = self.ogc_redetect_count;
     }
 
     fn restore_checkpoint(&mut self) {
@@ -1743,8 +1077,14 @@ impl InflatableSolver {
             .copy_from_slice(&self.checkpoint_scratch.positions);
         self.prev_positions
             .copy_from_slice(&self.checkpoint_scratch.prev_positions);
-        self.contact_prev_positions
-            .copy_from_slice(&self.checkpoint_scratch.contact_prev_positions);
+        self.contact_detect_positions
+            .copy_from_slice(&self.checkpoint_scratch.contact_detect_positions);
+        self.ogc_bounds
+            .copy_from_slice(&self.checkpoint_scratch.ogc_bounds);
+        self.contact_side_memory = self.checkpoint_scratch.contact_side_memory.clone();
+        self.contact_candidates.clear();
+        self.contact_candidates
+            .extend_from_slice(&self.checkpoint_scratch.contact_candidates);
         self.velocities
             .copy_from_slice(&self.checkpoint_scratch.velocities);
         self.tri_tension_n_per_cm
@@ -1769,6 +1109,9 @@ impl InflatableSolver {
         self.step_count = self.checkpoint_scratch.step_count;
         self.sim_time_s = self.checkpoint_scratch.sim_time_s;
         self.had_contacts_last_step = self.checkpoint_scratch.had_contacts_last_step;
+        self.contact_was_allowed = self.checkpoint_scratch.contact_was_allowed;
+        self.ogc_saturated_last_frame = self.checkpoint_scratch.ogc_saturated_last_frame;
+        self.ogc_redetect_count = self.checkpoint_scratch.ogc_redetect_count;
     }
 
     /// Fast O(E) spatial-hash edge-pierces-triangle intersection counter (skips shared/seam weld groups).
@@ -1776,19 +1119,23 @@ impl InflatableSolver {
         self.count_mesh_intersections_internal(false)
     }
 
-    pub(crate) fn count_mesh_intersections_for_mesh(mesh: &SimMesh, pos: &[f64]) -> usize {
+    pub(crate) fn count_mesh_intersections_for_mesh_material(
+        mesh: &SimMesh,
+        material: &FabricMaterial,
+        pos: &[f64],
+    ) -> usize {
         let n_t = mesh.num_triangles;
         let n_e = mesh.cloth_edges.len();
         if n_t == 0 || n_e == 0 {
             return 0;
         }
         let avg_edge = mesh.avg_edge_length_m.max(1e-5);
-        let d_contact = (avg_edge * 0.15).clamp(1e-5, 0.0035);
+        let d_contact = enforcement_thickness_m(material, avg_edge);
         let cell = (avg_edge * 1.5).max(d_contact * 4.0);
         let mut sh = FlatSpatialHash::new(n_t);
         let mut tri_aabb = vec![0.0_f64; n_t * 6];
-        sh.build_swept_tris(pos, pos, &mesh.triangles, &mut tri_aabb, cell, 1e-4);
-        Self::count_mesh_intersections_with_hash(mesh, pos, &tri_aabb, &sh, cell)
+        sh.build_tris(pos, &mesh.triangles, &mut tri_aabb, cell, d_contact * 0.5 + 1e-4);
+        count_mesh_intersections_with_hash(mesh, pos, &tri_aabb, &sh, cell)
     }
 
     fn count_mesh_intersections_internal(&mut self, reuse_existing_tri_hash: bool) -> usize {
@@ -1798,177 +1145,24 @@ impl InflatableSolver {
             return 0;
         }
         let avg_edge = self.mesh.avg_edge_length_m.max(1e-5);
-        let d_contact = (avg_edge * 0.15).clamp(1e-5, 0.0035);
+        let d_contact = enforcement_thickness_m(&self.material, avg_edge);
         let cell = (avg_edge * 1.5).max(d_contact * 4.0);
         if !reuse_existing_tri_hash {
-            self.spatial_hash.build_swept_tris(
-                &self.positions,
+            self.spatial_hash.build_tris(
                 &self.positions,
                 &self.mesh.triangles,
                 &mut self.tri_aabb,
                 cell,
-                1e-4,
+                d_contact * 0.5 + 1e-4,
             );
         }
-        Self::count_mesh_intersections_with_hash(
+        count_mesh_intersections_with_hash(
             &self.mesh,
             &self.positions,
             &self.tri_aabb,
             &self.spatial_hash,
             cell,
         )
-    }
-
-    fn count_mesh_intersections_with_hash(
-        mesh: &SimMesh,
-        pos: &[f64],
-        tri_aabb: &[f64],
-        spatial_hash: &FlatSpatialHash,
-        cell: f64,
-    ) -> usize {
-        let n_e = mesh.cloth_edges.len();
-        let inv_cell = 1.0 / cell;
-        let tris = &mesh.triangles;
-        let wg = &mesh.weld_group;
-        let starts = &spatial_hash.starts;
-        let entries = &spatial_hash.entries;
-        let edges = &mesh.cloth_edges;
-
-        let check_edge = |ed: &crate::sim::mesher::ClothEdge| -> usize {
-            let v0 = ed.v0;
-            let v1 = ed.v1;
-            let wg0 = wg[v0];
-            let wg1 = wg[v1];
-            let p0x = pos[v0 * 3];
-            let p0y = pos[v0 * 3 + 1];
-            let p0z = pos[v0 * 3 + 2];
-            let p1x = pos[v1 * 3];
-            let p1y = pos[v1 * 3 + 1];
-            let p1z = pos[v1 * 3 + 2];
-            let dx = p1x - p0x;
-            let dy = p1y - p0y;
-            let dz = p1z - p0z;
-
-            let emin_x = p0x.min(p1x);
-            let emax_x = p0x.max(p1x);
-            let emin_y = p0y.min(p1y);
-            let emax_y = p0y.max(p1y);
-            let emin_z = p0z.min(p1z);
-            let emax_z = p0z.max(p1z);
-
-            let ix0 = (emin_x * inv_cell).floor() as i32;
-            let ix1 = ((emax_x * inv_cell).floor() as i32).min(ix0 + 4);
-            let iy0 = (emin_y * inv_cell).floor() as i32;
-            let iy1 = ((emax_y * inv_cell).floor() as i32).min(iy0 + 4);
-            let iz0 = (emin_z * inv_cell).floor() as i32;
-            let iz1 = ((emax_z * inv_cell).floor() as i32).min(iz0 + 4);
-            let multi_cell = ix0 != ix1 || iy0 != iy1 || iz0 != iz1;
-
-            let mut seen = [u32::MAX; 32];
-            let mut n_seen = 0usize;
-            let mut hits = 0usize;
-
-            for ix in ix0..=ix1 {
-                for iy in iy0..=iy1 {
-                    for iz in iz0..=iz1 {
-                        let b = hash_cell(ix, iy, iz);
-                        let s = starts[b] as usize;
-                        let e = starts[b + 1] as usize;
-                        for &tu in &entries[s..e] {
-                            let t = tu as usize;
-                            let tb = t * 6;
-                            // tri_aabb layout: [min_x, max_x, min_y, max_y, min_z, max_z]
-                            if emax_x < tri_aabb[tb]
-                                || emin_x > tri_aabb[tb + 1]
-                                || emax_y < tri_aabb[tb + 2]
-                                || emin_y > tri_aabb[tb + 3]
-                                || emax_z < tri_aabb[tb + 4]
-                                || emin_z > tri_aabb[tb + 5]
-                            {
-                                continue;
-                            }
-                            let i0 = tris[t * 3];
-                            let i1 = tris[t * 3 + 1];
-                            let i2 = tris[t * 3 + 2];
-                            let wga = wg[i0];
-                            let wgb = wg[i1];
-                            let wgc = wg[i2];
-                            if wg0 == wga
-                                || wg0 == wgb
-                                || wg0 == wgc
-                                || wg1 == wga
-                                || wg1 == wgb
-                                || wg1 == wgc
-                            {
-                                continue;
-                            }
-                            if multi_cell {
-                                let mut dup = false;
-                                for &prev_t in &seen[..n_seen] {
-                                    if prev_t == tu {
-                                        dup = true;
-                                        break;
-                                    }
-                                }
-                                if dup {
-                                    continue;
-                                }
-                                if n_seen < 32 {
-                                    seen[n_seen] = tu;
-                                    n_seen += 1;
-                                }
-                            }
-
-                            // Strict interior Möller-Trumbore segment-vs-triangle pierce test
-                            let (a3, b3, c3) = (i0 * 3, i1 * 3, i2 * 3);
-                            let ax = pos[a3];
-                            let ay = pos[a3 + 1];
-                            let az = pos[a3 + 2];
-                            let e1x = pos[b3] - ax;
-                            let e1y = pos[b3 + 1] - ay;
-                            let e1z = pos[b3 + 2] - az;
-                            let e2x = pos[c3] - ax;
-                            let e2y = pos[c3 + 1] - ay;
-                            let e2z = pos[c3 + 2] - az;
-
-                            let hx = dy * e2z - dz * e2y;
-                            let hy = dz * e2x - dx * e2z;
-                            let hz = dx * e2y - dy * e2x;
-                            let det = e1x * hx + e1y * hy + e1z * hz;
-                            if det.abs() < 1e-10 {
-                                continue;
-                            }
-                            let inv_det = 1.0 / det;
-                            let sx = p0x - ax;
-                            let sy = p0y - ay;
-                            let sz = p0z - az;
-                            let u = (sx * hx + sy * hy + sz * hz) * inv_det;
-                            if u <= 1e-4 || u >= 1.0 - 1e-4 {
-                                continue;
-                            }
-                            let qx = sy * e1z - sz * e1y;
-                            let qy = sz * e1x - sx * e1z;
-                            let qz = sx * e1y - sy * e1x;
-                            let v = (dx * qx + dy * qy + dz * qz) * inv_det;
-                            if v <= 1e-4 || u + v >= 1.0 - 1e-4 {
-                                continue;
-                            }
-                            let seg_t = (e2x * qx + e2y * qy + e2z * qz) * inv_det;
-                            if seg_t > 1e-4 && seg_t < 1.0 - 1e-4 {
-                                hits += 1;
-                            }
-                        }
-                    }
-                }
-            }
-            hits
-        };
-
-        if n_e >= 1536 {
-            edges.par_iter().map(check_edge).sum()
-        } else {
-            edges.iter().map(check_edge).sum()
-        }
     }
 
     fn evaluate_health(&mut self, reuse_existing_tri_hash: bool) -> StepHealthMetrics {
@@ -2067,8 +1261,23 @@ impl InflatableSolver {
         self.positions.copy_from_slice(&self.mesh.init_positions);
         self.prev_positions
             .copy_from_slice(&self.mesh.init_positions);
-        self.contact_prev_positions
+        self.contact_detect_positions
             .copy_from_slice(&self.mesh.init_positions);
+        let avg_edge = self.mesh.avg_edge_length_m.max(1e-5);
+        let d_init = enforcement_thickness_m(&self.material, avg_edge);
+        let rq_init = capture_radius_m(d_init, avg_edge);
+        self.ogc_bounds.fill(OGC_GAMMA * rq_init);
+        self.contact_side_memory.clear();
+        self.contact_candidates.clear();
+        self.contacts.clear();
+        self.vert_contact_force.fill([0.0; 3]);
+        self.last_total_contact_force_n = 0.0;
+        self.last_max_contact_pressure_kpa = 0.0;
+        self.last_max_penetration_mm = 0.0;
+        self.last_active_contact_count = 0;
+        self.ogc_redetect_count = 0;
+        self.contact_was_allowed = false;
+        self.ogc_saturated_last_frame = false;
         self.velocities.fill(0.0);
         self.forces.fill(0.0);
         self.vert_strain.fill(0.0);
@@ -2222,7 +1431,18 @@ impl InflatableSolver {
         let mut best_health = h0;
         let mut best_pos = self.positions.clone();
         let mut best_prev = self.prev_positions.clone();
-        let mut best_cprev = self.contact_prev_positions.clone();
+        let mut best_cdet = self.contact_detect_positions.clone();
+        let mut best_ogc_b = self.ogc_bounds.clone();
+        let mut best_side_mem = self.contact_side_memory.clone();
+        let mut best_cands = self.contact_candidates.clone();
+        let mut best_c_allowed = self.contact_was_allowed;
+        let mut best_ogc_sat = self.ogc_saturated_last_frame;
+        let mut best_ogc_redet = self.ogc_redetect_count;
+        let mut best_vcf = self.vert_contact_force.clone();
+        let mut best_tcf = self.last_total_contact_force_n;
+        let mut best_mcp = self.last_max_contact_pressure_kpa;
+        let mut best_mpen = self.last_max_penetration_mm;
+        let mut best_acc = self.last_active_contact_count;
         let mut best_vel = self.velocities.clone();
         let mut best_tri_t = self.tri_tension_n_per_cm.clone();
         let mut best_tri_u = self.tri_util.clone();
@@ -2290,7 +1510,19 @@ impl InflatableSolver {
                 best_health = h_try;
                 best_pos.copy_from_slice(&self.positions);
                 best_prev.copy_from_slice(&self.prev_positions);
-                best_cprev.copy_from_slice(&self.contact_prev_positions);
+                best_cdet.copy_from_slice(&self.contact_detect_positions);
+                best_ogc_b.copy_from_slice(&self.ogc_bounds);
+                best_side_mem = self.contact_side_memory.clone();
+                best_cands.clear();
+                best_cands.extend_from_slice(&self.contact_candidates);
+                best_c_allowed = self.contact_was_allowed;
+                best_ogc_sat = self.ogc_saturated_last_frame;
+                best_ogc_redet = self.ogc_redetect_count;
+                best_vcf.copy_from_slice(&self.vert_contact_force);
+                best_tcf = self.last_total_contact_force_n;
+                best_mcp = self.last_max_contact_pressure_kpa;
+                best_mpen = self.last_max_penetration_mm;
+                best_acc = self.last_active_contact_count;
                 best_vel.copy_from_slice(&self.velocities);
                 best_tri_t.copy_from_slice(&self.tri_tension_n_per_cm);
                 best_tri_u.copy_from_slice(&self.tri_util);
@@ -2308,7 +1540,18 @@ impl InflatableSolver {
             // Keep the lowest-crumple attempt so backtracking never worsens the state
             self.positions.copy_from_slice(&best_pos);
             self.prev_positions.copy_from_slice(&best_prev);
-            self.contact_prev_positions.copy_from_slice(&best_cprev);
+            self.contact_detect_positions.copy_from_slice(&best_cdet);
+            self.ogc_bounds.copy_from_slice(&best_ogc_b);
+            self.contact_side_memory = best_side_mem;
+            self.contact_candidates = best_cands;
+            self.contact_was_allowed = best_c_allowed;
+            self.ogc_saturated_last_frame = best_ogc_sat;
+            self.ogc_redetect_count = best_ogc_redet;
+            self.vert_contact_force.copy_from_slice(&best_vcf);
+            self.last_total_contact_force_n = best_tcf;
+            self.last_max_contact_pressure_kpa = best_mcp;
+            self.last_max_penetration_mm = best_mpen;
+            self.last_active_contact_count = best_acc;
             self.velocities.copy_from_slice(&best_vel);
             self.tri_tension_n_per_cm.copy_from_slice(&best_tri_t);
             self.tri_util.copy_from_slice(&best_tri_u);
@@ -2460,8 +1703,43 @@ impl InflatableSolver {
                 || self.step_count >= self.settings.settle_steps);
 
         let avg_edge = self.mesh.avg_edge_length_m.max(1e-5);
-        let d_contact = contact_thickness_m(&self.material, avg_edge);
-        let contact_cell = (avg_edge * 1.5).max(d_contact * 4.0);
+        let d_contact = enforcement_thickness_m(&self.material, avg_edge);
+        let r_query = capture_radius_m(d_contact, avg_edge);
+        let contact_cell = contact_cell_size_m(d_contact, r_query, avg_edge);
+        let use_ogc = self.ogc_bounds_enabled && contact_allowed && dt <= OGC_MAX_SUBSTEP_DT;
+        let use_global_clamps = if use_ogc {
+            self.global_clamps_enabled
+        } else {
+            true
+        };
+
+        let post_seam_zip_init = contact_allowed
+            && ((self.seam_close_steps > 0 && self.step_count == self.seam_close_steps)
+                || (self.seam_close_steps == 0
+                    && self.init_max_seam_gap > d_contact * 2.0
+                    && self.step_count == 1));
+        if (contact_allowed && !self.contact_was_allowed) || post_seam_zip_init {
+            self.contact_side_memory.clear();
+            self.contact_candidates.clear();
+            if self.count_mesh_intersections_internal(false) > 0 {
+                untangle_initial_intersections(
+                    &self.mesh,
+                    &mut self.positions,
+                    &self.inv_mass,
+                    d_contact,
+                    &mut self.tri_aabb,
+                    &mut self.spatial_hash,
+                );
+                self.prev_positions.copy_from_slice(&self.positions);
+            }
+            self.contact_detect_positions.copy_from_slice(&self.positions);
+            self.ogc_bounds.fill(OGC_GAMMA * r_query);
+        } else if !contact_allowed {
+            self.contact_side_memory.clear();
+            self.contact_candidates.clear();
+            self.contacts.clear();
+        }
+        self.contact_was_allowed = contact_allowed;
         let max_step_disp = ((avg_edge * 0.24).min(0.01)) * ov.disp_scale;
         let zip_cap = (max_step_disp * 0.5).max(d_contact * 0.75);
         let post_zip_cap = if !self.settings.contact_enabled || self.settings.true_time_dynamics {
@@ -2575,19 +1853,25 @@ impl InflatableSolver {
             }
         }
 
-        // Maintain >= 18 swept-CCD checks/frame (1080 Hz), scaling up on fine meshes
-        // and during backtrack retries so CCD actually tightens on recovery.
         let res_contact_boost = (0.025 / avg_edge).clamp(1.0, 2.0);
         let bt_contact_boost = if ov.seam_gap_scale < 0.99 { 2.0 } else { 1.0 };
-        let target_contacts = (18.0 * res_contact_boost * bt_contact_boost).round() as usize;
-        let active_contact_stride = (substeps / target_contacts.max(18)).max(1);
-        let mut contact_stride = if self.had_contacts_last_step || self.step_count < 24 {
+        let base_contacts = if use_ogc { 6.0 } else { 9.0 };
+        let target_contacts = (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
+        let active_contact_stride = (substeps / target_contacts.max(6)).max(1);
+        let mut contact_stride = if self.ogc_saturated_last_frame {
+            (active_contact_stride / 2).max(1)
+        } else if self.had_contacts_last_step || self.step_count < 24 {
             active_contact_stride
         } else {
             (substeps / 6).max(1)
         };
+        let mut force_redetect = self.ogc_saturated_last_frame;
+        let mut frame_ogc_saturated = false;
         let mut frame_had_contacts = false;
-        let mut last_sub_tri_hash_valid = false;
+        let last_sub_tri_hash_valid = false;
+        let alpha_contact = CONTACT_COMPLIANCE / dt_sq;
+        self.vert_contact_force.fill([0.0; 3]);
+        let mut accum_total_contact_force_n = 0.0_f64;
         let weld_tol_sq = (avg_edge * 0.5).powi(2);
         let max_step_disp_sq = max_step_disp * max_step_disp;
         let mut plate_impulse_sum = 0.0;
@@ -2827,6 +2111,35 @@ impl InflatableSolver {
                 }
             }
 
+            if contact_allowed {
+                let scheduled = sub == 0 || sub % contact_stride == 0 || sub + 1 == substeps;
+                if scheduled || force_redetect {
+                    if force_redetect && !scheduled {
+                        self.ogc_redetect_count += 1;
+                    }
+                    force_redetect = false;
+                    self.contact_detect_positions.copy_from_slice(&self.positions);
+                    detect_candidates_and_ogc_bounds(
+                        &self.mesh,
+                        &self.positions,
+                        d_contact,
+                        r_query,
+                        contact_cell,
+                        &mut self.tri_aabb,
+                        &mut self.spatial_hash,
+                        &mut self.edge_aabb,
+                        &mut self.edge_spatial_hash,
+                        &mut self.contact_side_memory,
+                        &mut self.contact_candidates,
+                        &mut self.ogc_bounds,
+                        use_ogc,
+                    );
+                    if !self.contact_candidates.is_empty() {
+                        contact_stride = contact_stride.min(active_contact_stride);
+                    }
+                }
+            }
+
             // 2. Symplectic Euler prediction (parallel for large meshes)
             if n_v >= 1536 {
                 let inv_m = &self.inv_mass;
@@ -2846,13 +2159,15 @@ impl InflatableSolver {
                         let mut dx = (vels[i3] + forces[i3] * im * dt) * dt;
                         let mut dy = (vels[i3 + 1] + forces[i3 + 1] * im * dt) * dt;
                         let mut dz = (vels[i3 + 2] + forces[i3 + 2] * im * dt) * dt;
-                        let len_sq = dx * dx + dy * dy + dz * dz;
-                        if len_sq > max_step_disp_sq {
-                            let s = max_step_disp / len_sq.sqrt();
-                            dx *= s;
-                            dy *= s;
-                            dz *= s;
-                            disp_clamped.store(true, AtomicOrdering::Relaxed);
+                        if use_global_clamps {
+                            let len_sq = dx * dx + dy * dy + dz * dz;
+                            if len_sq > max_step_disp_sq {
+                                let s = max_step_disp / len_sq.sqrt();
+                                dx *= s;
+                                dy *= s;
+                                dz *= s;
+                                disp_clamped.store(true, AtomicOrdering::Relaxed);
+                            }
                         }
                         p[0] += dx;
                         p[1] += dy;
@@ -2869,13 +2184,15 @@ impl InflatableSolver {
                     let mut dx = (self.velocities[i3] + self.forces[i3] * im * dt) * dt;
                     let mut dy = (self.velocities[i3 + 1] + self.forces[i3 + 1] * im * dt) * dt;
                     let mut dz = (self.velocities[i3 + 2] + self.forces[i3 + 2] * im * dt) * dt;
-                    let len_sq = dx * dx + dy * dy + dz * dz;
-                    if len_sq > max_step_disp_sq {
-                        let s = max_step_disp / len_sq.sqrt();
-                        dx *= s;
-                        dy *= s;
-                        dz *= s;
-                        disp_clamped.store(true, AtomicOrdering::Relaxed);
+                    if use_global_clamps {
+                        let len_sq = dx * dx + dy * dy + dz * dz;
+                        if len_sq > max_step_disp_sq {
+                            let s = max_step_disp / len_sq.sqrt();
+                            dx *= s;
+                            dy *= s;
+                            dz *= s;
+                            disp_clamped.store(true, AtomicOrdering::Relaxed);
+                        }
                     }
                     self.positions[i3] += dx;
                     self.positions[i3 + 1] += dy;
@@ -2901,7 +2218,17 @@ impl InflatableSolver {
                 self.edge_lambda.fill(0.0);
                 self.edge_comp_lambda.fill(0.0);
             }
-            self.contacts.clear();
+            if contact_allowed {
+                refresh_substep_constraints(
+                    &self.mesh,
+                    &self.positions,
+                    r_query,
+                    &self.contact_candidates,
+                    &mut self.contacts,
+                );
+            } else {
+                self.contacts.clear();
+            }
 
             // 3. Symmetric Gauss-Seidel XPBD Constraint Projection
             for it in 0..iterations {
@@ -2921,6 +2248,20 @@ impl InflatableSolver {
                 // Light isometric bending resistance (strided to ~6/frame & graph-colored parallel)
                 if it == 0 && (sub % bend_stride == 0) {
                     self.project_bending_pairs(inv_mass_scale, bend_alpha);
+                }
+
+                // XPBD Signorini inequality contact projection inside every GS iteration
+                if contact_allowed && !self.contacts.is_empty() {
+                    project_contacts_xpbd(
+                        &mut self.positions,
+                        &self.inv_mass,
+                        inv_mass_scale,
+                        alpha_contact,
+                        &mut self.contacts,
+                        &mut self.contact_vert_deg,
+                        &mut self.contact_deltas,
+                        &mut self.contact_touched,
+                    );
                 }
 
                 // Stabilize base (remains active even when Weighted Press Plate or Floor Plane is enabled!)
@@ -3004,6 +2345,21 @@ impl InflatableSolver {
                     self.press_plate_y = py;
                 }
 
+                if use_ogc {
+                    let clamped = clamp_ogc_displacement(
+                        &mut self.positions,
+                        &self.contact_detect_positions,
+                        &self.ogc_bounds,
+                    );
+                    if clamped && self.settings.press_plate_enabled {
+                        let mut max_vy = self.press_plate_y;
+                        for i in 0..n_v {
+                            max_vy = max_vy.max(self.positions[i * 3 + 1]);
+                        }
+                        self.press_plate_y = max_vy;
+                    }
+                }
+
                 if measure_residual {
                     let max_sq = self
                         .positions
@@ -3020,27 +2376,56 @@ impl InflatableSolver {
                 }
             }
 
-            // 3g. Parallel swept-hash VT + EE proximity & CCD self/chamber contact solver
-            if !contact_allowed {
-                self.contact_prev_positions.copy_from_slice(&self.positions);
-            } else if sub % contact_stride == 0 || sub + 1 == substeps {
-                self.compute_vertex_normals();
-                let hits = self.detect_and_project_contacts(
-                    d_contact,
-                    contact_cell,
+            // 3g. Once-per-substep Coulomb tangential friction from accumulated lambda_n + OGC saturation check
+            if contact_allowed && !self.contacts.is_empty() {
+                apply_substep_contact_friction(
+                    &mut self.positions,
+                    &self.prev_positions,
+                    &self.inv_mass,
                     inv_mass_scale,
-                    seam_inv_dt_sq,
-                    max_seam_gap,
                     friction_mu,
+                    &self.contacts,
+                    &mut self.contact_vert_deg,
+                    &mut self.contact_deltas,
+                    &mut self.contact_touched,
                 );
-                if hits > 0 {
-                    frame_had_contacts = true;
-                    contact_stride = active_contact_stride;
-                } else if sub + 1 == substeps {
-                    // When the last substep ran contacts with 0 hits, positions did not move
-                    // after `self.spatial_hash` was built -> reuse it directly for intersection check!
-                    last_sub_tri_hash_valid = true;
+                if use_ogc {
+                    clamp_ogc_displacement(
+                        &mut self.positions,
+                        &self.contact_detect_positions,
+                        &self.ogc_bounds,
+                    );
                 }
+                let inv_dt_sq_sub = 1.0 / dt_sq;
+                let mut sub_active = 0usize;
+                for c in &self.contacts {
+                    if c.lambda_n > 0.0 {
+                        sub_active += 1;
+                        let fn_c = c.lambda_n * inv_dt_sq_sub;
+                        accum_total_contact_force_n += fn_c;
+                        let (fx, fy, fz) = (c.snx * fn_c, c.sny * fn_c, c.snz * fn_c);
+                        for (v, w) in [(c.v0, c.w0), (c.v1, c.w1), (c.v2, c.w2), (c.v3, c.w3)] {
+                            self.vert_contact_force[v][0] += fx * w;
+                            self.vert_contact_force[v][1] += fy * w;
+                            self.vert_contact_force[v][2] += fz * w;
+                        }
+                    }
+                }
+                if sub_active > 0 {
+                    frame_had_contacts = true;
+                    contact_stride = contact_stride.min(active_contact_stride);
+                }
+            }
+            if use_ogc
+                && check_ogc_saturation(
+                    &self.positions,
+                    &self.contact_detect_positions,
+                    &self.ogc_bounds,
+                )
+            {
+                force_redetect = true;
+                frame_ogc_saturated = true;
+                contact_stride = (contact_stride / 2).max(1);
             }
 
             // 4. Velocity update (parallel for large meshes)
@@ -3058,13 +2443,15 @@ impl InflatableSolver {
                         let mut vx = (pos[i3] - prev[i3]) * inv_dt_damp;
                         let mut vy = (pos[i3 + 1] - prev[i3 + 1]) * inv_dt_damp;
                         let mut vz = (pos[i3 + 2] - prev[i3 + 2]) * inv_dt_damp;
-                        let spd_sq = vx * vx + vy * vy + vz * vz;
-                        if spd_sq > max_speed_sq {
-                            let s = max_speed / spd_sq.sqrt();
-                            vx *= s;
-                            vy *= s;
-                            vz *= s;
-                            speed_clamped.store(true, AtomicOrdering::Relaxed);
+                        if use_global_clamps {
+                            let spd_sq = vx * vx + vy * vy + vz * vz;
+                            if spd_sq > max_speed_sq {
+                                let s = max_speed / spd_sq.sqrt();
+                                vx *= s;
+                                vy *= s;
+                                vz *= s;
+                                speed_clamped.store(true, AtomicOrdering::Relaxed);
+                            }
                         }
                         v[0] = vx;
                         v[1] = vy;
@@ -3078,13 +2465,15 @@ impl InflatableSolver {
                         (self.positions[i3 + 1] - self.prev_positions[i3 + 1]) * inv_dt_damp;
                     let mut vz =
                         (self.positions[i3 + 2] - self.prev_positions[i3 + 2]) * inv_dt_damp;
-                    let spd_sq = vx * vx + vy * vy + vz * vz;
-                    if spd_sq > max_speed_sq {
-                        let s = max_speed / spd_sq.sqrt();
-                        vx *= s;
-                        vy *= s;
-                        vz *= s;
-                        speed_clamped.store(true, AtomicOrdering::Relaxed);
+                    if use_global_clamps {
+                        let spd_sq = vx * vx + vy * vy + vz * vz;
+                        if spd_sq > max_speed_sq {
+                            let s = max_speed / spd_sq.sqrt();
+                            vx *= s;
+                            vy *= s;
+                            vz *= s;
+                            speed_clamped.store(true, AtomicOrdering::Relaxed);
+                        }
                     }
                     self.velocities[i3] = vx;
                     self.velocities[i3 + 1] = vy;
@@ -3096,8 +2485,11 @@ impl InflatableSolver {
                     .clamp(-max_speed, max_speed);
             }
 
-            // 4a. Galilean-invariant pairwise contact damping + Coulomb tangential friction (unified VT + EE)
+            // 4a. Galilean-invariant pairwise inelastic normal contact damping on active contacts
             for c in &self.contacts {
+                if c.lambda_n <= 0.0 {
+                    continue;
+                }
                 let (i0, i1, i2, i3) = (c.v0 * 3, c.v1 * 3, c.v2 * 3, c.v3 * 3);
                 let rvx = c.w0 * self.velocities[i0]
                     + c.w1 * self.velocities[i1]
@@ -3112,7 +2504,6 @@ impl InflatableSolver {
                     + c.w2 * self.velocities[i2 + 2]
                     + c.w3 * self.velocities[i3 + 2];
                 let rel_vn = rvx * c.snx + rvy * c.sny + rvz * c.snz;
-                // Damp approaching normal velocity (inelastic cloth contact without sticky pull-back)
                 if rel_vn >= -1e-9 {
                     continue;
                 }
@@ -3125,24 +2516,10 @@ impl InflatableSolver {
                 if denom < 1e-12 {
                     continue;
                 }
-                let j_n = (rel_vn * 0.75) / denom; // negative (opposes approaching rel_vn < 0)
-                let mut ix = c.snx * j_n;
-                let mut iy = c.sny * j_n;
-                let mut iz = c.snz * j_n;
-                // Coulomb tangential velocity friction capped at mu * |j_n|
-                if friction_mu > 1e-4 {
-                    let vtx = rvx - rel_vn * c.snx;
-                    let vty = rvy - rel_vn * c.sny;
-                    let vtz = rvz - rel_vn * c.snz;
-                    let vt_len = (vtx * vtx + vty * vty + vtz * vtz).sqrt();
-                    if vt_len > 1e-9 {
-                        let j_t = (vt_len / denom).min(friction_mu * j_n.abs());
-                        let s_t = j_t / vt_len;
-                        ix += vtx * s_t;
-                        iy += vty * s_t;
-                        iz += vtz * s_t;
-                    }
-                }
+                let j_n = (rel_vn * 0.75) / denom;
+                let ix = c.snx * j_n;
+                let iy = c.sny * j_n;
+                let iz = c.snz * j_n;
                 let (k0, k1, k2, k3) = (c.w0 * im0, c.w1 * im1, c.w2 * im2, c.w3 * im3);
                 self.velocities[i0] -= ix * k0;
                 self.velocities[i0 + 1] -= iy * k0;
@@ -3186,6 +2563,55 @@ impl InflatableSolver {
             // Still allow compressor to recharge a finite reservoir when no chambers are active
             self.reservoir.step(0.0, frame_dt);
         }
+        let inv_subs_f = 1.0 / (substeps as f64);
+        if contact_allowed {
+            for i in 0..n_v {
+                self.vert_contact_force[i][0] *= inv_subs_f;
+                self.vert_contact_force[i][1] *= inv_subs_f;
+                self.vert_contact_force[i][2] *= inv_subs_f;
+                let f = self.vert_contact_force[i];
+                let f_mag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                let area = self.mesh.vert_area[i].max(1e-8);
+                self.vert_contact_pressure_scratch[i] = (f_mag / area) * 1e-3;
+            }
+            let (avg_p_kpa, _) = self.failure_kernel.max_cloth_averaged(
+                &self.vert_contact_pressure_scratch,
+                &self.vert_contact_pressure_scratch,
+            );
+            let mut active_cnt = 0usize;
+            let mut max_pen_mm = 0.0_f64;
+            for c in &self.contacts {
+                let (i0, i1, i2, i3) = (c.v0 * 3, c.v1 * 3, c.v2 * 3, c.v3 * 3);
+                let rx = c.w0 * self.positions[i0]
+                    + c.w1 * self.positions[i1]
+                    + c.w2 * self.positions[i2]
+                    + c.w3 * self.positions[i3];
+                let ry = c.w0 * self.positions[i0 + 1]
+                    + c.w1 * self.positions[i1 + 1]
+                    + c.w2 * self.positions[i2 + 1]
+                    + c.w3 * self.positions[i3 + 1];
+                let rz = c.w0 * self.positions[i0 + 2]
+                    + c.w1 * self.positions[i1 + 2]
+                    + c.w2 * self.positions[i2 + 2]
+                    + c.w3 * self.positions[i3 + 2];
+                let sep = rx * c.snx + ry * c.sny + rz * c.snz;
+                let pen_mm = (c.d_target - sep).max(0.0) * 1000.0;
+                max_pen_mm = max_pen_mm.max(pen_mm);
+                if c.lambda_n > 0.0 || sep < c.d_target {
+                    active_cnt += 1;
+                }
+            }
+            self.last_total_contact_force_n = accum_total_contact_force_n * inv_subs_f;
+            self.last_max_contact_pressure_kpa = avg_p_kpa;
+            self.last_max_penetration_mm = max_pen_mm;
+            self.last_active_contact_count = active_cnt;
+        } else {
+            self.last_total_contact_force_n = 0.0;
+            self.last_max_contact_pressure_kpa = 0.0;
+            self.last_max_penetration_mm = 0.0;
+            self.last_active_contact_count = 0;
+        }
+        self.ogc_saturated_last_frame = frame_ogc_saturated;
         self.had_contacts_last_step = frame_had_contacts;
         self.last_sub_tri_hash_valid = last_sub_tri_hash_valid;
         self.last_inv_mass_scale = inv_mass_scale;
@@ -3822,688 +3248,6 @@ impl InflatableSolver {
         run_partition(&self.mesh.tri_partition, reverse, solve_tri);
     }
 
-    fn project_floor_and_base(&mut self) {
-        if self.settings.stabilize_base {
-            for &vi in &self.mesh.base_stabilize_vertices {
-                let i3 = vi * 3;
-                self.positions[i3] += (self.base_target_positions[i3] - self.positions[i3]) * 0.75;
-                self.positions[i3 + 1] +=
-                    (self.base_target_positions[i3 + 1] - self.positions[i3 + 1]) * 0.95;
-                self.positions[i3 + 2] +=
-                    (self.base_target_positions[i3 + 2] - self.positions[i3 + 2]) * 0.75;
-            }
-        }
-        if self.settings.floor_enabled {
-            let fy = self.floor_y;
-            let n_v = self.mesh.num_vertices;
-            for i in 0..n_v {
-                let i3 = i * 3;
-                if self.positions[i3 + 1] < fy {
-                    self.positions[i3 + 1] = fy;
-                }
-            }
-        }
-    }
-
-    /// Weighted Jacobi contact projection with position-level Coulomb tangential friction
-    /// (1-to-1 parity with GPU `contact_project_accum` / `contact_apply_pos`): conflicting
-    /// contacts at 3-way seams cancel cleanly without Gauss-Seidel ping-pong instability.
-    fn project_contact_list(&mut self, inv_mass_scale: f64, relax: f64, friction_mu: f64) {
-        let mut touched: Vec<usize> =
-            Vec::with_capacity(self.contacts.len().min(self.mesh.num_vertices) * 2);
-        for c in &self.contacts {
-            let (i0, i1, i2, i3) = (c.v0 * 3, c.v1 * 3, c.v2 * 3, c.v3 * 3);
-            let rx = c.w0 * self.positions[i0]
-                + c.w1 * self.positions[i1]
-                + c.w2 * self.positions[i2]
-                + c.w3 * self.positions[i3];
-            let ry = c.w0 * self.positions[i0 + 1]
-                + c.w1 * self.positions[i1 + 1]
-                + c.w2 * self.positions[i2 + 1]
-                + c.w3 * self.positions[i3 + 1];
-            let rz = c.w0 * self.positions[i0 + 2]
-                + c.w1 * self.positions[i1 + 2]
-                + c.w2 * self.positions[i2 + 2]
-                + c.w3 * self.positions[i3 + 2];
-            let sep = rx * c.snx + ry * c.sny + rz * c.snz;
-            if sep >= c.d_target {
-                continue;
-            }
-            let pen = (c.d_target - sep).min(0.015);
-            let eff_relax = if sep < 0.0 { 1.0_f64.max(relax) } else { relax };
-            let im0 = self.inv_mass[c.v0] * inv_mass_scale;
-            let im1 = self.inv_mass[c.v1] * inv_mass_scale;
-            let im2 = self.inv_mass[c.v2] * inv_mass_scale;
-            let im3 = self.inv_mass[c.v3] * inv_mass_scale;
-            let denom =
-                c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
-            if denom < 1e-12 {
-                continue;
-            }
-            let d_n = pen * eff_relax;
-            let mut imp_x = c.snx * (d_n / denom);
-            let mut imp_y = c.sny * (d_n / denom);
-            let mut imp_z = c.snz * (d_n / denom);
-
-            // Position-level Coulomb tangential friction: arrest relative tangential slip up to mu * d_n
-            if friction_mu > 1e-4 {
-                let dpx = c.w0 * (self.positions[i0] - self.prev_positions[i0])
-                    + c.w1 * (self.positions[i1] - self.prev_positions[i1])
-                    + c.w2 * (self.positions[i2] - self.prev_positions[i2])
-                    + c.w3 * (self.positions[i3] - self.prev_positions[i3]);
-                let dpy = c.w0 * (self.positions[i0 + 1] - self.prev_positions[i0 + 1])
-                    + c.w1 * (self.positions[i1 + 1] - self.prev_positions[i1 + 1])
-                    + c.w2 * (self.positions[i2 + 1] - self.prev_positions[i2 + 1])
-                    + c.w3 * (self.positions[i3 + 1] - self.prev_positions[i3 + 1]);
-                let dpz = c.w0 * (self.positions[i0 + 2] - self.prev_positions[i0 + 2])
-                    + c.w1 * (self.positions[i1 + 2] - self.prev_positions[i1 + 2])
-                    + c.w2 * (self.positions[i2 + 2] - self.prev_positions[i2 + 2])
-                    + c.w3 * (self.positions[i3 + 2] - self.prev_positions[i3 + 2]);
-                let dp_n = dpx * c.snx + dpy * c.sny + dpz * c.snz;
-                let tx = dpx - dp_n * c.snx;
-                let ty = dpy - dp_n * c.sny;
-                let tz = dpz - dp_n * c.snz;
-                let t_len = (tx * tx + ty * ty + tz * tz).sqrt();
-                if t_len > 1e-10 {
-                    // Static lock when t_len <= mu * d_n, kinetic slide clamped to mu * d_n
-                    let corr_t = t_len.min(friction_mu * d_n) / (t_len * denom);
-                    imp_x -= tx * corr_t;
-                    imp_y -= ty * corr_t;
-                    imp_z -= tz * corr_t;
-                }
-            }
-
-            for (v, w, im) in [
-                (c.v0, c.w0, im0),
-                (c.v1, c.w1, im1),
-                (c.v2, c.w2, im2),
-                (c.v3, c.w3, im3),
-            ] {
-                let s = w * im;
-                let wt = w.abs().max(1e-3);
-                let d = &mut self.contact_deltas[v];
-                if d[3] == 0.0 {
-                    touched.push(v);
-                }
-                d[0] += imp_x * s;
-                d[1] += imp_y * s;
-                d[2] += imp_z * s;
-                d[3] += wt;
-            }
-        }
-        for v in touched {
-            let d = self.contact_deltas[v];
-            let inv_w = 1.0 / d[3].max(1.0);
-            let v3 = v * 3;
-            self.positions[v3] += d[0] * inv_w;
-            self.positions[v3 + 1] += d[1] * inv_w;
-            self.positions[v3 + 2] += d[2] * inv_w;
-            self.contact_deltas[v] = [0.0; 4];
-        }
-    }
-
-    /// Multithreaded swept-AABB VT + EE proximity and continuous collision detection (CCD).
-    /// Maintains an intersection-free invariant across both single-chamber self-folds and
-    /// multi-chamber internal wall pinches without relying on normal-angle heuristics.
-    fn detect_vt_and_ee_contacts(&mut self, d_contact: f64, cell_size: f64) -> usize {
-        let pad = d_contact.max(cell_size * 0.25);
-        self.spatial_hash.build_swept_tris(
-            &self.contact_prev_positions,
-            &self.positions,
-            &self.mesh.triangles,
-            &mut self.tri_aabb,
-            cell_size,
-            pad,
-        );
-        self.edge_spatial_hash.build_swept_edges(
-            &self.contact_prev_positions,
-            &self.positions,
-            &self.mesh.cloth_edges,
-            &mut self.edge_aabb,
-            cell_size,
-            d_contact,
-        );
-
-        let inv_cell = 1.0 / cell_size;
-        let pos = &self.positions;
-        let prev = &self.contact_prev_positions;
-        let vn = &self.vert_normals;
-        let rest_uv = &self.mesh.rest_uv;
-        let tris = &self.mesh.triangles;
-        let aabb = &self.tri_aabb;
-        let weld = &self.mesh.weld_group;
-        let excl_off = &self.mesh.contact_excl_offsets;
-        let excl_grp = &self.mesh.contact_excl_groups;
-        let v_cin = &self.mesh.vert_chamber_in;
-        let v_cout = &self.mesh.vert_chamber_out;
-        let t_cin = &self.mesh.tri_chamber_in;
-        let t_cout = &self.mesh.tri_chamber_out;
-        let v_piece = &self.mesh.vert_piece_idx;
-        let t_piece = &self.mesh.tri_piece_idx;
-        let tri_hash = &self.spatial_hash;
-        let capture_sq = 0.028 * 0.028;
-
-        // 1. Vertex-Triangle (VT) proximity + CCD
-        let vt_hits: Vec<ContactHit> = (0..self.mesh.num_vertices)
-            .into_par_iter()
-            .with_min_len(128)
-            .fold(Vec::new, |mut local, v| {
-                let v3 = v * 3;
-                let p1 = [pos[v3], pos[v3 + 1], pos[v3 + 2]];
-                let p0 = [prev[v3], prev[v3 + 1], prev[v3 + 2]];
-                let (vnx, vny, vnz) = (vn[v3], vn[v3 + 1], vn[v3 + 2]);
-                let dp = v3_sub(p1, p0);
-                let disp_v = v3_dot(dp, dp).sqrt();
-
-                let vmin_x = p0[0].min(p1[0]);
-                let vmax_x = p0[0].max(p1[0]);
-                let vmin_y = p0[1].min(p1[1]);
-                let vmax_y = p0[1].max(p1[1]);
-                let vmin_z = p0[2].min(p1[2]);
-                let vmax_z = p0[2].max(p1[2]);
-
-                let ix0 = (vmin_x * inv_cell).floor() as i32;
-                let ix1 = ((vmax_x * inv_cell).floor() as i32).min(ix0 + 2);
-                let iy0 = (vmin_y * inv_cell).floor() as i32;
-                let iy1 = ((vmax_y * inv_cell).floor() as i32).min(iy0 + 2);
-                let iz0 = (vmin_z * inv_cell).floor() as i32;
-                let iz1 = ((vmax_z * inv_cell).floor() as i32).min(iz0 + 2);
-                let multi_cell = ix0 != ix1 || iy0 != iy1 || iz0 != iz1;
-
-                let vg = weld[v];
-                let excl = &excl_grp[excl_off[v]..excl_off[v + 1]];
-                let vin = v_cin[v];
-                let vout = v_cout[v];
-                let vp = v_piece[v];
-                let v_is_internal = vin >= 0 && vout >= 0;
-                let vu = rest_uv[v * 2];
-                let vv = rest_uv[v * 2 + 1];
-
-                let mut seen = [0u32; 64];
-                let mut n_seen = 0usize;
-                for ix in ix0..=ix1 {
-                    for iy in iy0..=iy1 {
-                        for iz in iz0..=iz1 {
-                            let bucket = tri_hash.bucket(ix, iy, iz);
-                            for &tu in bucket {
-                                let t = tu as usize;
-                                let t6 = t * 6;
-                                if vmax_x < aabb[t6]
-                                    || vmin_x > aabb[t6 + 1]
-                                    || vmax_y < aabb[t6 + 2]
-                                    || vmin_y > aabb[t6 + 3]
-                                    || vmax_z < aabb[t6 + 4]
-                                    || vmin_z > aabb[t6 + 5]
-                                {
-                                    continue;
-                                }
-                                let ia = tris[t * 3];
-                                let ib = tris[t * 3 + 1];
-                                let ic = tris[t * 3 + 2];
-                                let tin = t_cin[t];
-                                let tout = t_cout[t];
-                                let t_is_internal = tin >= 0 && tout >= 0;
-                                let tp = t_piece[t];
-
-                                // True 1-ring weld exclusion for same-piece folds, outer-to-outer
-                                // rim creases, and opposing internal walls; 2-ring exclusion ONLY
-                                // for mixed internal/outer 3-way seam hinges (e.g. lens-to-tube).
-                                if vp != tp && (v_is_internal != t_is_internal) {
-                                    if excl.binary_search(&weld[ia]).is_ok()
-                                        || excl.binary_search(&weld[ib]).is_ok()
-                                        || excl.binary_search(&weld[ic]).is_ok()
-                                    {
-                                        continue;
-                                    }
-                                } else if weld[ia] == vg || weld[ib] == vg || weld[ic] == vg {
-                                    continue;
-                                }
-                                if multi_cell {
-                                    let mut dup = false;
-                                    for &prev_t in &seen[..n_seen] {
-                                        if prev_t == tu {
-                                            dup = true;
-                                            break;
-                                        }
-                                    }
-                                    if dup {
-                                        continue;
-                                    }
-                                    if n_seen < 64 {
-                                        seen[n_seen] = tu;
-                                        n_seen += 1;
-                                    }
-                                }
-
-                                let (a3, b3, c3) = (ia * 3, ib * 3, ic * 3);
-                                let a1 = [pos[a3], pos[a3 + 1], pos[a3 + 2]];
-                                let b1 = [pos[b3], pos[b3 + 1], pos[b3 + 2]];
-                                let c1 = [pos[c3], pos[c3 + 1], pos[c3 + 2]];
-
-                                let (cx1, cy1, cz1, u, vb, w) = closest_point_on_triangle(
-                                    p1[0], p1[1], p1[2], a1[0], a1[1], a1[2], b1[0], b1[1], b1[2],
-                                    c1[0], c1[1], c1[2],
-                                );
-                                let r1 = [p1[0] - cx1, p1[1] - cy1, p1[2] - cz1];
-                                let dist1_sq = v3_dot(r1, r1);
-
-                                // Multi-chamber internal pocket walls retain exact topological side
-                                // recovery ONLY when `p1` projects onto (or within d_contact of)
-                                // the opposing facing triangle (no phantom hits across curvature).
-                                if vp != tp && v_is_internal && t_is_internal {
-                                    if dist1_sq <= capture_sq {
-                                        let n_raw = v3_cross(v3_sub(b1, a1), v3_sub(c1, a1));
-                                        let n_len = v3_dot(n_raw, n_raw).sqrt();
-                                        if n_len >= 1e-10 {
-                                            let n1 = v3_scale(n_raw, 1.0 / n_len);
-                                            let n_dot = vnx * n1[0] + vny * n1[1] + vnz * n1[2];
-                                            let dir_sign = if vin >= 0 && vin == tin {
-                                                -1.0
-                                            } else if vout >= 0 && vout == tout {
-                                                1.0
-                                            } else {
-                                                0.0
-                                            };
-                                            if dir_sign != 0.0 && n_dot < -0.15 {
-                                                let sn = v3_scale(n1, dir_sign);
-                                                let signed_dist = v3_dot(r1, sn);
-                                                let tan_sq =
-                                                    (dist1_sq - signed_dist * signed_dist).max(0.0);
-                                                let tan_lim = (d_contact * 1.5).max(-signed_dist);
-                                                let valid_prox = signed_dist >= 0.0
-                                                    && dist1_sq < d_contact * d_contact;
-                                                let valid_recov = signed_dist < 0.0
-                                                    && signed_dist >= -0.025
-                                                    && tan_sq <= tan_lim * tan_lim;
-                                                if valid_prox || valid_recov {
-                                                    local.push(ContactHit {
-                                                        v0: v,
-                                                        v1: ia,
-                                                        v2: ib,
-                                                        v3: ic,
-                                                        w0: 1.0,
-                                                        w1: -u,
-                                                        w2: -vb,
-                                                        w3: -w,
-                                                        snx: sn[0],
-                                                        sny: sn[1],
-                                                        snz: sn[2],
-                                                        d_target: d_contact,
-                                                    });
-                                                }
-                                            }
-                                        }
-                                    }
-                                    continue;
-                                }
-
-                                let a0 = [prev[a3], prev[a3 + 1], prev[a3 + 2]];
-                                let b0 = [prev[b3], prev[b3 + 1], prev[b3 + 2]];
-                                let c0 = [prev[c3], prev[c3 + 1], prev[c3 + 2]];
-
-                                // Exact triangle-inequality bound: skip pair immediately if
-                                // neither proximity nor CCD crossing on [0, 1] is possible.
-                                let da = v3_sub(a1, a0);
-                                let db = v3_sub(b1, b0);
-                                let dc = v3_sub(c1, c0);
-                                let disp_t = v3_dot(da, da)
-                                    .max(v3_dot(db, db))
-                                    .max(v3_dot(dc, dc))
-                                    .sqrt();
-                                let ccd_bound = disp_v + disp_t + d_contact;
-                                if dist1_sq >= ccd_bound * ccd_bound {
-                                    continue;
-                                }
-
-                                // Rest-UV sliver guard on same piece (prevents false repulsion at rest)
-                                let mut eff_d = d_contact;
-                                if vp == tp {
-                                    let rd2 = dist_sq_point_tri_2d(
-                                        vu,
-                                        vv,
-                                        rest_uv[ia * 2],
-                                        rest_uv[ia * 2 + 1],
-                                        rest_uv[ib * 2],
-                                        rest_uv[ib * 2 + 1],
-                                        rest_uv[ic * 2],
-                                        rest_uv[ic * 2 + 1],
-                                    );
-                                    if rd2 < 1e-10 {
-                                        continue;
-                                    }
-                                    let thresh = d_contact * 1.5;
-                                    if rd2 < thresh * thresh {
-                                        eff_d = (rd2.sqrt() * 0.5).max(1e-5);
-                                    }
-                                }
-
-                                // 1a. Exact cubic VT CCD: only invoke when crossing is kinematically possible
-                                let ccd_tol = (eff_d * 0.25).clamp(1e-5, 2e-4);
-                                let ccd_reach = disp_v + disp_t + ccd_tol;
-                                if dist1_sq <= ccd_reach * ccd_reach
-                                    && let Some((cu, cvb, cw, sn)) =
-                                        vt_ccd_crossing(p0, p1, a0, a1, b0, b1, c0, c1, ccd_tol)
-                                {
-                                    local.push(ContactHit {
-                                        v0: v,
-                                        v1: ia,
-                                        v2: ib,
-                                        v3: ic,
-                                        w0: 1.0,
-                                        w1: -cu,
-                                        w2: -cvb,
-                                        w3: -cw,
-                                        snx: sn[0],
-                                        sny: sn[1],
-                                        snz: sn[2],
-                                        d_target: eff_d,
-                                    });
-                                    continue;
-                                }
-
-                                // 1b. Pre-step-anchored VT proximity (handles all approach angles:
-                                // outer-to-outer creases, inner-to-inner collapses, oblique folds)
-                                if dist1_sq >= eff_d * eff_d {
-                                    continue;
-                                }
-
-                                let (cx0, cy0, cz0, _, _, _) = closest_point_on_triangle(
-                                    p0[0], p0[1], p0[2], a0[0], a0[1], a0[2], b0[0], b0[1], b0[2],
-                                    c0[0], c0[1], c0[2],
-                                );
-                                let r0 = [p0[0] - cx0, p0[1] - cy0, p0[2] - cz0];
-                                let dist0_sq = v3_dot(r0, r0);
-
-                                let sn = if dist1_sq > 1e-16 {
-                                    let u1 = v3_scale(r1, 1.0 / dist1_sq.sqrt());
-                                    if dist0_sq > 1e-16 && v3_dot(u1, r0) < 0.0 {
-                                        // Guard against grazing sign-flip: anchor to pre-step side
-                                        v3_scale(r0, 1.0 / dist0_sq.sqrt())
-                                    } else {
-                                        u1
-                                    }
-                                } else if dist0_sq > 1e-16 {
-                                    v3_scale(r0, 1.0 / dist0_sq.sqrt())
-                                } else {
-                                    let n_raw = v3_cross(v3_sub(b1, a1), v3_sub(c1, a1));
-                                    let n_len = v3_dot(n_raw, n_raw).sqrt();
-                                    if n_len < 1e-10 {
-                                        continue;
-                                    }
-                                    let n1 = v3_scale(n_raw, 1.0 / n_len);
-                                    let s0 = v3_dot(v3_sub(p0, a0), n1);
-                                    v3_scale(n1, if s0 >= 0.0 { 1.0 } else { -1.0 })
-                                };
-
-                                local.push(ContactHit {
-                                    v0: v,
-                                    v1: ia,
-                                    v2: ib,
-                                    v3: ic,
-                                    w0: 1.0,
-                                    w1: -u,
-                                    w2: -vb,
-                                    w3: -w,
-                                    snx: sn[0],
-                                    sny: sn[1],
-                                    snz: sn[2],
-                                    d_target: eff_d,
-                                });
-                            }
-                        }
-                    }
-                }
-                local
-            })
-            .reduce(Vec::new, |mut a, b| {
-                a.extend_from_slice(&b);
-                a
-            });
-
-        // 2. Edge-Edge (EE) proximity + CCD (stops sharp creases & rolling folds from scissoring)
-        let edges = &self.mesh.cloth_edges;
-        let e_aabb = &self.edge_aabb;
-        let edge_hash = &self.edge_spatial_hash;
-        let ee_hits: Vec<ContactHit> = (0..edges.len())
-            .into_par_iter()
-            .with_min_len(128)
-            .fold(Vec::new, |mut local, ea| {
-                let ed_a = &edges[ea];
-                let (a0i, a1i) = (ed_a.v0, ed_a.v1);
-                let (wga0, wga1) = (weld[a0i], weld[a1i]);
-                let ea6 = ea * 6;
-                let (amin_x, amax_x) = (e_aabb[ea6], e_aabb[ea6 + 1]);
-                let (amin_y, amax_y) = (e_aabb[ea6 + 2], e_aabb[ea6 + 3]);
-                let (amin_z, amax_z) = (e_aabb[ea6 + 4], e_aabb[ea6 + 5]);
-                let (ix0, ix1, iy0, iy1, iz0, iz1) = edge_hash.item_cells[ea];
-                if ix0 > ix1 {
-                    return local;
-                }
-                let multi_cell = ix0 != ix1 || iy0 != iy1 || iz0 != iz1;
-
-                let (a0_3, a1_3) = (a0i * 3, a1i * 3);
-                let p0_0 = [prev[a0_3], prev[a0_3 + 1], prev[a0_3 + 2]];
-                let p0_1 = [pos[a0_3], pos[a0_3 + 1], pos[a0_3 + 2]];
-                let p1_0 = [prev[a1_3], prev[a1_3 + 1], prev[a1_3 + 2]];
-                let p1_1 = [pos[a1_3], pos[a1_3 + 1], pos[a1_3 + 2]];
-                let da0 = v3_sub(p0_1, p0_0);
-                let da1 = v3_sub(p1_1, p1_0);
-                let disp_a = v3_dot(da0, da0).max(v3_dot(da1, da1)).sqrt();
-                let pa_idx = ed_a.piece_idx;
-                let ea_is_internal =
-                    (v_cin[a0i] >= 0 && v_cout[a0i] >= 0) && (v_cin[a1i] >= 0 && v_cout[a1i] >= 0);
-
-                let mut seen = [0u32; 64];
-                let mut n_seen = 0usize;
-                for ix in ix0..=ix1 {
-                    for iy in iy0..=iy1 {
-                        for iz in iz0..=iz1 {
-                            let bucket = edge_hash.bucket(ix, iy, iz);
-                            for &ebu in bucket {
-                                let eb = ebu as usize;
-                                if eb <= ea {
-                                    continue;
-                                }
-                                let eb6 = eb * 6;
-                                if amax_x < e_aabb[eb6]
-                                    || amin_x > e_aabb[eb6 + 1]
-                                    || amax_y < e_aabb[eb6 + 2]
-                                    || amin_y > e_aabb[eb6 + 3]
-                                    || amax_z < e_aabb[eb6 + 4]
-                                    || amin_z > e_aabb[eb6 + 5]
-                                {
-                                    continue;
-                                }
-                                let ed_b = &edges[eb];
-                                let (b0i, b1i) = (ed_b.v0, ed_b.v1);
-                                let (wgb0, wgb1) = (weld[b0i], weld[b1i]);
-                                if wga0 == wgb0 || wga0 == wgb1 || wga1 == wgb0 || wga1 == wgb1 {
-                                    continue;
-                                }
-                                if multi_cell {
-                                    let mut dup = false;
-                                    for &prev_e in &seen[..n_seen] {
-                                        if prev_e == ebu {
-                                            dup = true;
-                                            break;
-                                        }
-                                    }
-                                    if dup {
-                                        continue;
-                                    }
-                                    if n_seen < 64 {
-                                        seen[n_seen] = ebu;
-                                        n_seen += 1;
-                                    }
-                                }
-                                if pa_idx != ed_b.piece_idx {
-                                    let eb_is_internal = (v_cin[b0i] >= 0 && v_cout[b0i] >= 0)
-                                        && (v_cin[b1i] >= 0 && v_cout[b1i] >= 0);
-                                    // Opposing internal chamber walls are handled by VT topological recovery.
-                                    if ea_is_internal && eb_is_internal {
-                                        continue;
-                                    }
-                                    // Mixed internal/outer 3-way seam hinges use 2-ring exclusion to avoid snagging.
-                                    if ea_is_internal != eb_is_internal {
-                                        let ex0 = &excl_grp[excl_off[a0i]..excl_off[a0i + 1]];
-                                        let ex1 = &excl_grp[excl_off[a1i]..excl_off[a1i + 1]];
-                                        if ex0.binary_search(&wgb0).is_ok()
-                                            || ex0.binary_search(&wgb1).is_ok()
-                                            || ex1.binary_search(&wgb0).is_ok()
-                                            || ex1.binary_search(&wgb1).is_ok()
-                                        {
-                                            continue;
-                                        }
-                                    }
-                                }
-
-                                let (b0_3, b1_3) = (b0i * 3, b1i * 3);
-                                let q0_0 = [prev[b0_3], prev[b0_3 + 1], prev[b0_3 + 2]];
-                                let q0_1 = [pos[b0_3], pos[b0_3 + 1], pos[b0_3 + 2]];
-                                let q1_0 = [prev[b1_3], prev[b1_3 + 1], prev[b1_3 + 2]];
-                                let q1_1 = [pos[b1_3], pos[b1_3 + 1], pos[b1_3 + 2]];
-
-                                let (s, r, ca1, cb1) =
-                                    closest_points_segments(p0_1, p1_1, q0_1, q1_1);
-                                let diff1 = v3_sub(ca1, cb1);
-                                let dist1_sq = v3_dot(diff1, diff1);
-
-                                let db0 = v3_sub(q0_1, q0_0);
-                                let db1 = v3_sub(q1_1, q1_0);
-                                let disp_b = v3_dot(db0, db0).max(v3_dot(db1, db1)).sqrt();
-                                let ccd_bound = disp_a + disp_b + d_contact;
-                                if dist1_sq >= ccd_bound * ccd_bound {
-                                    continue;
-                                }
-
-                                let mut eff_d = d_contact;
-                                if pa_idx == ed_b.piece_idx {
-                                    let rd2 = dist_sq_seg_seg_2d(
-                                        rest_uv[a0i * 2],
-                                        rest_uv[a0i * 2 + 1],
-                                        rest_uv[a1i * 2],
-                                        rest_uv[a1i * 2 + 1],
-                                        rest_uv[b0i * 2],
-                                        rest_uv[b0i * 2 + 1],
-                                        rest_uv[b1i * 2],
-                                        rest_uv[b1i * 2 + 1],
-                                    );
-                                    if rd2 < 1e-10 {
-                                        continue;
-                                    }
-                                    let thresh = d_contact * 1.5;
-                                    if rd2 < thresh * thresh {
-                                        eff_d = (rd2.sqrt() * 0.5).max(1e-5);
-                                    }
-                                }
-
-                                // 2a. Exact cubic EE CCD (only when crossing is kinematically possible)
-                                let ccd_tol = (eff_d * 0.25).clamp(1e-5, 2e-4);
-                                let ccd_reach = disp_a + disp_b + ccd_tol;
-                                if dist1_sq <= ccd_reach * ccd_reach
-                                    && let Some((cs, cr, sn)) = ee_ccd_crossing(
-                                        p0_0, p0_1, p1_0, p1_1, q0_0, q0_1, q1_0, q1_1, ccd_tol,
-                                    )
-                                {
-                                    local.push(ContactHit {
-                                        v0: a0i,
-                                        v1: a1i,
-                                        v2: b0i,
-                                        v3: b1i,
-                                        w0: 1.0 - cs,
-                                        w1: cs,
-                                        w2: -(1.0 - cr),
-                                        w3: -cr,
-                                        snx: sn[0],
-                                        sny: sn[1],
-                                        snz: sn[2],
-                                        d_target: eff_d,
-                                    });
-                                    continue;
-                                }
-
-                                // 2b. Pre-step-anchored EE proximity (interior segment pairs only so
-                                // vertex-edge/vertex-vertex pairs aren't double-counted with VT)
-                                if s <= 0.01 || s >= 0.99 || r <= 0.01 || r >= 0.99 {
-                                    continue;
-                                }
-                                if dist1_sq >= eff_d * eff_d {
-                                    continue;
-                                }
-
-                                let (_, _, ca0, cb0) =
-                                    closest_points_segments(p0_0, p1_0, q0_0, q1_0);
-                                let r0 = v3_sub(ca0, cb0);
-                                let dist0_sq = v3_dot(r0, r0);
-                                let sn = if dist1_sq > 1e-16 {
-                                    let u1 = v3_scale(diff1, 1.0 / dist1_sq.sqrt());
-                                    if dist0_sq > 1e-16 && v3_dot(u1, r0) < 0.0 {
-                                        v3_scale(r0, 1.0 / dist0_sq.sqrt())
-                                    } else {
-                                        u1
-                                    }
-                                } else if dist0_sq > 1e-16 {
-                                    v3_scale(r0, 1.0 / dist0_sq.sqrt())
-                                } else {
-                                    continue;
-                                };
-
-                                local.push(ContactHit {
-                                    v0: a0i,
-                                    v1: a1i,
-                                    v2: b0i,
-                                    v3: b1i,
-                                    w0: 1.0 - s,
-                                    w1: s,
-                                    w2: -(1.0 - r),
-                                    w3: -r,
-                                    snx: sn[0],
-                                    sny: sn[1],
-                                    snz: sn[2],
-                                    d_target: eff_d,
-                                });
-                            }
-                        }
-                    }
-                }
-                local
-            })
-            .reduce(Vec::new, |mut a, b| {
-                a.extend_from_slice(&b);
-                a
-            });
-
-        self.contacts.clear();
-        self.contacts.extend_from_slice(&vt_hits);
-        self.contacts.extend_from_slice(&ee_hits);
-        self.contacts.len()
-    }
-
-    fn detect_and_project_contacts(
-        &mut self,
-        d_contact: f64,
-        cell_size: f64,
-        inv_mass_scale: f64,
-        inv_dt_sq: f64,
-        max_seam_gap: f64,
-        friction_mu: f64,
-    ) -> usize {
-        let hits = self.detect_vt_and_ee_contacts(d_contact, cell_size);
-        if hits > 0 {
-            for _ in 0..4 {
-                self.project_contact_list(inv_mass_scale, 0.85, friction_mu);
-            }
-            self.project_stitches(false, inv_mass_scale, inv_dt_sq, max_seam_gap);
-            self.project_floor_and_base();
-            for _ in 0..4 {
-                self.project_contact_list(inv_mass_scale, 0.85, friction_mu);
-            }
-            self.project_floor_and_base();
-        }
-        self.contact_prev_positions.copy_from_slice(&self.positions);
-        hits
-    }
-
     pub fn compute_vertex_normals(&mut self) {
         self.vert_normals.fill(0.0);
         let pos = &self.positions;
@@ -4831,7 +3575,10 @@ impl InflatableSolver {
             volumes,
             weights,
             overlap_liters: self.cached_overlap_liters,
-            contact_count: self.contacts.len(),
+            contact_count: self.last_active_contact_count,
+            total_contact_force_n: self.last_total_contact_force_n,
+            max_contact_pressure_kpa: self.last_max_contact_pressure_kpa,
+            max_penetration_mm: self.last_max_penetration_mm,
             floor_y: self.floor_y,
             press_plate_y: self.press_plate_y,
             effective_resolution_cm: self.mesh.effective_resolution_cm,

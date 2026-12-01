@@ -583,6 +583,25 @@ fn render_simulate_tab(
                 );
                 ui.end_row();
 
+                if tel.contact_count > 0 {
+                    ui.label("Contact:");
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {:.1} N · {:.1} kPa max · {:.2} mm pen",
+                            tel.contact_count,
+                            tel.total_contact_force_n,
+                            tel.max_contact_pressure_kpa,
+                            tel.max_penetration_mm
+                        ))
+                        .small()
+                        .color(pal.text_muted),
+                    )
+                    .on_hover_text(
+                        "Active self-contacts · total normal force · peak smoothed contact pressure · max penetration below the enforcement thickness.",
+                    );
+                    ui.end_row();
+                }
+
                 ui.label("Timing:");
                 let compute_rtf_str = if tel.last_step_ms > 0.05 {
                     format!("{:.1}× max", (1000.0 / 60.0) / tel.last_step_ms)

@@ -12,18 +12,23 @@ use crate::sim::mesher::{SimMesh, build_sim_mesh};
 use crate::sim::pneumatics::{
     ChamberGasState, P_ATM_PA, ReservoirState, T_AIR_K, ValveAction, air_mass_from_pv,
 };
-use crate::sim::materials::{FailureAvgKernel, MaterialTable, contact_thickness_m};
+use crate::sim::contact::{
+    CONTACT_COMPLIANCE, FlatSpatialHash, OGC_GAMMA, OGC_MAX_SUBSTEP_DT, capture_radius_m, contact_cell_size_m,
+    enforcement_thickness_m, untangle_initial_intersections,
+};
+use crate::sim::materials::{FailureAvgKernel, MaterialTable};
 use crate::sim::solver::{
-    isotropic_edge_stiffness,
-    BoundWeight, ChamberVolumeInfo, STAB_BACKTRACK, STAB_COOLDOWN, STAB_STARTUP, SimTelemetry,
-    WeightTelemetry,
+    BoundWeight, ChamberVolumeInfo, STAB_BACKTRACK, STAB_COOLDOWN, STAB_DISP_CLAMP,
+    STAB_SPEED_CLAMP, STAB_STARTUP, SimTelemetry, WeightTelemetry, isotropic_edge_stiffness,
 };
 use crate::ui::colormap::parse_hex_rgb;
 
 const HASH_BUCKETS: usize = 16_384;
-const HASH_HEADER_U32S: usize = HASH_BUCKETS + (HASH_BUCKETS + 1) + HASH_BUCKETS + 64 + 1; // 49,218
+const HASH_HEADER_U32S: usize = HASH_BUCKETS + (HASH_BUCKETS + 1) + HASH_BUCKETS + 64 + 3; // 49,220
+const VT_SIDE_SLOTS: usize = 32;
+const EE_SIDE_SLOTS: usize = 32;
 const STATE_F32_COUNT: usize = 136; // [0..8] plate state, [8..40] live sealed P (Pa), [40..72] live sealed T (K), [72..104] live sealed m (kg), [104..136] live sealed flow_accum (kg/frame)
-const STATE_ATOMIC_COUNT: usize = 132; // [128] max nodal strength utilization
+const STATE_ATOMIC_COUNT: usize = 140; // [128..140] failure & contact telemetry
 const DISPATCH_ALIGN: usize = 256;
 
 const VOL_FIXED_SCALE: f64 = 1_000_000.0;
@@ -174,6 +179,11 @@ struct SimUniforms {
     cloth_break: f32,
     seam_break: f32,
     ext_load_scale: f32,
+
+    r_query: f32,
+    alpha_contact: f32,
+    inv_substeps: f32,
+    ogc_flags: u32,
 
     p_table: [[f32; 4]; 8],
     ch_colors: [[f32; 4]; 32],
@@ -379,7 +389,24 @@ struct EdgeContactGeomGpu {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct ContactHitGpu {
+struct ContactCandidateGpu {
+    v0: u32,
+    v1: u32,
+    v2: u32,
+    v3: u32,
+    key_hi: u32,
+    key_lo: u32,
+    kind: u32,
+    side_i32: i32,
+    snx: f32,
+    sny: f32,
+    snz: f32,
+    d_target: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ContactConstraintGpu {
     v0: u32,
     v1: u32,
     v2: u32,
@@ -392,6 +419,14 @@ struct ContactHitGpu {
     sny: f32,
     snz: f32,
     d_target: f32,
+    lambda_n: f32,
+    step_ix: f32,
+    step_iy: f32,
+    step_iz: f32,
+    key_hi: u32,
+    key_lo: u32,
+    active: u32,
+    _pad: u32,
 }
 
 #[repr(C)]
@@ -550,6 +585,7 @@ struct ReadbackSlot {
     generation: u64,
     frame_seq: u64,
     frame_dt: f64,
+    frame_substeps: usize,
 }
 
 struct ComputePipelines {
@@ -581,7 +617,10 @@ struct ComputePipelines {
     finalize_plate_metrics: wgpu::ComputePipeline,
     compute_tri_normals: wgpu::ComputePipeline,
     compute_vert_normals: wgpu::ComputePipeline,
-    copy_contact_prev_pos: wgpu::ComputePipeline,
+    init_contact_detection: wgpu::ComputePipeline,
+    clamp_ogc_pos: wgpu::ComputePipeline,
+    check_ogc_saturation: wgpu::ComputePipeline,
+    prepare_ogc_redetect_indirect: wgpu::ComputePipeline,
     hash_clear: wgpu::ComputePipeline,
     hash_count: wgpu::ComputePipeline,
     hash_scan_blocks: wgpu::ComputePipeline,
@@ -592,10 +631,25 @@ struct ComputePipelines {
     edge_hash_scatter: wgpu::ComputePipeline,
     contact_detect: wgpu::ComputePipeline,
     contact_detect_ee: wgpu::ComputePipeline,
-    contact_project_accum: wgpu::ComputePipeline,
-    contact_apply_pos: wgpu::ComputePipeline,
-    contact_damp_vel_accum: wgpu::ComputePipeline,
-    contact_apply_vel: wgpu::ComputePipeline,
+    clear_substep_contacts: wgpu::ComputePipeline,
+    refresh_contacts_substep: wgpu::ComputePipeline,
+    prepare_substep_contact_indirect: wgpu::ComputePipeline,
+    csr_scan_blocks: wgpu::ComputePipeline,
+    csr_scan_block_sums: wgpu::ComputePipeline,
+    csr_add_block_offsets: wgpu::ComputePipeline,
+    csr_scatter_verts: wgpu::ComputePipeline,
+    csr_sort_vert_lists: wgpu::ComputePipeline,
+    clear_vert_contact_force: wgpu::ComputePipeline,
+    contact_eval_active: wgpu::ComputePipeline,
+    contact_eval_vert_deg: wgpu::ComputePipeline,
+    contact_eval_dl: wgpu::ComputePipeline,
+    contact_gather_pos: wgpu::ComputePipeline,
+    contact_friction_eval: wgpu::ComputePipeline,
+    contact_accum_force: wgpu::ComputePipeline,
+    contact_damp_vel_eval: wgpu::ComputePipeline,
+    contact_gather_vel: wgpu::ComputePipeline,
+    finalize_vert_contact_force: wgpu::ComputePipeline,
+    contact_post_telemetry: wgpu::ComputePipeline,
     gather_vert_strain_tension: wgpu::ComputePipeline,
     smooth_cloth_failure_metric: wgpu::ComputePipeline,
     smooth_seam_failure_metric: wgpu::ComputePipeline,
@@ -604,7 +658,6 @@ struct ComputePipelines {
     reduce_weight_centroids: wgpu::ComputePipeline,
     build_seam_lines: wgpu::ComputePipeline,
     detect_mesh_intersections: wgpu::ComputePipeline,
-    prepare_contact_indirect: wgpu::ComputePipeline,
     frame_init_sealed_gas: wgpu::ComputePipeline,
     clear_substep_chamber_vols: wgpu::ComputePipeline,
     update_sealed_gas_substep: wgpu::ComputePipeline,
@@ -736,7 +789,17 @@ pub struct GpuInflatableSolver {
     pub sim_time_s: f64,
     pub last_step_ms: f64,
     had_contacts_last_step: bool,
+    contact_was_allowed: bool,
+    ogc_saturated_last_frame: bool,
+    pub ogc_bounds_enabled: bool,
+    pub global_clamps_enabled: bool,
+    pub ogc_redetect_count: usize,
     last_contact_count: usize,
+    pub last_total_contact_force_n: f64,
+    pub last_max_contact_pressure_kpa: f64,
+    pub last_max_penetration_mm: f64,
+    last_step_disp_clamped: bool,
+    last_step_speed_clamped: bool,
     last_max_strain: f64,
     last_max_cloth_tension: f64,
     last_max_cloth_util: f64,
@@ -773,7 +836,12 @@ pub struct GpuInflatableSolver {
     dispatch_arg_buf: wgpu::Buffer,
     pos_buf: wgpu::Buffer,
     prev_pos_buf: wgpu::Buffer,
-    contact_prev_pos_buf: wgpu::Buffer,
+    contact_detect_pos_buf: wgpu::Buffer,
+    side_mem_vt_buf: wgpu::Buffer,
+    side_mem_ee_buf: wgpu::Buffer,
+    csr_data_buf: wgpu::Buffer,
+    vert_contact_force_buf: wgpu::Buffer,
+    hash_data_buf: wgpu::Buffer,
     vel_buf: wgpu::Buffer,
     tri_lambdas_buf: wgpu::Buffer,
     stitches_buf: wgpu::Buffer,
@@ -800,21 +868,26 @@ pub struct GpuInflatableSolver {
     bg_constraints: wgpu::BindGroup,
     bg_normals_tris: wgpu::BindGroup,
     bg_normals_verts: wgpu::BindGroup,
-    bg_contact_copy: wgpu::BindGroup,
+    bg_ogc: wgpu::BindGroup,
+    // Same as `bg_ogc` / `bg_contact_refresh` but with the indirect-args slot bound to a dummy
+    // buffer, so indirect dispatches never see their args buffer bound as RW storage.
+    bg_ogc_ind: wgpu::BindGroup,
+    bg_contact_refresh_ind: wgpu::BindGroup,
     bg_hash: wgpu::BindGroup,
     bg_edge_hash: wgpu::BindGroup,
     bg_contact_detect: wgpu::BindGroup,
     bg_contact_detect_ee: wgpu::BindGroup,
-    bg_contact_project: wgpu::BindGroup,
+    bg_contact_refresh: wgpu::BindGroup,
+    bg_contact_solve: wgpu::BindGroup,
     bg_gather_strain: wgpu::BindGroup,
     bg_failure_avg: wgpu::BindGroup,
     bg_build_render: wgpu::BindGroup,
     bg_telemetry: wgpu::BindGroup,
     bg_seam_lines: wgpu::BindGroup,
     bg_isect: wgpu::BindGroup,
-    bg_indirect: wgpu::BindGroup,
     bg_gas: wgpu::BindGroup,
     indirect_dispatch_buf: wgpu::Buffer,
+    redetect_indirect_buf: wgpu::Buffer,
     live_gas_buf: wgpu::Buffer,
     gas_ctrl_buf: wgpu::Buffer,
     gas_sync_pending: [bool; 32],
@@ -849,7 +922,8 @@ pub struct GpuInflatableSolver {
     ckpt_pending_verify: bool,
     ckpt_pos_buf: wgpu::Buffer,
     ckpt_prev_pos_buf: wgpu::Buffer,
-    ckpt_contact_prev_pos_buf: wgpu::Buffer,
+    ckpt_side_mem_vt_buf: wgpu::Buffer,
+    ckpt_side_mem_ee_buf: wgpu::Buffer,
     ckpt_vel_buf: wgpu::Buffer,
     ckpt_state_f32_buf: wgpu::Buffer,
     ckpt_live_gas_buf: wgpu::Buffer,
@@ -862,6 +936,8 @@ pub struct GpuInflatableSolver {
     ckpt_step_count: usize,
     ckpt_sim_time_s: f64,
     ckpt_had_contacts: bool,
+    ckpt_contact_was_allowed: bool,
+    ckpt_ogc_saturated: bool,
     ckpt_max_strain: f64,
     ckpt_volumes: Vec<(i32, f64, f64)>,
     ckpt_valid: bool,
@@ -915,8 +991,9 @@ impl GpuInflatableSolver {
         };
 
         let init_intersection_count =
-            crate::sim::solver::InflatableSolver::count_mesh_intersections_for_mesh(
+            crate::sim::solver::InflatableSolver::count_mesh_intersections_for_mesh_material(
                 &mesh,
+                &project.material,
                 &mesh.init_positions,
             );
         let startup_stabilization_enabled = true;
@@ -1455,7 +1532,7 @@ impl GpuInflatableSolver {
             .collect();
 
         let max_hash_entries = (n_e.max(n_t) * 32).max(4096) as u32;
-        let max_contacts = (n_v * 8).max(512) as u32;
+        let max_contacts = (n_v * 16).max(4096) as u32;
 
         let device = &ctx.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1481,8 +1558,8 @@ impl GpuInflatableSolver {
 
         let pos_buf = create_nonempty_buf(device, "pos_buf", &pos_init, rw_storage);
         let prev_pos_buf = create_nonempty_buf(device, "prev_pos_buf", &prev_pos_init, rw_storage);
-        let contact_prev_pos_buf =
-            create_nonempty_buf(device, "contact_prev_pos_buf", &pos_init, rw_storage);
+        let contact_detect_pos_buf =
+            create_nonempty_buf(device, "contact_detect_pos_buf", &pos_init, rw_storage);
         let pressure_pos_buf =
             create_nonempty_buf(device, "pressure_pos_buf", &pos_init, rw_storage);
         let vel_buf = create_nonempty_buf(device, "vel_buf", &vel_init, rw_storage);
@@ -1490,9 +1567,17 @@ impl GpuInflatableSolver {
         let ckpt_pos_buf = create_nonempty_buf(device, "ckpt_pos_buf", &pos_init, ckpt_usage);
         let ckpt_prev_pos_buf =
             create_nonempty_buf(device, "ckpt_prev_pos_buf", &prev_pos_init, ckpt_usage);
-        let ckpt_contact_prev_pos_buf =
-            create_nonempty_buf(device, "ckpt_contact_prev_pos_buf", &pos_init, ckpt_usage);
         let ckpt_vel_buf = create_nonempty_buf(device, "ckpt_vel_buf", &vel_init, ckpt_usage);
+        let side_mem_vt_init = vec![0_u32; (n_v.max(1)) * VT_SIDE_SLOTS];
+        let side_mem_ee_init = vec![[0_u32; 2]; (n_e.max(1)) * EE_SIDE_SLOTS];
+        let side_mem_vt_buf =
+            create_nonempty_buf(device, "side_mem_vt_buf", &side_mem_vt_init, rw_storage);
+        let side_mem_ee_buf =
+            create_nonempty_buf(device, "side_mem_ee_buf", &side_mem_ee_init, rw_storage);
+        let ckpt_side_mem_vt_buf =
+            create_nonempty_buf(device, "ckpt_side_mem_vt_buf", &side_mem_vt_init, ckpt_usage);
+        let ckpt_side_mem_ee_buf =
+            create_nonempty_buf(device, "ckpt_side_mem_ee_buf", &side_mem_ee_init, ckpt_usage);
         let ckpt_state_f32_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ckpt_state_f32_buf"),
             size: (STATE_F32_COUNT * 4) as u64,
@@ -1582,36 +1667,65 @@ impl GpuInflatableSolver {
             &vec![[0_i32; 4]; (n_e * 2).max(2)],
             rw_storage,
         );
-        let hash_data_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("hash_data_buf"),
-            size: ((HASH_HEADER_U32S + max_hash_entries as usize) * 4) as u64,
-            usage: rw_storage,
-            mapped_at_creation: false,
-        });
+        let avg_edge_init = mesh.avg_edge_length_m.max(1e-5);
+        let d_init = enforcement_thickness_m(&project.material, avg_edge_init);
+        let rq_init = capture_radius_m(d_init, avg_edge_init);
+        let init_ogc_b = ((OGC_GAMMA * rq_init).max(1e-5) as f32).to_bits();
+        let mut hash_data_init =
+            vec![0_u32; HASH_HEADER_U32S + max_hash_entries as usize + n_v.max(1)];
+        let ogc_off_init = HASH_HEADER_U32S + max_hash_entries as usize;
+        for b in &mut hash_data_init[ogc_off_init..] {
+            *b = init_ogc_b;
+        }
+        let hash_data_buf =
+            create_nonempty_buf(device, "hash_data_buf", &hash_data_init, rw_storage);
         let vert_cmeta_buf =
             create_nonempty_buf(device, "vert_cmeta_buf", &vert_cmeta_init, ro_storage);
-        let contacts_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("contacts_buf"),
-            size: (max_contacts as usize * std::mem::size_of::<ContactHitGpu>()) as u64,
+        let candidates_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("candidates_buf"),
+            size: (max_contacts as usize * std::mem::size_of::<ContactCandidateGpu>()) as u64,
             usage: rw_storage,
             mapped_at_creation: false,
         });
+        let contacts_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contacts_buf"),
+            size: (max_contacts as usize * std::mem::size_of::<ContactConstraintGpu>()) as u64,
+            usage: rw_storage,
+            mapped_at_creation: false,
+        });
+        let n_pad_csr = n_v.max(1).next_multiple_of(256).max(256);
+        let csr_total_u32s = 3 * n_pad_csr + 258 + (max_contacts as usize) * 4;
+        let csr_data_buf = create_nonempty_buf(
+            device,
+            "csr_data_buf",
+            &vec![0_u32; csr_total_u32s],
+            rw_storage,
+        );
+        let vert_contact_force_buf = create_nonempty_buf(
+            device,
+            "vert_contact_force_buf",
+            &vec![[0.0_f32; 4]; n_v.max(1)],
+            rw_storage,
+        );
         let delta_fixed_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("delta_fixed_buf"),
             contents: bytemuck::cast_slice(&vec![0_i32; (delta_fixed_slots as usize) * 4]),
             usage: rw_storage,
         });
-        let mut indirect_init = vec![0_u32; (3 + stitch_color_slots.len()) * 4];
-        for (si, slot) in stitch_color_slots.iter().enumerate() {
-            let base = (3 + si) * 4;
-            indirect_init[base + 1] = 1;
-            indirect_init[base + 2] = 1;
-            indirect_init[base + 3] = slot.count.div_ceil(64);
-        }
+        let indirect_init = [0_u32; 20];
         let indirect_dispatch_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("indirect_dispatch_buf"),
             contents: bytemuck::cast_slice(&indirect_init),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST,
+        });
+        let redetect_indirect_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("redetect_indirect_buf"),
+            contents: bytemuck::cast_slice(&indirect_init),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST,
         });
         let bend_role_flags_buf =
             create_nonempty_buf(device, "bend_role_flags_buf", &bend_role_flags, ro_storage);
@@ -1785,6 +1899,7 @@ impl GpuInflatableSolver {
                 bgl_storage(3, true),
                 bgl_storage(4, true),
                 bgl_storage(5, true),
+                bgl_storage(6, false),
             ],
             &[
                 &sim_uniform_buf,
@@ -1793,6 +1908,7 @@ impl GpuInflatableSolver {
                 &vel_buf,
                 &tri_aux_buf,
                 &vert_tri_csr_buf,
+                &state_atomic_buf,
             ],
         );
         let (bgl_stitches, bg_stitches) = make_bg(
@@ -1896,24 +2012,32 @@ impl GpuInflatableSolver {
                 bgl_storage(1, true),
                 bgl_storage(2, true),
                 bgl_storage(3, false),
-                bgl_storage(4, false),
             ],
             &[
                 &sim_uniform_buf,
                 &tri_aux_buf,
                 &vert_tri_csr_buf,
                 &vert_normal_buf,
-                &contact_prev_pos_buf,
             ],
         );
-        let (bgl_contact_copy, bg_contact_copy) = make_bg(
-            "contact_copy",
+        let (bgl_ogc, bg_ogc) = make_bg(
+            "ogc",
             &[
                 bgl_uniform(0, false),
-                bgl_storage(1, true),
+                bgl_storage(1, false),
                 bgl_storage(2, false),
+                bgl_storage(3, false),
+                bgl_storage(4, false),
+                bgl_storage(5, false),
             ],
-            &[&sim_uniform_buf, &pos_buf, &contact_prev_pos_buf],
+            &[
+                &sim_uniform_buf,
+                &pos_buf,
+                &contact_detect_pos_buf,
+                &hash_data_buf,
+                &state_atomic_buf,
+                &redetect_indirect_buf,
+            ],
         );
         let (bgl_hash, bg_hash) = make_bg(
             "hash",
@@ -1924,7 +2048,6 @@ impl GpuInflatableSolver {
                 bgl_storage(3, false),
                 bgl_storage(4, false),
                 bgl_storage(5, false),
-                bgl_storage(6, true),
             ],
             &[
                 &sim_uniform_buf,
@@ -1933,7 +2056,6 @@ impl GpuInflatableSolver {
                 &tri_aabb_buf,
                 &tri_cells_buf,
                 &hash_data_buf,
-                &contact_prev_pos_buf,
             ],
         );
         let (bgl_edge_hash, bg_edge_hash) = make_bg(
@@ -1942,15 +2064,13 @@ impl GpuInflatableSolver {
                 bgl_uniform(0, false),
                 bgl_storage(1, true),
                 bgl_storage(2, true),
-                bgl_storage(3, true),
+                bgl_storage(3, false),
                 bgl_storage(4, false),
                 bgl_storage(5, false),
-                bgl_storage(6, false),
             ],
             &[
                 &sim_uniform_buf,
                 &pos_buf,
-                &contact_prev_pos_buf,
                 &edge_contact_geom_buf,
                 &edge_aabb_buf,
                 &edge_cells_buf,
@@ -1964,20 +2084,20 @@ impl GpuInflatableSolver {
                 bgl_storage(1, true),
                 bgl_storage(2, true),
                 bgl_storage(3, true),
-                bgl_storage(4, true),
-                bgl_storage(5, false),
-                bgl_storage(6, true),
+                bgl_storage(4, false),
+                bgl_storage(5, true),
+                bgl_storage(6, false),
                 bgl_storage(7, false),
             ],
             &[
                 &sim_uniform_buf,
                 &pos_buf,
-                &contact_prev_pos_buf,
                 &tri_contact_geom_buf,
                 &tri_aabb_buf,
                 &hash_data_buf,
                 &vert_cmeta_buf,
-                &contacts_buf,
+                &side_mem_vt_buf,
+                &candidates_buf,
             ],
         );
         let (bgl_contact_detect_ee, bg_contact_detect_ee) = make_bg(
@@ -1987,43 +2107,110 @@ impl GpuInflatableSolver {
                 bgl_storage(1, true),
                 bgl_storage(2, true),
                 bgl_storage(3, true),
-                bgl_storage(4, true),
-                bgl_storage(5, false),
-                bgl_storage(6, false),
-                bgl_storage(7, true),
-            ],
-            &[
-                &sim_uniform_buf,
-                &pos_buf,
-                &contact_prev_pos_buf,
-                &edge_contact_geom_buf,
-                &edge_aabb_buf,
-                &hash_data_buf,
-                &contacts_buf,
-                &vert_cmeta_buf,
-            ],
-        );
-        let (bgl_contact_project, bg_contact_project) = make_bg(
-            "contact_project",
-            &[
-                bgl_uniform(0, false),
-                bgl_storage(1, false),
-                bgl_storage(2, false),
-                bgl_storage(3, true),
                 bgl_storage(4, false),
                 bgl_storage(5, true),
                 bgl_storage(6, false),
-                bgl_storage(7, true),
+                bgl_storage(7, false),
             ],
             &[
                 &sim_uniform_buf,
                 &pos_buf,
-                &vel_buf,
+                &edge_contact_geom_buf,
+                &edge_aabb_buf,
+                &hash_data_buf,
+                &vert_cmeta_buf,
+                &side_mem_ee_buf,
+                &candidates_buf,
+            ],
+        );
+        let (bgl_contact_refresh, bg_contact_refresh) = make_bg(
+            "contact_refresh",
+            &[
+                bgl_uniform(0, false),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, false),
+                bgl_storage(4, false),
+                bgl_storage(5, false),
+                bgl_storage(6, false),
+            ],
+            &[
+                &sim_uniform_buf,
+                &pos_buf,
+                &candidates_buf,
                 &contacts_buf,
-                &delta_fixed_buf,
+                &csr_data_buf,
+                &hash_data_buf,
+                &indirect_dispatch_buf,
+            ],
+        );
+        let indirect_dummy_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("indirect_dummy_buf"),
+            size: (indirect_init.len() * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let make_bg_with = |label: &str, layout: &wgpu::BindGroupLayout, buffers: &[&wgpu::Buffer]| {
+            let entries: Vec<wgpu::BindGroupEntry<'_>> = buffers
+                .iter()
+                .enumerate()
+                .map(|(i, b)| wgpu::BindGroupEntry {
+                    binding: i as u32,
+                    resource: b.as_entire_binding(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout,
+                entries: &entries,
+            })
+        };
+        let bg_ogc_ind = make_bg_with(
+            "ogc_ind",
+            &bgl_ogc,
+            &[
+                &sim_uniform_buf,
+                &pos_buf,
+                &contact_detect_pos_buf,
                 &hash_data_buf,
                 &state_atomic_buf,
+                &indirect_dummy_buf,
+            ],
+        );
+        let bg_contact_refresh_ind = make_bg_with(
+            "contact_refresh_ind",
+            &bgl_contact_refresh,
+            &[
+                &sim_uniform_buf,
+                &pos_buf,
+                &candidates_buf,
+                &contacts_buf,
+                &csr_data_buf,
+                &hash_data_buf,
+                &indirect_dummy_buf,
+            ],
+        );
+        let (bgl_contact_solve, bg_contact_solve) = make_bg(
+            "contact_solve",
+            &[
+                bgl_uniform(0, false),
+                bgl_storage(1, false),
+                bgl_storage(2, true),
+                bgl_storage(3, false),
+                bgl_storage(4, false),
+                bgl_storage(5, true),
+                bgl_storage(6, false),
+                bgl_storage(7, false),
+            ],
+            &[
+                &sim_uniform_buf,
+                &pos_buf,
                 &prev_pos_buf,
+                &vel_buf,
+                &contacts_buf,
+                &csr_data_buf,
+                &vert_contact_force_buf,
+                &state_atomic_buf,
             ],
         );
         let (bgl_gather_strain, bg_gather_strain) = make_bg(
@@ -2131,21 +2318,6 @@ impl GpuInflatableSolver {
                 &state_atomic_buf,
             ],
         );
-        let (bgl_indirect, bg_indirect) = make_bg(
-            "contact_indirect",
-            &[
-                bgl_uniform(0, false),
-                bgl_storage(1, true),
-                bgl_storage(2, false),
-                bgl_storage(3, false),
-            ],
-            &[
-                &sim_uniform_buf,
-                &hash_data_buf,
-                &state_atomic_buf,
-                &indirect_dispatch_buf,
-            ],
-        );
         let failure_kernel = FailureAvgKernel::build(&mesh);
         let cloth_avg_buf = create_nonempty_buf(
             device,
@@ -2168,6 +2340,7 @@ impl GpuInflatableSolver {
                 bgl_storage(3, true),
                 bgl_storage(4, true),
                 bgl_storage(5, false),
+                bgl_storage(6, true),
             ],
             &[
                 &sim_uniform_buf,
@@ -2176,6 +2349,7 @@ impl GpuInflatableSolver {
                 &render_verts_buf,
                 &stitches_buf,
                 &state_atomic_buf,
+                &vert_contact_force_buf,
             ],
         );
 
@@ -2326,14 +2500,27 @@ impl GpuInflatableSolver {
                 "compute_vert_normals",
                 &[&bgl_normals_verts],
             ),
-            copy_contact_prev_pos: make_pipeline(
+            init_contact_detection: make_pipeline(
                 device,
                 &shader,
-                "copy_contact_prev_pos",
-                &[&bgl_contact_copy],
+                "init_contact_detection",
+                &[&bgl_ogc],
             ),
-            hash_clear: make_pipeline(device, &shader, "hash_clear", &[&bgl_hash, &bgl_dispatch]),
-            hash_count: make_pipeline(device, &shader, "hash_count", &[&bgl_hash]),
+            clamp_ogc_pos: make_pipeline(device, &shader, "clamp_ogc_pos", &[&bgl_ogc]),
+            check_ogc_saturation: make_pipeline(
+                device,
+                &shader,
+                "check_ogc_saturation",
+                &[&bgl_ogc],
+            ),
+            prepare_ogc_redetect_indirect: make_pipeline(
+                device,
+                &shader,
+                "prepare_ogc_redetect_indirect",
+                &[&bgl_ogc],
+            ),
+            hash_clear: make_pipeline(device, &shader, "hash_clear", &[&bgl_hash]),
+            hash_count: make_pipeline(device, &shader, "hash_count", &[&bgl_hash, &bgl_dispatch]),
             hash_scan_blocks: make_pipeline(device, &shader, "hash_scan_blocks", &[&bgl_hash]),
             hash_scan_block_sums: make_pipeline(
                 device,
@@ -2367,29 +2554,119 @@ impl GpuInflatableSolver {
                 "contact_detect_ee",
                 &[&bgl_contact_detect_ee],
             ),
-            contact_project_accum: make_pipeline(
+            clear_substep_contacts: make_pipeline(
                 device,
                 &shader,
-                "contact_project_accum",
-                &[&bgl_contact_project, &bgl_dispatch],
+                "clear_substep_contacts",
+                &[&bgl_contact_refresh],
             ),
-            contact_apply_pos: make_pipeline(
+            refresh_contacts_substep: make_pipeline(
                 device,
                 &shader,
-                "contact_apply_pos",
-                &[&bgl_contact_project],
+                "refresh_contacts_substep",
+                &[&bgl_contact_refresh],
             ),
-            contact_damp_vel_accum: make_pipeline(
+            prepare_substep_contact_indirect: make_pipeline(
                 device,
                 &shader,
-                "contact_damp_vel_accum",
-                &[&bgl_contact_project],
+                "prepare_substep_contact_indirect",
+                &[&bgl_contact_refresh],
             ),
-            contact_apply_vel: make_pipeline(
+            csr_scan_blocks: make_pipeline(
                 device,
                 &shader,
-                "contact_apply_vel",
-                &[&bgl_contact_project],
+                "csr_scan_blocks",
+                &[&bgl_contact_refresh],
+            ),
+            csr_scan_block_sums: make_pipeline(
+                device,
+                &shader,
+                "csr_scan_block_sums",
+                &[&bgl_contact_refresh],
+            ),
+            csr_add_block_offsets: make_pipeline(
+                device,
+                &shader,
+                "csr_add_block_offsets",
+                &[&bgl_contact_refresh],
+            ),
+            csr_scatter_verts: make_pipeline(
+                device,
+                &shader,
+                "csr_scatter_verts",
+                &[&bgl_contact_refresh],
+            ),
+            csr_sort_vert_lists: make_pipeline(
+                device,
+                &shader,
+                "csr_sort_vert_lists",
+                &[&bgl_contact_refresh],
+            ),
+            clear_vert_contact_force: make_pipeline(
+                device,
+                &shader,
+                "clear_vert_contact_force",
+                &[&bgl_contact_solve],
+            ),
+            contact_eval_active: make_pipeline(
+                device,
+                &shader,
+                "contact_eval_active",
+                &[&bgl_contact_solve],
+            ),
+            contact_eval_vert_deg: make_pipeline(
+                device,
+                &shader,
+                "contact_eval_vert_deg",
+                &[&bgl_contact_solve, &bgl_dispatch],
+            ),
+            contact_eval_dl: make_pipeline(
+                device,
+                &shader,
+                "contact_eval_dl",
+                &[&bgl_contact_solve],
+            ),
+            contact_gather_pos: make_pipeline(
+                device,
+                &shader,
+                "contact_gather_pos",
+                &[&bgl_contact_solve],
+            ),
+            contact_friction_eval: make_pipeline(
+                device,
+                &shader,
+                "contact_friction_eval",
+                &[&bgl_contact_solve],
+            ),
+            contact_accum_force: make_pipeline(
+                device,
+                &shader,
+                "contact_accum_force",
+                &[&bgl_contact_solve],
+            ),
+            contact_damp_vel_eval: make_pipeline(
+                device,
+                &shader,
+                "contact_damp_vel_eval",
+                &[&bgl_contact_solve],
+            ),
+            contact_gather_vel: make_pipeline(
+                device,
+                &shader,
+                "contact_gather_vel",
+                &[&bgl_contact_solve],
+            ),
+            finalize_vert_contact_force: make_pipeline(
+                device,
+                &shader,
+                "finalize_vert_contact_force",
+                &[&bgl_contact_solve],
+            ),
+            contact_post_telemetry: make_pipeline(
+                device,
+                &shader,
+                "contact_post_telemetry",
+                &[&bgl_contact_solve],
             ),
             gather_vert_strain_tension: make_pipeline(
                 device,
@@ -2439,12 +2716,6 @@ impl GpuInflatableSolver {
                 "detect_mesh_intersections",
                 &[&bgl_isect],
             ),
-            prepare_contact_indirect: make_pipeline(
-                device,
-                &shader,
-                "prepare_contact_indirect",
-                &[&bgl_indirect],
-            ),
             frame_init_sealed_gas: make_pipeline(
                 device,
                 &shader,
@@ -2484,6 +2755,7 @@ impl GpuInflatableSolver {
             generation: 0,
             frame_seq: 0,
             frame_dt: 1.0 / 60.0,
+            frame_substeps: 36,
         };
         let readback_slots = [make_slot(0), make_slot(1)];
 
@@ -2575,7 +2847,17 @@ impl GpuInflatableSolver {
             sim_time_s: 0.0,
             last_step_ms: 0.0,
             had_contacts_last_step: false,
+            contact_was_allowed: false,
+            ogc_saturated_last_frame: false,
+            ogc_bounds_enabled: true,
+            global_clamps_enabled: false,
+            ogc_redetect_count: 0,
             last_contact_count: 0,
+            last_total_contact_force_n: 0.0,
+            last_max_contact_pressure_kpa: 0.0,
+            last_max_penetration_mm: 0.0,
+            last_step_disp_clamped: false,
+            last_step_speed_clamped: false,
             last_max_strain: 0.0,
             last_max_cloth_tension: 0.0,
             last_max_cloth_util: 0.0,
@@ -2605,7 +2887,12 @@ impl GpuInflatableSolver {
             dispatch_arg_buf,
             pos_buf,
             prev_pos_buf,
-            contact_prev_pos_buf,
+            contact_detect_pos_buf,
+            side_mem_vt_buf,
+            side_mem_ee_buf,
+            csr_data_buf,
+            vert_contact_force_buf,
+            hash_data_buf,
             vel_buf,
             tri_lambdas_buf,
             stitches_buf,
@@ -2628,21 +2915,24 @@ impl GpuInflatableSolver {
             bg_constraints,
             bg_normals_tris,
             bg_normals_verts,
-            bg_contact_copy,
+            bg_ogc,
+            bg_ogc_ind,
+            bg_contact_refresh_ind,
             bg_hash,
             bg_edge_hash,
             bg_contact_detect,
             bg_contact_detect_ee,
-            bg_contact_project,
+            bg_contact_refresh,
+            bg_contact_solve,
             bg_gather_strain,
             bg_failure_avg,
             bg_build_render,
             bg_telemetry,
             bg_seam_lines,
             bg_isect,
-            bg_indirect,
             bg_gas,
             indirect_dispatch_buf,
+            redetect_indirect_buf,
             live_gas_buf,
             gas_ctrl_buf,
             gas_sync_pending: [true; 32],
@@ -2672,7 +2962,8 @@ impl GpuInflatableSolver {
             ckpt_pending_verify: false,
             ckpt_pos_buf,
             ckpt_prev_pos_buf,
-            ckpt_contact_prev_pos_buf,
+            ckpt_side_mem_vt_buf,
+            ckpt_side_mem_ee_buf,
             ckpt_vel_buf,
             ckpt_state_f32_buf,
             ckpt_live_gas_buf,
@@ -2685,6 +2976,8 @@ impl GpuInflatableSolver {
             ckpt_step_count: 0,
             ckpt_sim_time_s: 0.0,
             ckpt_had_contacts: false,
+            ckpt_contact_was_allowed: false,
+            ckpt_ogc_saturated: false,
             ckpt_max_strain: 0.0,
             ckpt_volumes,
             ckpt_valid: false,
@@ -3247,7 +3540,18 @@ impl GpuInflatableSolver {
         if self.recovery_cooldown_steps > 0 {
             f |= STAB_COOLDOWN;
         }
+        if self.last_step_disp_clamped {
+            f |= STAB_DISP_CLAMP;
+        }
+        if self.last_step_speed_clamped {
+            f |= STAB_SPEED_CLAMP;
+        }
         f
+    }
+
+    pub fn set_ogc_bounds_enabled(&mut self, enabled: bool) {
+        self.ogc_bounds_enabled = enabled;
+        self.global_clamps_enabled = !enabled;
     }
 
     fn effective_mass_ratio(&self) -> f64 {
@@ -3301,11 +3605,34 @@ impl GpuInflatableSolver {
                 0,
                 bytemuck::cast_slice(&prev_pos_data),
             );
+            let avg_edge = self.mesh.avg_edge_length_m.max(1e-5);
+            let d_contact = enforcement_thickness_m(&self.material, avg_edge);
+            let r_query = capture_radius_m(d_contact, avg_edge);
+            let init_ogc_b = ((OGC_GAMMA * r_query).max(1e-5) as f32).to_bits();
+            let ogc_reset = vec![init_ogc_b; n_v];
+            let ogc_byte_off =
+                ((HASH_HEADER_U32S + self.max_hash_entries as usize) * 4) as u64;
             self.ctx.queue.write_buffer(
-                &self.contact_prev_pos_buf,
-                0,
-                bytemuck::cast_slice(&prev_pos_data),
+                &self.hash_data_buf,
+                ogc_byte_off,
+                bytemuck::cast_slice(&ogc_reset),
             );
+        }
+        {
+            let mut enc =
+                self.ctx
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("inflatacad_reset_contact"),
+                    });
+            let v_bytes = (n_v.max(1) * 16) as u64;
+            enc.copy_buffer_to_buffer(&self.pos_buf, 0, &self.contact_detect_pos_buf, 0, v_bytes);
+            enc.clear_buffer(&self.side_mem_vt_buf, 0, None);
+            enc.clear_buffer(&self.side_mem_ee_buf, 0, None);
+            enc.clear_buffer(&self.csr_data_buf, 0, None);
+            enc.clear_buffer(&self.vert_contact_force_buf, 0, None);
+            enc.clear_buffer(&self.hash_data_buf, (49_217 * 4) as u64, Some(12));
+            self.ctx.queue.submit(Some(enc.finish()));
         }
         if n_t > 0 {
             let zero_lam = vec![TriLambdaGpu::zeroed(); n_t];
@@ -3404,7 +3731,15 @@ impl GpuInflatableSolver {
         self.last_plate_force_n = 0.0;
         self.last_plate_contact_area_m2 = 0.0;
         self.had_contacts_last_step = false;
+        self.contact_was_allowed = false;
+        self.ogc_saturated_last_frame = false;
+        self.ogc_redetect_count = 0;
         self.last_contact_count = 0;
+        self.last_total_contact_force_n = 0.0;
+        self.last_max_contact_pressure_kpa = 0.0;
+        self.last_max_penetration_mm = 0.0;
+        self.last_step_disp_clamped = false;
+        self.last_step_speed_clamped = false;
         self.last_max_strain = 0.0;
         self.last_max_cloth_tension = 0.0;
         self.last_max_cloth_util = 0.0;
@@ -3536,14 +3871,23 @@ impl GpuInflatableSolver {
         let n_s = self.mesh.seam_stitches.len().max(1);
         let n_e = self.mesh.cloth_edges.len().max(1);
         let v_bytes = (n_v * 16) as u64;
+        let vt_mem_bytes = (n_v * VT_SIDE_SLOTS * 4) as u64;
+        let ee_mem_bytes = (n_e * EE_SIDE_SLOTS * 8) as u64;
         encoder.copy_buffer_to_buffer(&self.pos_buf, 0, &self.ckpt_pos_buf, 0, v_bytes);
         encoder.copy_buffer_to_buffer(&self.prev_pos_buf, 0, &self.ckpt_prev_pos_buf, 0, v_bytes);
         encoder.copy_buffer_to_buffer(
-            &self.contact_prev_pos_buf,
+            &self.side_mem_vt_buf,
             0,
-            &self.ckpt_contact_prev_pos_buf,
+            &self.ckpt_side_mem_vt_buf,
             0,
-            v_bytes,
+            vt_mem_bytes,
+        );
+        encoder.copy_buffer_to_buffer(
+            &self.side_mem_ee_buf,
+            0,
+            &self.ckpt_side_mem_ee_buf,
+            0,
+            ee_mem_bytes,
         );
         encoder.copy_buffer_to_buffer(&self.vel_buf, 0, &self.ckpt_vel_buf, 0, v_bytes);
         encoder.copy_buffer_to_buffer(
@@ -3590,6 +3934,8 @@ impl GpuInflatableSolver {
         self.ckpt_step_count = self.step_count;
         self.ckpt_sim_time_s = self.sim_time_s;
         self.ckpt_had_contacts = self.had_contacts_last_step;
+        self.ckpt_contact_was_allowed = self.contact_was_allowed;
+        self.ckpt_ogc_saturated = self.ogc_saturated_last_frame;
         self.ckpt_max_strain = self.last_max_strain;
         self.ckpt_intersection_count = self.last_intersection_count;
         self.ckpt_volumes.clear();
@@ -3611,14 +3957,23 @@ impl GpuInflatableSolver {
         let n_s = self.mesh.seam_stitches.len().max(1);
         let n_e = self.mesh.cloth_edges.len().max(1);
         let v_bytes = (n_v * 16) as u64;
+        let vt_mem_bytes = (n_v * VT_SIDE_SLOTS * 4) as u64;
+        let ee_mem_bytes = (n_e * EE_SIDE_SLOTS * 8) as u64;
         encoder.copy_buffer_to_buffer(&self.ckpt_pos_buf, 0, &self.pos_buf, 0, v_bytes);
         encoder.copy_buffer_to_buffer(&self.ckpt_prev_pos_buf, 0, &self.prev_pos_buf, 0, v_bytes);
         encoder.copy_buffer_to_buffer(
-            &self.ckpt_contact_prev_pos_buf,
+            &self.ckpt_side_mem_vt_buf,
             0,
-            &self.contact_prev_pos_buf,
+            &self.side_mem_vt_buf,
             0,
-            v_bytes,
+            vt_mem_bytes,
+        );
+        encoder.copy_buffer_to_buffer(
+            &self.ckpt_side_mem_ee_buf,
+            0,
+            &self.side_mem_ee_buf,
+            0,
+            ee_mem_bytes,
         );
         encoder.copy_buffer_to_buffer(&self.ckpt_vel_buf, 0, &self.vel_buf, 0, v_bytes);
         encoder.copy_buffer_to_buffer(
@@ -3676,9 +4031,13 @@ impl GpuInflatableSolver {
             }
         }
         self.gas_sync_pending = [false; 32];
+        self.last_intersection_count = self.ckpt_intersection_count;
+        self.last_max_strain = self.ckpt_max_strain;
         self.step_count = self.ckpt_step_count;
         self.sim_time_s = self.ckpt_sim_time_s;
         self.had_contacts_last_step = self.ckpt_had_contacts;
+        self.contact_was_allowed = self.ckpt_contact_was_allowed;
+        self.ogc_saturated_last_frame = self.ckpt_ogc_saturated;
         self.last_non_finite = false;
     }
 
@@ -3776,8 +4135,28 @@ impl GpuInflatableSolver {
         };
         let inv_mass_scale = fine_inertia_restore / (max_p / 20_000.0).max(1.0);
         self.last_inv_mass_scale.set(inv_mass_scale);
-        let d_contact = contact_thickness_m(&self.material, avg_edge);
-        let contact_cell = (avg_edge * 1.5).max(d_contact * 4.0);
+        let d_contact = enforcement_thickness_m(&self.material, avg_edge);
+        let r_query = capture_radius_m(d_contact, avg_edge);
+        let contact_cell = contact_cell_size_m(d_contact, r_query, avg_edge);
+        let contact_allowed = self.settings.contact_enabled
+            && (!self.settings.settle_before_contact
+                || self.step_count >= self.settings.settle_steps);
+        let use_ogc = self.ogc_bounds_enabled && contact_allowed && dt <= OGC_MAX_SUBSTEP_DT;
+        let use_global_clamps = if use_ogc {
+            self.global_clamps_enabled
+        } else {
+            true
+        };
+        let mut ogc_flags = 0u32;
+        if use_ogc {
+            ogc_flags |= 1;
+        }
+        if use_global_clamps {
+            ogc_flags |= 2;
+        }
+        if contact_allowed {
+            ogc_flags |= 4;
+        }
         let max_step_disp = ((avg_edge * 0.24).min(0.01)) * ov.disp_scale;
         let zip_cap = (max_step_disp * 0.5).max(d_contact * 0.75);
         let post_zip_cap = if !self.settings.contact_enabled || self.settings.true_time_dynamics {
@@ -3933,6 +4312,10 @@ impl GpuInflatableSolver {
             cloth_break: self.material.cloth_break_strength_n_per_cm.max(10.0) as f32,
             seam_break: self.material.seam_break_strength_n_per_cm.max(10.0) as f32,
             ext_load_scale: ext_load_scale as f32,
+            r_query: r_query as f32,
+            alpha_contact: (CONTACT_COMPLIANCE / dt_sq) as f32,
+            inv_substeps: (1.0 / (substeps.max(1) as f64)) as f32,
+            ogc_flags,
             p_table,
             ch_colors: self.ch_colors,
         }
@@ -4138,7 +4521,6 @@ impl GpuInflatableSolver {
         let wg_t = n_t.div_ceil(64).max(1);
         let wg_s = n_s.div_ceil(64);
         let wg_e = n_e.div_ceil(64);
-        let mut isect_fused_in_last_sub = false;
 
         let use_ortho = self.material.is_orthotropic();
         let bend_stride = (substeps / 6).max(1);
@@ -4146,22 +4528,43 @@ impl GpuInflatableSolver {
         let contact_allowed = self.settings.contact_enabled
             && (!self.settings.settle_before_contact
                 || self.step_count >= self.settings.settle_steps);
+        let use_ogc = self.ogc_bounds_enabled && contact_allowed && dt <= OGC_MAX_SUBSTEP_DT;
+        let avg_edge_c = self.mesh.avg_edge_length_m.max(1e-5);
+        let d_contact_c = enforcement_thickness_m(&self.material, avg_edge_c);
+        let post_seam_zip_init = contact_allowed
+            && ((self.seam_close_steps > 0 && self.step_count == self.seam_close_steps)
+                || (self.seam_close_steps == 0
+                    && self.init_max_seam_gap > d_contact_c * 2.0
+                    && self.step_count == 1));
+        if (contact_allowed && !self.contact_was_allowed) || post_seam_zip_init {
+            encoder.clear_buffer(&self.side_mem_vt_buf, 0, None);
+            encoder.clear_buffer(&self.side_mem_ee_buf, 0, None);
+            encoder.clear_buffer(&self.hash_data_buf, (49_217 * 4) as u64, Some(12));
+        } else if !contact_allowed && self.contact_was_allowed {
+            encoder.clear_buffer(&self.side_mem_vt_buf, 0, None);
+            encoder.clear_buffer(&self.side_mem_ee_buf, 0, None);
+            encoder.clear_buffer(&self.hash_data_buf, (49_217 * 4) as u64, Some(12));
+        }
+        self.contact_was_allowed = contact_allowed;
+
         let contact_warmup_until = if self.settings.settle_before_contact {
             self.settings.settle_steps + 24
         } else {
             24
         };
-        let avg_edge_c = self.mesh.avg_edge_length_m.max(1e-5);
         let res_contact_boost = (0.025 / avg_edge_c).clamp(1.0, 2.0);
         let bt_contact_boost = if ov.seam_gap_scale < 0.99 { 2.0 } else { 1.0 };
-        let target_contacts = (18.0 * res_contact_boost * bt_contact_boost).round() as usize;
-        let active_contact_stride = (substeps / target_contacts.max(18)).max(1);
-        let contact_stride =
-            if self.had_contacts_last_step || self.step_count < contact_warmup_until {
-                active_contact_stride
-            } else {
-                (substeps / 6).max(1)
-            };
+        let base_contacts = if use_ogc { 6.0 } else { 9.0 };
+        let target_contacts = (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
+        let active_contact_stride = (substeps / target_contacts.max(6)).max(1);
+        let contact_stride = if self.ogc_saturated_last_frame {
+            (active_contact_stride / 2).max(1)
+        } else if self.had_contacts_last_step || self.step_count < contact_warmup_until {
+            active_contact_stride
+        } else {
+            (substeps / 6).max(1)
+        };
+        let has_friction = uniforms.contact_friction > 1e-4;
 
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -4177,6 +4580,10 @@ impl GpuInflatableSolver {
             pass.set_pipeline(&self.pipelines.frame_init_sealed_gas);
             pass.set_bind_group(0, &self.bg_gas, &[]);
             pass.dispatch_workgroups(1, 1, 1);
+
+            pass.set_pipeline(&self.pipelines.clear_vert_contact_force);
+            pass.set_bind_group(0, &self.bg_contact_solve, &[]);
+            pass.dispatch_workgroups(wg_v, 1, 1);
 
             for sub in 0..substeps {
                 let is_last_sub = sub + 1 == substeps;
@@ -4214,6 +4621,114 @@ impl GpuInflatableSolver {
                     pass.dispatch_workgroups(wg_t, 1, 1);
                 }
 
+                // 1c. Contact candidate detection & OGC conservative displacement bounds (A1/A3/A4)
+                if contact_allowed && n_t > 0 {
+                    let scheduled = sub == 0 || sub % contact_stride == 0 || is_last_sub;
+                    if scheduled {
+                        pass.set_pipeline(&self.pipelines.init_contact_detection);
+                        pass.set_bind_group(0, &self.bg_ogc, &[]);
+                        pass.dispatch_workgroups(wg_v, 1, 1);
+
+                        pass.set_bind_group(0, &self.bg_hash, &[]);
+                        pass.set_pipeline(&self.pipelines.hash_clear);
+                        pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
+                        pass.set_pipeline(&self.pipelines.hash_count);
+                        pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
+                        pass.dispatch_workgroups(wg_t, 1, 1);
+                        pass.set_pipeline(&self.pipelines.hash_scan_blocks);
+                        pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
+                        pass.set_pipeline(&self.pipelines.hash_scan_block_sums);
+                        pass.dispatch_workgroups(1, 1, 1);
+                        pass.set_pipeline(&self.pipelines.hash_add_block_offsets);
+                        pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
+                        pass.set_pipeline(&self.pipelines.hash_scatter);
+                        pass.dispatch_workgroups(wg_t, 1, 1);
+
+                        pass.set_pipeline(&self.pipelines.contact_detect);
+                        pass.set_bind_group(0, &self.bg_contact_detect, &[]);
+                        pass.dispatch_workgroups(wg_v, 1, 1);
+
+                        if n_e > 0 {
+                            pass.set_bind_group(0, &self.bg_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.hash_clear);
+                            pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
+
+                            pass.set_bind_group(0, &self.bg_edge_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.edge_hash_count);
+                            pass.dispatch_workgroups(wg_e, 1, 1);
+
+                            pass.set_bind_group(0, &self.bg_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.hash_scan_blocks);
+                            pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
+                            pass.set_pipeline(&self.pipelines.hash_scan_block_sums);
+                            pass.dispatch_workgroups(1, 1, 1);
+                            pass.set_pipeline(&self.pipelines.hash_add_block_offsets);
+                            pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
+
+                            pass.set_bind_group(0, &self.bg_edge_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.edge_hash_scatter);
+                            pass.dispatch_workgroups(wg_e, 1, 1);
+
+                            pass.set_pipeline(&self.pipelines.contact_detect_ee);
+                            pass.set_bind_group(0, &self.bg_contact_detect_ee, &[]);
+                            pass.dispatch_workgroups(wg_e, 1, 1);
+                        }
+                    } else if use_ogc {
+                        pass.set_bind_group(0, &self.bg_ogc, &[]);
+                        pass.set_pipeline(&self.pipelines.prepare_ogc_redetect_indirect);
+                        pass.dispatch_workgroups(1, 1, 1);
+
+                        pass.set_bind_group(0, &self.bg_ogc_ind, &[]);
+                        pass.set_pipeline(&self.pipelines.init_contact_detection);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 0);
+
+                        pass.set_bind_group(0, &self.bg_hash, &[]);
+                        pass.set_pipeline(&self.pipelines.hash_clear);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 48);
+                        pass.set_pipeline(&self.pipelines.hash_count);
+                        pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 16);
+                        pass.set_pipeline(&self.pipelines.hash_scan_blocks);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 48);
+                        pass.set_pipeline(&self.pipelines.hash_scan_block_sums);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 64);
+                        pass.set_pipeline(&self.pipelines.hash_add_block_offsets);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 48);
+                        pass.set_pipeline(&self.pipelines.hash_scatter);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 16);
+
+                        pass.set_pipeline(&self.pipelines.contact_detect);
+                        pass.set_bind_group(0, &self.bg_contact_detect, &[]);
+                        pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 0);
+
+                        if n_e > 0 {
+                            pass.set_bind_group(0, &self.bg_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.hash_clear);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 48);
+
+                            pass.set_bind_group(0, &self.bg_edge_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.edge_hash_count);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 32);
+
+                            pass.set_bind_group(0, &self.bg_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.hash_scan_blocks);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 48);
+                            pass.set_pipeline(&self.pipelines.hash_scan_block_sums);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 64);
+                            pass.set_pipeline(&self.pipelines.hash_add_block_offsets);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 48);
+
+                            pass.set_bind_group(0, &self.bg_edge_hash, &[]);
+                            pass.set_pipeline(&self.pipelines.edge_hash_scatter);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 32);
+
+                            pass.set_pipeline(&self.pipelines.contact_detect_ee);
+                            pass.set_bind_group(0, &self.bg_contact_detect_ee, &[]);
+                            pass.dispatch_workgroups_indirect(&self.redetect_indirect_buf, 32);
+                        }
+                    }
+                }
+
                 // 2. Gather forces + gravity + mounted weights & Symplectic Euler predict
                 pass.set_pipeline(&self.pipelines.euler_predict);
                 pass.set_bind_group(0, &self.bg_euler, &[]);
@@ -4235,6 +4750,30 @@ impl GpuInflatableSolver {
                     pass.set_pipeline(&self.pipelines.reset_edges);
                     pass.set_bind_group(0, &self.bg_edges, &[]);
                     pass.dispatch_workgroups(wg_e, 1, 1);
+                }
+
+                // Refresh substep contact geometry, reset lambda_n = 0, & build per-vertex sorted CSR
+                if contact_allowed && n_t > 0 {
+                    pass.set_bind_group(0, &self.bg_contact_refresh, &[]);
+                    pass.set_pipeline(&self.pipelines.clear_substep_contacts);
+                    pass.dispatch_workgroups(1, 1, 1);
+                    pass.set_bind_group(0, &self.bg_contact_refresh_ind, &[]);
+                    pass.set_pipeline(&self.pipelines.refresh_contacts_substep);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 64);
+                    pass.set_bind_group(0, &self.bg_contact_refresh, &[]);
+                    pass.set_pipeline(&self.pipelines.prepare_substep_contact_indirect);
+                    pass.dispatch_workgroups(1, 1, 1);
+                    pass.set_bind_group(0, &self.bg_contact_refresh_ind, &[]);
+                    pass.set_pipeline(&self.pipelines.csr_scan_blocks);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 32);
+                    pass.set_pipeline(&self.pipelines.csr_scan_block_sums);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 48);
+                    pass.set_pipeline(&self.pipelines.csr_add_block_offsets);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 32);
+                    pass.set_pipeline(&self.pipelines.csr_scatter_verts);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
+                    pass.set_pipeline(&self.pipelines.csr_sort_vert_lists);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
                 }
 
                 // 3. Symmetric Graph-Colored Gauss-Seidel XPBD iterations
@@ -4311,6 +4850,22 @@ impl GpuInflatableSolver {
                         }
                     }
 
+                    // 3c2. XPBD Signorini unilateral contact projection (bit-deterministic CSR gather)
+                    if contact_allowed && n_t > 0 {
+                        pass.set_bind_group(0, &self.bg_contact_solve, &[]);
+                        for _sweep in 0..2u32 {
+                            pass.set_pipeline(&self.pipelines.contact_eval_active);
+                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
+                            pass.set_pipeline(&self.pipelines.contact_eval_vert_deg);
+                            pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
+                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
+                            pass.set_pipeline(&self.pipelines.contact_eval_dl);
+                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
+                            pass.set_pipeline(&self.pipelines.contact_gather_pos);
+                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
+                        }
+                    }
+
                     // 3d. Stabilize base
                     if self.settings.stabilize_base && n_bs > 0 {
                         pass.set_pipeline(&self.pipelines.stabilize_base);
@@ -4356,126 +4911,41 @@ impl GpuInflatableSolver {
                         pass.set_bind_group(1, &self.bg_dispatch_arg, &[clamp_flag]);
                         pass.dispatch_workgroups(wg_v, 1, 1);
                     }
+
+                    if use_ogc {
+                        pass.set_pipeline(&self.pipelines.clamp_ogc_pos);
+                        pass.set_bind_group(0, &self.bg_ogc, &[]);
+                        pass.dispatch_workgroups(wg_v, 1, 1);
+                    }
                 }
 
-                // 3g. GPU Swept Spatial-Hash VT + EE Proximity & CCD Self/Chamber Contact Solver
-                let run_contacts = contact_allowed && (sub % contact_stride == 0 || is_last_sub);
-                if !contact_allowed {
-                    pass.set_pipeline(&self.pipelines.copy_contact_prev_pos);
-                    pass.set_bind_group(0, &self.bg_contact_copy, &[]);
-                    pass.dispatch_workgroups(wg_v, 1, 1);
-                } else if run_contacts && n_t > 0 {
-                    // 0. Fresh vertex normals (packed into contact_prev_pos_buf.w for internal-wall facing check)
-                    pass.set_pipeline(&self.pipelines.compute_tri_normals);
-                    pass.set_bind_group(0, &self.bg_normals_tris, &[]);
-                    pass.dispatch_workgroups(wg_t, 1, 1);
-
-                    pass.set_pipeline(&self.pipelines.compute_vert_normals);
-                    pass.set_bind_group(0, &self.bg_normals_verts, &[]);
-                    pass.dispatch_workgroups(wg_v, 1, 1);
-
-                    // 1. Build 16,384-bucket swept triangle spatial hash (reset contact count)
-                    pass.set_bind_group(0, &self.bg_hash, &[]);
-                    pass.set_pipeline(&self.pipelines.hash_clear);
-                    pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_one]);
-                    pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
-                    pass.set_pipeline(&self.pipelines.hash_count);
-                    pass.dispatch_workgroups(wg_t, 1, 1);
-                    pass.set_pipeline(&self.pipelines.hash_scan_blocks);
-                    pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
-                    pass.set_pipeline(&self.pipelines.hash_scan_block_sums);
-                    pass.dispatch_workgroups(1, 1, 1);
-                    pass.set_pipeline(&self.pipelines.hash_add_block_offsets);
-                    pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
-                    pass.set_pipeline(&self.pipelines.hash_scatter);
-                    pass.dispatch_workgroups(wg_t, 1, 1);
-
-                    // 1b. VT proximity + CCD narrow-phase detection
-                    pass.set_pipeline(&self.pipelines.contact_detect);
-                    pass.set_bind_group(0, &self.bg_contact_detect, &[]);
-                    pass.dispatch_workgroups(wg_v, 1, 1);
-
-                    // Fuse post-frame mesh intersection check onto the last substep's triangle hash
-                    // only when contacts are inactive (otherwise measure AFTER contact projection!).
-                    if is_last_sub && !contact_allowed && n_e > 0 {
-                        pass.set_pipeline(&self.pipelines.detect_mesh_intersections);
-                        pass.set_bind_group(0, &self.bg_isect, &[]);
-                        pass.dispatch_workgroups(wg_e, 1, 1);
-                        isect_fused_in_last_sub = true;
+                // 3g. Once-per-substep Coulomb tangential friction & contact force accumulation (λ_n / dt²)
+                if contact_allowed && n_t > 0 {
+                    pass.set_bind_group(0, &self.bg_contact_solve, &[]);
+                    if has_friction {
+                        pass.set_pipeline(&self.pipelines.contact_eval_vert_deg);
+                        pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_one]);
+                        pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
                     }
-
-                    // 2. Build swept edge spatial hash (preserve contact count) & detect EE hits
-                    if n_e > 0 {
-                        pass.set_bind_group(0, &self.bg_hash, &[]);
-                        pass.set_pipeline(&self.pipelines.hash_clear);
-                        pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
-                        pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
-
-                        pass.set_bind_group(0, &self.bg_edge_hash, &[]);
-                        pass.set_pipeline(&self.pipelines.edge_hash_count);
-                        pass.dispatch_workgroups(wg_e, 1, 1);
-
-                        pass.set_bind_group(0, &self.bg_hash, &[]);
-                        pass.set_pipeline(&self.pipelines.hash_scan_blocks);
-                        pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
-                        pass.set_pipeline(&self.pipelines.hash_scan_block_sums);
-                        pass.dispatch_workgroups(1, 1, 1);
-                        pass.set_pipeline(&self.pipelines.hash_add_block_offsets);
-                        pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
-
-                        pass.set_bind_group(0, &self.bg_edge_hash, &[]);
-                        pass.set_pipeline(&self.pipelines.edge_hash_scatter);
-                        pass.dispatch_workgroups(wg_e, 1, 1);
-
-                        pass.set_pipeline(&self.pipelines.contact_detect_ee);
-                        pass.set_bind_group(0, &self.bg_contact_detect_ee, &[]);
-                        pass.dispatch_workgroups(wg_e, 1, 1);
-                    }
-
-                    // 3. Populate indirect dispatch counts from live contact count (0 workgroups when cnt==0!)
-                    pass.set_pipeline(&self.pipelines.prepare_contact_indirect);
-                    pass.set_bind_group(0, &self.bg_indirect, &[]);
-                    pass.dispatch_workgroups(1, 1, 1);
-
-                    // Interleaved live Jacobi contact projection + stitch/floor/base maintenance
-                    // (Round 1 ends with contacts + floor/base WITHOUT trailing stitch shove-back)
-                    for round in 0..2u32 {
-                        for _p_it in 0..4u32 {
-                            pass.set_bind_group(0, &self.bg_contact_project, &[]);
-                            pass.set_pipeline(&self.pipelines.contact_project_accum);
-                            pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
-                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
-                            pass.set_pipeline(&self.pipelines.contact_apply_pos);
-                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
-                        }
-                        if round == 0 && !self.stitch_color_slots.is_empty() {
-                            pass.set_pipeline(&self.pipelines.project_stitches);
-                            pass.set_bind_group(0, &self.bg_stitches, &[]);
-                            for (si, slot) in self.stitch_color_slots.iter().enumerate() {
-                                pass.set_bind_group(1, &self.bg_dispatch_arg, &[slot.slot_offset]);
-                                let ind_off = ((3 + si) * 16) as u64;
-                                pass.dispatch_workgroups_indirect(
-                                    &self.indirect_dispatch_buf,
-                                    ind_off,
-                                );
-                            }
-                        }
-                        if self.settings.stabilize_base && n_bs > 0 {
-                            pass.set_pipeline(&self.pipelines.stabilize_base);
-                            pass.set_bind_group(0, &self.bg_constraints, &[]);
-                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 32);
-                        }
-                        if self.settings.floor_enabled {
-                            pass.set_pipeline(&self.pipelines.project_floor);
-                            pass.set_bind_group(0, &self.bg_constraints, &[]);
-                            pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
-                            pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
+                    pass.set_pipeline(&self.pipelines.contact_friction_eval);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
+                    if has_friction {
+                        pass.set_pipeline(&self.pipelines.contact_gather_pos);
+                        pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
+                        if use_ogc {
+                            pass.set_pipeline(&self.pipelines.clamp_ogc_pos);
+                            pass.set_bind_group(0, &self.bg_ogc, &[]);
+                            pass.dispatch_workgroups(wg_v, 1, 1);
+                            pass.set_bind_group(0, &self.bg_contact_solve, &[]);
                         }
                     }
+                    pass.set_pipeline(&self.pipelines.contact_accum_force);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
+                }
 
-                    // 4. Advance collision-free reference checkpoint for next swept CCD pass
-                    pass.set_pipeline(&self.pipelines.copy_contact_prev_pos);
-                    pass.set_bind_group(0, &self.bg_contact_copy, &[]);
+                if use_ogc {
+                    pass.set_pipeline(&self.pipelines.check_ogc_saturation);
+                    pass.set_bind_group(0, &self.bg_ogc, &[]);
                     pass.dispatch_workgroups(wg_v, 1, 1);
                 }
 
@@ -4484,12 +4954,15 @@ impl GpuInflatableSolver {
                 pass.set_bind_group(0, &self.bg_constraints, &[]);
                 pass.dispatch_workgroups(wg_v, 1, 1);
 
-                // 4a. Galilean-invariant pairwise contact damping (indirect: 0 workgroups when cnt==0!)
-                if run_contacts && n_t > 0 {
-                    pass.set_bind_group(0, &self.bg_contact_project, &[]);
-                    pass.set_pipeline(&self.pipelines.contact_damp_vel_accum);
+                // 4a. Galilean-invariant pairwise contact damping on active contacts (CSR gather)
+                if contact_allowed && n_t > 0 {
+                    pass.set_bind_group(0, &self.bg_contact_solve, &[]);
+                    pass.set_pipeline(&self.pipelines.contact_eval_vert_deg);
+                    pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_one]);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
+                    pass.set_pipeline(&self.pipelines.contact_damp_vel_eval);
                     pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
-                    pass.set_pipeline(&self.pipelines.contact_apply_vel);
+                    pass.set_pipeline(&self.pipelines.contact_gather_vel);
                     pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 16);
                 }
 
@@ -4501,6 +4974,12 @@ impl GpuInflatableSolver {
                         pass.set_bind_group(1, &self.bg_dispatch_arg, &[slot.slot_offset]);
                         pass.dispatch_workgroups(slot.count.div_ceil(64), 1, 1);
                     }
+                }
+
+                if is_last_sub && contact_allowed && n_t > 0 {
+                    pass.set_bind_group(0, &self.bg_contact_solve, &[]);
+                    pass.set_pipeline(&self.pipelines.contact_post_telemetry);
+                    pass.dispatch_workgroups_indirect(&self.indirect_dispatch_buf, 0);
                 }
             }
 
@@ -4525,11 +5004,6 @@ impl GpuInflatableSolver {
                 }
                 pass.set_pipeline(&self.pipelines.update_stitch_tensions);
                 pass.dispatch_workgroups(wg_s, 1, 1);
-                if has_multiway {
-                    // Leave delta_fixed_buf zeroed for next frame's contact projection
-                    pass.set_pipeline(&self.pipelines.clear_seam_force_accum);
-                    pass.dispatch_workgroups(wg_df, 1, 1);
-                }
             }
             if !use_ortho && n_e > 0 {
                 pass.set_pipeline(&self.pipelines.update_edge_tensions);
@@ -4547,7 +5021,7 @@ impl GpuInflatableSolver {
             pass.set_bind_group(0, &self.bg_normals_verts, &[]);
             pass.dispatch_workgroups(wg_v, 1, 1);
 
-            // Strain & principal membrane tension -> Zero-copy render VBO + telemetry
+            // Strain, principal membrane tension, & per-vertex contact force/pressure
             if n_t > 0 {
                 pass.set_pipeline(&self.pipelines.eval_tri_strain_tension);
                 pass.set_bind_group(0, &self.bg_woven, &[]);
@@ -4555,6 +5029,10 @@ impl GpuInflatableSolver {
             }
             pass.set_pipeline(&self.pipelines.gather_vert_strain_tension);
             pass.set_bind_group(0, &self.bg_gather_strain, &[]);
+            pass.dispatch_workgroups(wg_v, 1, 1);
+
+            pass.set_pipeline(&self.pipelines.finalize_vert_contact_force);
+            pass.set_bind_group(0, &self.bg_contact_solve, &[]);
             pass.dispatch_workgroups(wg_v, 1, 1);
 
             pass.set_pipeline(&self.pipelines.smooth_cloth_failure_metric);
@@ -4588,18 +5066,13 @@ impl GpuInflatableSolver {
                 pass.dispatch_workgroups(self.num_weight_bindings.div_ceil(64), 1, 1);
             }
 
-            // Post-frame non-adjacent edge-triangle intersection count via triangle spatial hash
-            // (skipped when already fused into the last substep's triangle hash on non-contacting frames!)
-            if !isect_fused_in_last_sub && n_t > 0 && n_e > 0 {
-                pass.set_pipeline(&self.pipelines.copy_contact_prev_pos);
-                pass.set_bind_group(0, &self.bg_contact_copy, &[]);
-                pass.dispatch_workgroups(wg_v, 1, 1);
-
+            // Post-frame non-adjacent edge-triangle intersection count via tight triangle spatial hash
+            if n_t > 0 && n_e > 0 {
                 pass.set_bind_group(0, &self.bg_hash, &[]);
                 pass.set_pipeline(&self.pipelines.hash_clear);
-                pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_zero]);
                 pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
                 pass.set_pipeline(&self.pipelines.hash_count);
+                pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flag_two]);
                 pass.dispatch_workgroups(wg_t, 1, 1);
                 pass.set_pipeline(&self.pipelines.hash_scan_blocks);
                 pass.dispatch_workgroups((HASH_BUCKETS as u32) / 256, 1, 1);
@@ -4716,13 +5189,14 @@ impl GpuInflatableSolver {
         let slot_gen = slot.generation;
         let slot_seq = slot.frame_seq;
         let slot_dt = slot.frame_dt;
+        let slot_sub = slot.frame_substeps;
 
         if slot_gen != self.readback_generation || slot_seq <= self.last_harvested_seq {
             return false;
         }
         self.last_harvested_seq = slot_seq;
 
-        self.apply_telemetry_snapshot(&f32_vals, &atomic_vals, slot_dt);
+        self.apply_telemetry_snapshot(&f32_vals, &atomic_vals, slot_dt, slot_sub);
         true
     }
 
@@ -4742,6 +5216,7 @@ impl GpuInflatableSolver {
         f32_vals: &[f32; STATE_F32_COUNT],
         atomic_vals: &[i32; STATE_ATOMIC_COUNT],
         frame_dt: f64,
+        frame_substeps: usize,
     ) {
         self.press_plate_y = f32_vals[0] as f64;
         self.last_plate_force_n = f32_vals[3] as f64;
@@ -4760,6 +5235,15 @@ impl GpuInflatableSolver {
         self.last_peak_cloth_tension = f32::from_bits(atomic_vals[129] as u32) as f64;
         self.last_peak_seam_tension = f32::from_bits(atomic_vals[130] as u32) as f64;
         self.last_peak_cloth_util = f32::from_bits(atomic_vals[131] as u32) as f64;
+        self.last_total_contact_force_n =
+            (atomic_vals[132].max(0) as f64) / (1000.0 * (frame_substeps.max(1) as f64));
+        self.last_max_contact_pressure_kpa = f32::from_bits(atomic_vals[133].max(0) as u32) as f64;
+        self.last_max_penetration_mm = f32::from_bits(atomic_vals[134].max(0) as u32) as f64;
+        self.last_step_disp_clamped = atomic_vals[135] != 0;
+        self.last_step_speed_clamped = atomic_vals[136] != 0;
+        let redets = atomic_vals[138].max(0) as usize;
+        self.ogc_redetect_count += redets;
+        self.ogc_saturated_last_frame = redets > 0;
 
         if atomic_vals[121] <= atomic_vals[124]
             && atomic_vals[122] <= atomic_vals[125]
@@ -4909,6 +5393,7 @@ impl GpuInflatableSolver {
         let (base_substeps, mut sub_eff, mut ov, in_cooldown) = self.compute_base_overrides(substeps);
         let mut iter_eff = iterations.max(1);
 
+        self.maybe_untangle_on_contact_init();
         let mut encoder = self
             .ctx
             .device
@@ -4987,6 +5472,7 @@ impl GpuInflatableSolver {
             slot.generation = rb_gen;
             slot.frame_seq = rb_seq;
             slot.frame_dt = frame_dt;
+            slot.frame_substeps = sub_eff;
             let f_flag = Arc::clone(&slot.f32_ready);
             slot.buf_f32
                 .slice(..)
@@ -5045,6 +5531,9 @@ impl GpuInflatableSolver {
                                   s_sub: usize,
                                   s_iter: usize,
                                   s_ov: GpuStepOverrides| {
+            if !restore_ckpt {
+                solver.maybe_untangle_on_contact_init();
+            }
             let mut encoder = solver
                 .ctx
                 .device
@@ -5081,6 +5570,7 @@ impl GpuInflatableSolver {
             slot.generation = rb_gen;
             slot.frame_seq = rb_seq;
             slot.frame_dt = frame_dt;
+            slot.frame_substeps = s_sub;
             let f_flag = Arc::clone(&slot.f32_ready);
             slot.buf_f32
                 .slice(..)
@@ -5155,6 +5645,68 @@ impl GpuInflatableSolver {
             self.recovery_cooldown_steps = 6;
         }
         self.last_step_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// CPU-side Baraff flood-fill untangling when contact first activates (or right after
+    /// seams zip closed) with existing intersections, mirroring the CPU solver.
+    fn maybe_untangle_on_contact_init(&mut self) {
+        let n_v = self.mesh.num_vertices;
+        let n_t = self.mesh.num_triangles;
+        if n_v == 0 || n_t == 0 {
+            return;
+        }
+        let contact_allowed = self.settings.contact_enabled
+            && (!self.settings.settle_before_contact
+                || self.step_count >= self.settings.settle_steps);
+        let avg_edge = self.mesh.avg_edge_length_m.max(1e-5);
+        let d_contact = enforcement_thickness_m(&self.material, avg_edge);
+        let post_seam_zip_init = contact_allowed
+            && ((self.seam_close_steps > 0 && self.step_count == self.seam_close_steps)
+                || (self.seam_close_steps == 0
+                    && self.init_max_seam_gap > d_contact * 2.0
+                    && self.step_count == 1));
+        let first_contact =
+            contact_allowed && !self.contact_was_allowed && self.init_intersection_count > 0;
+        if !(first_contact || (post_seam_zip_init && self.last_intersection_count > 0)) {
+            return;
+        }
+        let vec4s = self.readback_vec4_buffer(&self.pos_buf, n_v);
+        let mut pos64 = Vec::with_capacity(n_v * 3);
+        for v in &vec4s {
+            pos64.extend_from_slice(&[v[0] as f64, v[1] as f64, v[2] as f64]);
+        }
+        let mut tri_aabb = vec![0.0_f64; n_t * 6];
+        let mut sh = FlatSpatialHash::new(n_t);
+        let _ = untangle_initial_intersections(
+            &self.mesh,
+            &mut pos64,
+            &self.inv_mass,
+            d_contact,
+            &mut tri_aabb,
+            &mut sh,
+        );
+        let mut pos_data = Vec::with_capacity(n_v);
+        let mut prev_data = Vec::with_capacity(n_v);
+        for i in 0..n_v {
+            let (x, y, z) = (
+                pos64[i * 3] as f32,
+                pos64[i * 3 + 1] as f32,
+                pos64[i * 3 + 2] as f32,
+            );
+            pos_data.push([x, y, z, vec4s[i][3]]);
+            prev_data.push([x, y, z, self.mesh.vert_area[i] as f32]);
+        }
+        let q = &self.ctx.queue;
+        q.write_buffer(&self.pos_buf, 0, bytemuck::cast_slice(&pos_data));
+        q.write_buffer(&self.prev_pos_buf, 0, bytemuck::cast_slice(&prev_data));
+        q.write_buffer(&self.contact_detect_pos_buf, 0, bytemuck::cast_slice(&pos_data));
+    }
+
+    pub fn readback_vert_contact_forces(&self) -> Vec<[f64; 3]> {
+        self.readback_vec4_buffer(&self.vert_contact_force_buf, self.mesh.num_vertices)
+            .into_iter()
+            .map(|v| [v[0] as f64, v[1] as f64, v[2] as f64])
+            .collect()
     }
 
     fn readback_vec4_buffer(&self, src: &wgpu::Buffer, count: usize) -> Vec<[f32; 4]> {
@@ -5287,6 +5839,9 @@ impl GpuInflatableSolver {
             weights,
             overlap_liters: 0.0,
             contact_count: self.last_contact_count,
+            total_contact_force_n: self.last_total_contact_force_n,
+            max_contact_pressure_kpa: self.last_max_contact_pressure_kpa,
+            max_penetration_mm: self.last_max_penetration_mm,
             floor_y: self.floor_y,
             press_plate_y: self.press_plate_y,
             effective_resolution_cm: self.mesh.effective_resolution_cm,
