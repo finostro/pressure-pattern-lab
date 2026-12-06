@@ -656,6 +656,36 @@ fn render_simulate_tab(
                 });
         }
 
+        if let Some(n) = &tel.newton_ipc {
+            let (txt, col) = if n.converged {
+                ("✔ Newton-IPC converged".to_owned(), pal.accent)
+            } else {
+                (format!("⟳ Newton-IPC solving · load {:.0}%", n.load_factor * 100.0), pal.warn)
+            };
+            ui.label(RichText::new(txt).small().color(col)).on_hover_text(
+                "Static equilibrium solve: Newton iterations on the total energy with barrier contact. Results are final once converged.",
+            );
+            let dmin = if n.min_distance_m.is_finite() {
+                format!("{:.2} mm", n.min_distance_m * 1e3)
+            } else {
+                "—".to_owned()
+            };
+            ui.label(
+                RichText::new(format!(
+                    "‖∇E‖ {:.1e} · iters {} · α {:.2} · barriers {} · gap min {dmin}",
+                    n.residual, n.iterations, n.alpha, n.active_barriers
+                ))
+                .small()
+                .color(pal.text_muted),
+            )
+            .on_hover_text(
+                "‖∇E‖: largest residual force relative to p·edge² (converged below 1e-4). α: last line-search step. Barriers: active contact pairs within d̂. Gap min: smallest contact distance (never zero).",
+            );
+            if !n.status.is_empty() && !n.converged {
+                ui.label(RichText::new(format!("⚠ {}", n.status)).small().color(pal.warn));
+            }
+        }
+
         if tel.backtrack_count > 0 {
             let bt_col = if tel.last_step_backtracked {
                 pal.warn
