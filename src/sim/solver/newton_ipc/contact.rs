@@ -311,6 +311,7 @@ pub fn pair_energy(prims: &Prims, x: &[f64], pr: Pair, sh: f64) -> f64 {
 }
 
 /// Barrier energy, gradient and PSD-projected Hessian of one pair (without κ).
+#[inline(never)]
 pub fn pair_eval(
     prims: &Prims,
     x: &[f64],
