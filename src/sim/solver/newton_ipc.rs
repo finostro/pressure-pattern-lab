@@ -752,7 +752,7 @@ impl InflatableSolver {
             self.positions[v * 3..v * 3 + 3].copy_from_slice(&st.x[n * 3..n * 3 + 3]);
         }
         self.prev_positions.copy_from_slice(&self.positions);
-        self.contact_prev_positions.copy_from_slice(&self.positions);
+        self.contact_detect_positions.copy_from_slice(&self.positions);
         self.velocities.fill(0.0);
 
         for (i, ch) in m.chambers.iter().enumerate() {
