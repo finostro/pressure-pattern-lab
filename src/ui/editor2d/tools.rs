@@ -142,9 +142,9 @@ pub fn handle_pointer_interactions(
             // 1. Vertex handles (any piece! Direct vertex drag on unselected piece selects & drags in one gesture)
             // 2. Resize handles (on primary selected piece)
             // 3. Mounted weights
-            if let Some(handle) =
-                find_select_handle(project, selection, rect, state.pan, state.zoom, pp, true, true)
-            {
+            if let Some(handle) = find_select_handle(
+                project, selection, rect, state.pan, state.zoom, pp, true, true,
+            ) {
                 match handle {
                     HoveredHandle::InternalPoint {
                         piece_id,
@@ -152,7 +152,9 @@ pub fn handle_pointer_interactions(
                         pt_idx,
                         ..
                     } => {
-                        if let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned() {
+                        if let Some(piece) =
+                            project.pieces.iter().find(|p| p.id == piece_id).cloned()
+                        {
                             selection.select_single(Some(piece_id.clone()));
                             state.pre_drag_project = Some(project.clone());
                             state.drag = Some(DragAction::MoveInternalPoint {
@@ -170,7 +172,9 @@ pub fn handle_pointer_interactions(
                         vertex_idx,
                         ..
                     } => {
-                        if let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned() {
+                        if let Some(piece) =
+                            project.pieces.iter().find(|p| p.id == piece_id).cloned()
+                        {
                             selection.select_single(Some(piece_id.clone()));
                             state.pre_drag_project = Some(project.clone());
                             state.drag = Some(DragAction::MoveHoleVertex {
@@ -187,7 +191,9 @@ pub fn handle_pointer_interactions(
                         vertex_idx,
                         ..
                     } => {
-                        if let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned() {
+                        if let Some(piece) =
+                            project.pieces.iter().find(|p| p.id == piece_id).cloned()
+                        {
                             selection.select_single(Some(piece_id.clone()));
                             state.pre_drag_project = Some(project.clone());
                             state.drag = Some(DragAction::MoveVertex {
@@ -201,7 +207,9 @@ pub fn handle_pointer_interactions(
                     HoveredHandle::ResizeCorner {
                         piece_id, corner, ..
                     } => {
-                        if let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned() {
+                        if let Some(piece) =
+                            project.pieces.iter().find(|p| p.id == piece_id).cloned()
+                        {
                             let b = get_piece_bounds(&piece);
                             state.pre_drag_project = Some(project.clone());
                             state.drag = Some(DragAction::ResizePiece {
@@ -218,7 +226,9 @@ pub fn handle_pointer_interactions(
                         piece_id,
                         ..
                     } => {
-                        if let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned() {
+                        if let Some(piece) =
+                            project.pieces.iter().find(|p| p.id == piece_id).cloned()
+                        {
                             selection.select_single(Some(piece_id));
                             selection.weight_id = Some(weight_id.clone());
                             state.pre_drag_project = Some(project.clone());
@@ -249,8 +259,7 @@ pub fn handle_pointer_interactions(
                             let dy = b.y - a.y;
                             let l2 = dx * dx + dy * dy;
                             let t = if l2 > 1e-12 {
-                                (((local.x - a.x) * dx + (local.y - a.y) * dy) / l2)
-                                    .clamp(0.0, 1.0)
+                                (((local.x - a.x) * dx + (local.y - a.y) * dy) / l2).clamp(0.0, 1.0)
                             } else {
                                 0.0
                             };
@@ -344,8 +353,9 @@ pub fn handle_pointer_interactions(
                 line_id,
                 pt_idx,
                 ..
-            }) = find_select_handle(project, selection, rect, state.pan, state.zoom, pp, false, false)
-                && find_patch_for_host_outline(project, &piece_id, &line_id).is_some()
+            }) = find_select_handle(
+                project, selection, rect, state.pan, state.zoom, pp, false, false,
+            ) && find_patch_for_host_outline(project, &piece_id, &line_id).is_some()
                 && let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned()
             {
                 selection.select_single(Some(piece_id.clone()));
@@ -441,8 +451,11 @@ pub fn handle_pointer_interactions(
                     let mut tag = "";
                     if effective_center_snap
                         && orig_offsets.len() == 1
-                        && let Some(piece_snap) =
-                            project.pieces.iter().find(|p| p.id == *anchor_piece_id).cloned()
+                        && let Some(piece_snap) = project
+                            .pieces
+                            .iter()
+                            .find(|p| p.id == *anchor_piece_id)
+                            .cloned()
                     {
                         let thresh_cm = (SNAP_RADIUS_PX / state.zoom.max(0.1)) as f64;
                         let (sx, sy, fx, fy) = snap_piece_offset_to_other_centers(
@@ -501,10 +514,15 @@ pub fn handle_pointer_interactions(
                         active_piece: Some(orig_piece),
                         exclude_vertex: Some((piece_id.as_str(), *vertex_idx)),
                     };
-                    let (snapped, tag) = apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
+                    let (snapped, tag) =
+                        apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
                     let orig_v = orig_piece.vertices.get(*vertex_idx).cloned();
-                    let updated =
-                        move_vertex_with_self_symmetry(orig_piece, *vertex_idx, snapped.x, snapped.y);
+                    let updated = move_vertex_with_self_symmetry(
+                        orig_piece,
+                        *vertex_idx,
+                        snapped.x,
+                        snapped.y,
+                    );
                     if let Some(p) = project.pieces.iter_mut().find(|p| &p.id == piece_id) {
                         *p = updated;
                     }
@@ -545,7 +563,8 @@ pub fn handle_pointer_interactions(
                         active_piece: Some(orig_piece),
                         exclude_vertex: None,
                     };
-                    let (snapped, tag) = apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
+                    let (snapped, tag) =
+                        apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
                     let updated = move_hole_vertex_with_self_symmetry(
                         orig_piece,
                         hole_id,
@@ -635,9 +654,11 @@ pub fn handle_pointer_interactions(
                         active_piece: Some(orig_piece),
                         exclude_vertex: None,
                     };
-                    let (snapped, tag) = apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
-                    let updated =
-                        move_internal_line_point(orig_piece, line_id, *pt_idx, snapped.x, snapped.y);
+                    let (snapped, tag) =
+                        apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
+                    let updated = move_internal_line_point(
+                        orig_piece, line_id, *pt_idx, snapped.x, snapped.y,
+                    );
                     let len_cm = updated
                         .internal_lines
                         .iter()
@@ -649,12 +670,12 @@ pub fn handle_pointer_interactions(
                     }
                     *project = propagate_seam_lengths(project, piece_id);
                     let tag_s = tag.map(|t| format!(" · {}", t.label())).unwrap_or_default();
-                    let sync_s = if find_patch_for_host_outline(project, piece_id, line_id).is_some()
-                    {
-                        " · Patch Synced"
-                    } else {
-                        ""
-                    };
+                    let sync_s =
+                        if find_patch_for_host_outline(project, piece_id, line_id).is_some() {
+                            " · Patch Synced"
+                        } else {
+                            ""
+                        };
                     state.live_resize_label = Some(format!(
                         "Line Pt ({:.1}, {:.1}) cm · L={len_cm:.1} cm{tag_s}{sync_s}",
                         snapped.x, snapped.y
@@ -715,12 +736,12 @@ pub fn handle_pointer_interactions(
                         *p = updated;
                     }
                     *project = propagate_symmetry(project, piece_id);
-                    let sync_s = if find_patch_for_host_outline(project, piece_id, line_id).is_some()
-                    {
-                        " · Patch Synced"
-                    } else {
-                        ""
-                    };
+                    let sync_s =
+                        if find_patch_for_host_outline(project, piece_id, line_id).is_some() {
+                            " · Patch Synced"
+                        } else {
+                            ""
+                        };
                     state.live_resize_label =
                         Some(format!("Move Line ({dx:+.1}, {dy:+.1}) cm{tag_s}{sync_s}"));
                     out.project_changed = true;
@@ -815,7 +836,8 @@ pub fn handle_pointer_interactions(
                         active_piece: Some(orig_piece),
                         exclude_vertex: None,
                     };
-                    let (snapped, tag) = apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
+                    let (snapped, tag) =
+                        apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
                     if let Some(wt) = project.weights.iter_mut().find(|wt| &wt.id == weight_id) {
                         wt.x = snapped.x;
                         wt.y = snapped.y;
@@ -933,21 +955,26 @@ pub fn handle_pointer_interactions(
                     .or_else(|| find_piece_at(project, rect, state.pan, state.zoom, pp));
                 if let Some(pid) = target_pid {
                     let close_clicked = state.drawing_internal_points.len() >= 3
-                        && project.pieces.iter().find(|p| p.id == pid).is_some_and(|p| {
-                            let p0 = state.drawing_internal_points[0];
-                            let s0 = world_to_screen(
-                                rect,
-                                state.pan,
-                                state.zoom,
-                                p.offset_x + p0.x,
-                                p.offset_y + p0.y,
-                            );
-                            s0.distance(pp) <= 10.0
-                        });
+                        && project
+                            .pieces
+                            .iter()
+                            .find(|p| p.id == pid)
+                            .is_some_and(|p| {
+                                let p0 = state.drawing_internal_points[0];
+                                let s0 = world_to_screen(
+                                    rect,
+                                    state.pan,
+                                    state.zoom,
+                                    p.offset_x + p0.x,
+                                    p.offset_y + p0.y,
+                                );
+                                s0.distance(pp) <= 10.0
+                            });
                     if close_clicked {
                         finish_internal_line(state, project, selection, true, edit_ctx, out);
                     } else if let Some(piece) = project.pieces.iter().find(|p| p.id == pid) {
-                        let raw_local = Vec2::new(world.x - piece.offset_x, world.y - piece.offset_y);
+                        let raw_local =
+                            Vec2::new(world.x - piece.offset_x, world.y - piece.offset_y);
                         let sctx = SnapCtx {
                             grid_enabled: effective_snap,
                             grid_size_cm: project.grid_size_cm,
@@ -1034,7 +1061,9 @@ pub fn handle_pointer_interactions(
                         piece.name, snapped.x, snapped.y
                     )));
                 } else {
-                    out.set_status(StatusMsg::info("Click inside a pattern piece to mount a weight."));
+                    out.set_status(StatusMsg::info(
+                        "Click inside a pattern piece to mount a weight.",
+                    ));
                 }
             }
             EditorTool::ReinforcementPatch => {
@@ -1107,8 +1136,13 @@ pub fn handle_pointer_interactions(
             } => {
                 edit_ctx.begin_edit(project);
                 selection.select_single(Some(piece_id.clone()));
-                *project =
-                    split_internal_line_with_remap(project, &piece_id, &line_id, segment_index, 0.5);
+                *project = split_internal_line_with_remap(
+                    project,
+                    &piece_id,
+                    &line_id,
+                    segment_index,
+                    0.5,
+                );
                 out.project_changed = true;
                 out.commit_history = true;
                 out.rebuild_mesh = true;
@@ -1128,7 +1162,9 @@ pub fn handle_pointer_interactions(
     {
         state.context_menu_pos = Some(pp);
         state.context_menu_hits = FrameHits {
-            handle: find_select_handle(project, selection, rect, state.pan, state.zoom, pp, false, true),
+            handle: find_select_handle(
+                project, selection, rect, state.pan, state.zoom, pp, false, true,
+            ),
             edge: find_closest_edge_hit(
                 project,
                 &cache.boundary_sides,
@@ -1289,7 +1325,9 @@ fn handle_edge_tool_click(
             out.project_changed = true;
             out.commit_history = true;
             out.rebuild_mesh = true;
-            out.set_status(StatusMsg::info("Added curve control point on internal seam."));
+            out.set_status(StatusMsg::info(
+                "Added curve control point on internal seam.",
+            ));
         }
         (
             EditorTool::Sew,
@@ -1394,7 +1432,10 @@ fn render_context_menu(
     if state.tool == EditorTool::Sew && !state.pending_sew_members.is_empty() {
         let n = state.pending_sew_members.len();
         if ui
-            .add_enabled(n >= 2, egui::Button::new(format!("Create {n}-Way Seam (Enter)")))
+            .add_enabled(
+                n >= 2,
+                egui::Button::new(format!("Create {n}-Way Seam (Enter)")),
+            )
             .clicked()
         {
             commit_pending_seam(state, project, edit_ctx, out);
@@ -1474,10 +1515,7 @@ fn render_context_menu(
                 frac,
                 ..
             } => {
-                if ui
-                    .button("Split at Midpoint (Shift+Right-Click)")
-                    .clicked()
-                {
+                if ui.button("Split at Midpoint (Shift+Right-Click)").clicked() {
                     edit_ctx.begin_edit(project);
                     selection.select_single(Some(piece_id.clone()));
                     *project = split_side_with_remap(project, piece_id, *side_index, 0.5);
@@ -1504,7 +1542,9 @@ fn render_context_menu(
                         project.show_seam_allowance,
                         egui::Button::new("Toggle Seam Allowance on Edge"),
                     )
-                    .on_disabled_hover_text("Enable 'Cut allowance' in the toolbar to edit per-edge allowance")
+                    .on_disabled_hover_text(
+                        "Enable 'Cut allowance' in the toolbar to edit per-edge allowance",
+                    )
                     .clicked()
                 {
                     toggle_side_allowance(project, piece_id, *side_index, edit_ctx, out);

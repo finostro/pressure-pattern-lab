@@ -173,7 +173,16 @@ pub fn create_regular_polygon_piece(
     sides: usize,
     chamber_in: Option<i32>,
 ) -> PatternPiece {
-    let mut p = create_circle_piece(None, name, radius_cm, sides.max(3), 0.0, 0.0, chamber_in, None);
+    let mut p = create_circle_piece(
+        None,
+        name,
+        radius_cm,
+        sides.max(3),
+        0.0,
+        0.0,
+        chamber_in,
+        None,
+    );
     for v in &mut p.vertices {
         v.is_anchor = true;
     }
@@ -385,7 +394,11 @@ pub fn duplicate_piece(
     out.rebuild_mesh = true;
     out.set_status(StatusMsg::info(format!(
         "{} '{name}'.",
-        if mirror { "Created mirror copy" } else { "Duplicated" }
+        if mirror {
+            "Created mirror copy"
+        } else {
+            "Duplicated"
+        }
     )));
 }
 
@@ -558,26 +571,24 @@ pub fn compute_active_patch_preview(
     }) = edge_hit
     {
         let px_per_cm = state.zoom.max(0.1) as f64;
-        let corner_tol_frac = ((SNAP_RADIUS_PX as f64) * 1.4 / (side_length_cm.max(0.1) * px_per_cm))
+        let corner_tol_frac = ((SNAP_RADIUS_PX as f64) * 1.4
+            / (side_length_cm.max(0.1) * px_per_cm))
             .clamp(0.03, 0.18);
-        let mid_tol_frac = ((SNAP_RADIUS_PX as f64) / (side_length_cm.max(0.1) * px_per_cm))
-            .clamp(0.02, 0.12);
-        let (eff_frac, snap_tag) = if !shift_down && effective_vertex_snap && frac <= corner_tol_frac {
-            (0.0, "Corner".to_string())
-        } else if !shift_down && effective_vertex_snap && (1.0 - frac) <= corner_tol_frac {
-            (1.0, "Corner".to_string())
-        } else if !shift_down && effective_center_snap && (frac - 0.5).abs() <= mid_tol_frac {
-            (0.5, "Midpoint".to_string())
-        } else {
-            (frac, format!("{:.0}%", frac * 100.0))
-        };
-        if let Some(prev) = compute_seam_bridge_preview(
-            project,
-            &piece_id,
-            side_index,
-            eff_frac,
-            &state.patch_spec,
-        ) {
+        let mid_tol_frac =
+            ((SNAP_RADIUS_PX as f64) / (side_length_cm.max(0.1) * px_per_cm)).clamp(0.02, 0.12);
+        let (eff_frac, snap_tag) =
+            if !shift_down && effective_vertex_snap && frac <= corner_tol_frac {
+                (0.0, "Corner".to_string())
+            } else if !shift_down && effective_vertex_snap && (1.0 - frac) <= corner_tol_frac {
+                (1.0, "Corner".to_string())
+            } else if !shift_down && effective_center_snap && (frac - 0.5).abs() <= mid_tol_frac {
+                (0.5, "Midpoint".to_string())
+            } else {
+                (frac, format!("{:.0}%", frac * 100.0))
+            };
+        if let Some(prev) =
+            compute_seam_bridge_preview(project, &piece_id, side_index, eff_frac, &state.patch_spec)
+        {
             return Some((prev, snap_tag));
         }
     }

@@ -131,7 +131,8 @@ pub(crate) fn junction_split(f: &[[f64; 3]], links: &[(usize, usize, f64)]) -> V
     for i in 0..k {
         let members: Vec<usize> = (0..k).filter(|&j| roots[j] == roots[i]).collect();
         for d in 0..3 {
-            rhs[i][d] = f[i][d] - members.iter().map(|&j| f[j][d]).sum::<f64>() / members.len() as f64;
+            rhs[i][d] =
+                f[i][d] - members.iter().map(|&j| f[j][d]).sum::<f64>() / members.len() as f64;
         }
     }
     let reg = 1e-9 * (0..k).map(|i| lap[i][i]).fold(0.0, f64::max).max(1e-12);
@@ -139,14 +140,17 @@ pub(crate) fn junction_split(f: &[[f64; 3]], links: &[(usize, usize, f64)]) -> V
         row[i] += reg;
     }
     for c in 0..k {
-        for r in c + 1..k {
-            let m = lap[r][c] / lap[c][c];
-            for j in c..k {
-                lap[r][j] -= m * lap[c][j];
+        let (top, bot) = lap.split_at_mut(c + 1);
+        let piv_row = &top[c];
+        let rc = rhs[c];
+        for (r_off, row) in bot.iter_mut().enumerate() {
+            let r = c + 1 + r_off;
+            let m = row[c] / piv_row[c];
+            for (dst, &src) in row[c..k].iter_mut().zip(&piv_row[c..k]) {
+                *dst -= m * src;
             }
-            let rc = rhs[c];
-            for d in 0..3 {
-                rhs[r][d] -= m * rc[d];
+            for (dst, &src) in rhs[r].iter_mut().zip(&rc) {
+                *dst -= m * src;
             }
         }
     }
@@ -157,7 +161,10 @@ pub(crate) fn junction_split(f: &[[f64; 3]], links: &[(usize, usize, f64)]) -> V
             phi[r][d] = (rhs[r][d] - s) / lap[r][r];
         }
     }
-    links.iter().map(|&(a, b, c)| dense::scale(dense::sub(phi[a], phi[b]), c)).collect()
+    links
+        .iter()
+        .map(|&(a, b, c)| dense::scale(dense::sub(phi[a], phi[b]), c))
+        .collect()
 }
 
 fn max_abs(v: &[f64]) -> f64 {
@@ -181,7 +188,9 @@ impl NewtonState {
     }
 
     fn static_pairs(&self, sh: f64) -> Vec<Pair> {
-        let Some(prims) = &self.model.prims else { return Vec::new() };
+        let Some(prims) = &self.model.prims else {
+            return Vec::new();
+        };
         contact::broad_phase(prims, &self.x, None, self.dhat, self.cell())
             .into_iter()
             .filter(|&p| contact::pair_d2(prims, &self.x, p) < sh)
@@ -194,12 +203,15 @@ impl NewtonState {
         }
         let active = self.static_pairs(ld.sh);
         let plate_nodes = self.model.plate_active(&self.x, ld);
-        self.model.extend_pattern_pairs(&mut self.pattern, &active, &plate_nodes);
+        self.model
+            .extend_pattern_pairs(&mut self.pattern, &active, &plate_nodes);
         self.active = active.len() + plate_nodes.len() + self.floor_active(ld);
         self.min_dist = self.min_distance(&active, ld);
 
         let mut projected = self.proj_cooldown > 0;
-        let mut asm = self.model.assemble(&self.x, ld, &active, &self.pattern, true, projected);
+        let mut asm = self
+            .model
+            .assemble(&self.x, ld, &active, &self.pattern, true, projected);
         let g = self.free_vec(&asm.g);
         self.residual = max_abs(&g) / self.f_ref;
         let tol = if self.s < 1.0 { 0.1 } else { self.opts.tol };
@@ -224,7 +236,9 @@ impl NewtonState {
                     // Indefinite (buckling/slack regions): fall back to the PSD-projected Hessian.
                     projected = true;
                     self.proj_cooldown = 4;
-                    asm = self.model.assemble(&self.x, ld, &active, &self.pattern, true, true);
+                    asm = self
+                        .model
+                        .assemble(&self.x, ld, &active, &self.pattern, true, true);
                 }
                 Err(_) => {
                     self.mu = (self.mu * 10.0).max(1e-8);
@@ -236,7 +250,7 @@ impl NewtonState {
             }
         };
         let slope: f64 = g.iter().zip(&dx).map(|(a, b)| a * b).sum();
-        if !(slope < 0.0) {
+        if !slope.is_finite() || slope >= 0.0 {
             self.mu = (self.mu * 10.0).max(1e-6);
             return Outcome::Progress;
         }
@@ -246,7 +260,12 @@ impl NewtonState {
                 d[nd * 3..nd * 3 + 3].copy_from_slice(&dx[f as usize * 3..f as usize * 3 + 3]);
             }
         }
-        let maxd = d.chunks_exact(3).map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).fold(0.0, f64::max);
+        let maxd = d
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
+            .fold(0.0, f64::max);
         let cap = self.opts.max_step_edges * self.model.avg_edge;
         let mut alpha: f64 = if maxd > cap { cap / maxd } else { 1.0 };
         let mut cands = Vec::new();
@@ -333,7 +352,12 @@ impl NewtonState {
 }
 
 impl Model {
-    pub fn extend_pattern_pairs(&self, pat: &mut BlockPattern, pairs: &[Pair], plate_nodes: &[u32]) {
+    pub fn extend_pattern_pairs(
+        &self,
+        pat: &mut BlockPattern,
+        pairs: &[Pair],
+        plate_nodes: &[u32],
+    ) {
         let mut add = |nodes: &[u32]| {
             for &a in nodes {
                 let fa = self.free[a as usize];
@@ -385,7 +409,19 @@ impl InflatableSolver {
             sig.push(w.mass_kg.to_bits());
         }
         for m in &self.mat_table.mats {
-            sig.extend([m.e_warp, m.e_weft, m.g_bias, m.toe_ratio, m.warp_crimp, m.weft_crimp, m.b_warp, m.b_weft].map(f64::to_bits));
+            sig.extend(
+                [
+                    m.e_warp,
+                    m.e_weft,
+                    m.g_bias,
+                    m.toe_ratio,
+                    m.warp_crimp,
+                    m.weft_crimp,
+                    m.b_warp,
+                    m.b_weft,
+                ]
+                .map(f64::to_bits),
+            );
         }
         sig
     }
@@ -400,8 +436,8 @@ impl InflatableSolver {
 
         let mut x = vec![0.0; n_nodes * 3];
         let mut cnt = vec![0.0; n_nodes];
-        for v in 0..n_v {
-            let n = vert_node[v] as usize;
+        for (v, &node) in vert_node.iter().enumerate().take(n_v) {
+            let n = node as usize;
             for k in 0..3 {
                 x[n * 3 + k] += self.positions[v * 3 + k];
             }
@@ -436,7 +472,12 @@ impl InflatableSolver {
             }
         }
 
-        let mats: Vec<MemMat> = self.mat_table.mats.iter().map(MemMat::from_params).collect();
+        let mats: Vec<MemMat> = self
+            .mat_table
+            .mats
+            .iter()
+            .map(MemMat::from_params)
+            .collect();
         let nd = |v: usize| vert_node[v];
         let mut tris = Vec::new();
         let mut edges = Vec::new();
@@ -496,8 +537,16 @@ impl InflatableSolver {
                 .iter()
                 .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
                 .collect();
-            let ntris = vtris.iter().map(|t| t.map(|v| vert_node[v as usize])).collect();
-            chambers.push(ChamberEl { cid: surf.chamber_id, tris: ntris, vtris, sign: 1.0 });
+            let ntris = vtris
+                .iter()
+                .map(|t| t.map(|v| vert_node[v as usize]))
+                .collect();
+            chambers.push(ChamberEl {
+                cid: surf.chamber_id,
+                tris: ntris,
+                vtris,
+                sign: 1.0,
+            });
         }
         let mut node_mass = vec![0.0; n_nodes];
         for v in 0..n_v {
@@ -541,7 +590,13 @@ impl InflatableSolver {
             let mut surf: Vec<u32> = ptris.iter().flatten().copied().collect();
             surf.sort_unstable();
             surf.dedup();
-            Some(Prims { tris: ptris, edges, edge_rest_sq, surf_nodes: surf, banned: HashSet::new() })
+            Some(Prims {
+                tris: ptris,
+                edges,
+                edge_rest_sq,
+                surf_nodes: surf,
+                banned: HashSet::new(),
+            })
         } else {
             None
         };
@@ -581,13 +636,26 @@ impl InflatableSolver {
             }
         }
 
-        let p_max = self.target_pressures_pa.values().fold(0.0_f64, |m, p| m.max(p.abs()));
+        let p_max = self
+            .target_pressures_pa
+            .values()
+            .fold(0.0_f64, |m, p| m.max(p.abs()));
         let g_max = (0..n_groups)
             .map(|n| {
-                model.node_mass[n] * if self.settings.gravity_enabled { 9.81 } else { 0.0 } + model.node_wload[n]
+                model.node_mass[n]
+                    * if self.settings.gravity_enabled {
+                        9.81
+                    } else {
+                        0.0
+                    }
+                    + model.node_wload[n]
             })
             .fold(0.0_f64, f64::max);
-        let plate_f = if plate.is_some() { self.settings.press_plate_load_n.abs() / n_groups.max(1) as f64 } else { 0.0 };
+        let plate_f = if plate.is_some() {
+            self.settings.press_plate_load_n.abs() / n_groups.max(1) as f64
+        } else {
+            0.0
+        };
         let f_ref = (p_max * avg_edge * avg_edge)
             .max(g_max)
             .max(plate_f)
@@ -631,7 +699,11 @@ impl InflatableSolver {
             .chambers
             .iter()
             .map(|ch| {
-                let tgt = self.target_pressures_pa.get(&ch.cid).copied().unwrap_or(0.0);
+                let tgt = self
+                    .target_pressures_pa
+                    .get(&ch.cid)
+                    .copied()
+                    .unwrap_or(0.0);
                 match self.chamber_gas.get(&ch.cid) {
                     Some(g) if g.sealed && g.mass_initialized => {
                         let t = if g.temp_k > 100.0 { g.temp_k } else { T_AIR_K };
@@ -644,12 +716,24 @@ impl InflatableSolver {
         Loads {
             chamber,
             centers: vec![[0.0; 3]; m.chambers.len()],
-            gravity: if self.settings.gravity_enabled { 9.81 * st.s } else { 0.0 },
+            gravity: if self.settings.gravity_enabled {
+                9.81 * st.s
+            } else {
+                0.0
+            },
             wload_scale: st.s,
-            kappa: if m.prims.is_some() || self.settings.floor_enabled || m.plate.is_some() { st.kappa } else { 0.0 },
+            kappa: if m.prims.is_some() || self.settings.floor_enabled || m.plate.is_some() {
+                st.kappa
+            } else {
+                0.0
+            },
             sh: st.dhat * st.dhat,
             floor: self.settings.floor_enabled.then_some(self.floor_y),
-            plate_load: if m.plate.is_some() { self.settings.press_plate_load_n * st.s } else { 0.0 },
+            plate_load: if m.plate.is_some() {
+                self.settings.press_plate_load_n * st.s
+            } else {
+                0.0
+            },
             project_pressure: st.opts.project_pressure,
         }
     }
@@ -658,7 +742,11 @@ impl InflatableSolver {
     fn newton_seal_pending(&mut self, st: &NewtonState) -> bool {
         let mut any = false;
         for ch in &st.model.chambers {
-            let tgt = self.target_pressures_pa.get(&ch.cid).copied().unwrap_or(0.0);
+            let tgt = self
+                .target_pressures_pa
+                .get(&ch.cid)
+                .copied()
+                .unwrap_or(0.0);
             if let Some(g) = self.chamber_gas.get_mut(&ch.cid)
                 && g.sealed
                 && !g.mass_initialized
@@ -676,14 +764,22 @@ impl InflatableSolver {
     }
 
     fn newton_prepare(&mut self) {
-        let opts = self.newton_state.as_ref().map(|s| s.opts.clone()).unwrap_or_default();
+        let opts = self
+            .newton_state
+            .as_ref()
+            .map(|s| s.opts.clone())
+            .unwrap_or_default();
         let sig = self.newton_signature();
         let rebuild = match &self.newton_state {
             None => true,
             Some(st) => st.written != self.positions || st.signature != sig,
         };
         if rebuild {
-            let fresh = self.step_count == 0 && self.newton_state.as_ref().is_none_or(|s| s.written != self.positions);
+            let fresh = self.step_count == 0
+                && self
+                    .newton_state
+                    .as_ref()
+                    .is_none_or(|s| s.written != self.positions);
             self.newton_state = Some(self.build_newton_state(fresh, opts));
         }
     }
@@ -719,7 +815,8 @@ impl InflatableSolver {
                             break;
                         }
                     }
-                    Outcome::Progress if st.iters < st.opts.direct_max_iters || st.x_fresh.is_none() => {}
+                    Outcome::Progress
+                        if st.iters < st.opts.direct_max_iters || st.x_fresh.is_none() => {}
                     Outcome::Progress | Outcome::Stalled => {
                         let Some(x0) = st.x_fresh.take() else { break };
                         st.x = x0;
@@ -752,7 +849,8 @@ impl InflatableSolver {
             self.positions[v * 3..v * 3 + 3].copy_from_slice(&st.x[n * 3..n * 3 + 3]);
         }
         self.prev_positions.copy_from_slice(&self.positions);
-        self.contact_detect_positions.copy_from_slice(&self.positions);
+        self.contact_detect_positions
+            .copy_from_slice(&self.positions);
         self.velocities.fill(0.0);
 
         for (i, ch) in m.chambers.iter().enumerate() {
@@ -827,7 +925,8 @@ impl InflatableSolver {
             let (nu, nv) = (s.n_u.max(0.0), s.n_v.max(0.0));
             let principal = (0.5 * (nu + nv) + (0.5 * (nu - nv)).hypot(s.n_s)) / 100.0;
             let t = el.t as usize;
-            let util = self.mat_table.mats[el.mat as usize].utilization(nu / 100.0, nv / 100.0, principal);
+            let util =
+                self.mat_table.mats[el.mat as usize].utilization(nu / 100.0, nv / 100.0, principal);
             self.tri_tension_n_per_cm[t] = principal;
             self.tri_util[t] = util;
             let w = self.mesh.tri_rest_area[t] / 3.0;
@@ -849,7 +948,8 @@ impl InflatableSolver {
             }
         }
         for el in &m.edges {
-            let (_, g, _) = elements::edge_spring(p3(el.v[0]), p3(el.v[1]), el.rest, el.k, false, false);
+            let (_, g, _) =
+                elements::edge_spring(p3(el.v[0]), p3(el.v[1]), el.rest, el.k, false, false);
             add_f(el.v[0], &g[0..3], 1.0);
             add_f(el.v[1], &g[3..6], 1.0);
             let e = el.e as usize;
@@ -893,20 +993,32 @@ impl InflatableSolver {
         }
         let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
         for (s, stc) in self.mesh.seam_stitches.iter().enumerate() {
-            groups.entry(self.mesh.weld_group[stc.v_a]).or_default().push(s);
+            groups
+                .entry(self.mesh.weld_group[stc.v_a])
+                .or_default()
+                .push(s);
         }
         for stitches in groups.values() {
             let mut copies: Vec<usize> = Vec::new();
             let mut links = Vec::with_capacity(stitches.len());
             for &s in stitches {
                 let stc = &self.mesh.seam_stitches[s];
-                let mut local = |v: usize| copies.iter().position(|&c| c == v).unwrap_or_else(|| {
-                    copies.push(v);
-                    copies.len() - 1
-                });
-                links.push((local(stc.v_a), local(stc.v_b), stc.stiffness_scale.max(1e-6)));
+                let mut local = |v: usize| {
+                    copies.iter().position(|&c| c == v).unwrap_or_else(|| {
+                        copies.push(v);
+                        copies.len() - 1
+                    })
+                };
+                links.push((
+                    local(stc.v_a),
+                    local(stc.v_b),
+                    stc.stiffness_scale.max(1e-6),
+                ));
             }
-            let f: Vec<[f64; 3]> = copies.iter().map(|&v| [fv[v * 3], fv[v * 3 + 1], fv[v * 3 + 2]]).collect();
+            let f: Vec<[f64; 3]> = copies
+                .iter()
+                .map(|&v| [fv[v * 3], fv[v * 3 + 1], fv[v * 3 + 2]])
+                .collect();
             for (&s, t) in stitches.iter().zip(junction_split(&f, &links)) {
                 let stc = &self.mesh.seam_stitches[s];
                 self.stitch_tension_n_per_cm[s] = dense::norm(t) / (stc.spacing_m * 100.0).max(0.1);
@@ -915,12 +1027,20 @@ impl InflatableSolver {
     }
 
     /// Advances one frame with Newton-IPC. Returns false when not implemented so `step` falls back to XPBD.
-    pub(super) fn step_newton_ipc(&mut self, _frame_dt: f64, _substeps: usize, _iterations: usize) -> bool {
+    pub(super) fn step_newton_ipc(
+        &mut self,
+        _frame_dt: f64,
+        _substeps: usize,
+        _iterations: usize,
+    ) -> bool {
         if !NEWTON_IPC_AVAILABLE {
             return false;
         }
         let t0 = Instant::now();
-        let budget = self.newton_state.as_ref().map_or(NewtonOptions::default().budget_ms, |s| s.opts.budget_ms);
+        let budget = self
+            .newton_state
+            .as_ref()
+            .map_or(NewtonOptions::default().budget_ms, |s| s.opts.budget_ms);
         self.newton_run(budget * 1e-3);
         self.last_step_ms = t0.elapsed().as_secs_f64() * 1000.0;
         true
@@ -937,7 +1057,11 @@ impl InflatableSolver {
             if self.newton_run(left.min(5.0)) {
                 return true;
             }
-            if self.newton_state.as_ref().is_some_and(|s| !s.status.is_empty() && !s.converged) {
+            if self
+                .newton_state
+                .as_ref()
+                .is_some_and(|s| !s.status.is_empty() && !s.converged)
+            {
                 return false;
             }
         }

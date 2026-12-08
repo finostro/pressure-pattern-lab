@@ -116,12 +116,8 @@ pub fn paint_scene(
                 .map(|p| ctx.world_to_screen(piece.offset_x + p.x, piece.offset_y + p.y))
                 .collect();
             let band_alpha = if is_selected { 34 } else { 18 };
-            let band_fill = Color32::from_rgba_unmultiplied(
-                pal.ok.r(),
-                pal.ok.g(),
-                pal.ok.b(),
-                band_alpha,
-            );
+            let band_fill =
+                Color32::from_rgba_unmultiplied(pal.ok.r(), pal.ok.g(), pal.ok.b(), band_alpha);
             paint_filled_polygon(ctx.painter, &cut_screen_pts, band_fill);
 
             let cut_stroke = Stroke::new(
@@ -323,7 +319,14 @@ pub fn paint_scene(
                                     })
                                     .collect();
                                 for w in ts_pts.windows(2) {
-                                    paint_dashed_segment(ctx.painter, w[0], w[1], 4.0, 3.0, ts_stroke);
+                                    paint_dashed_segment(
+                                        ctx.painter,
+                                        w[0],
+                                        w[1],
+                                        4.0,
+                                        3.0,
+                                        ts_stroke,
+                                    );
                                 }
                             }
                         }
@@ -337,7 +340,12 @@ pub fn paint_scene(
                     paint_polyline_direction_arrow(ctx.painter, &spts, pm.reverse, pal.notch);
                 } else if is_hovered_edge && state.tool == EditorTool::Sew {
                     let preview_rev = !state.pending_sew_members.is_empty();
-                    paint_polyline_direction_arrow(ctx.painter, &spts, preview_rev, pal.accent_soft);
+                    paint_polyline_direction_arrow(
+                        ctx.painter,
+                        &spts,
+                        preview_rev,
+                        pal.accent_soft,
+                    );
                 }
 
                 // Side length labels with " cm" unit (E8) and >= 11 px font (A4)
@@ -479,7 +487,12 @@ pub fn paint_scene(
                     paint_polyline_direction_arrow(ctx.painter, &spts, pm.reverse, pal.notch);
                 } else if is_hovered_seg && state.tool == EditorTool::Sew {
                     let preview_rev = !state.pending_sew_members.is_empty();
-                    paint_polyline_direction_arrow(ctx.painter, &spts, preview_rev, pal.accent_soft);
+                    paint_polyline_direction_arrow(
+                        ctx.painter,
+                        &spts,
+                        preview_rev,
+                        pal.accent_soft,
+                    );
                 }
             }
             for (pi, p) in iline.points.iter().enumerate() {
@@ -512,13 +525,7 @@ pub fn paint_scene(
                         last_stroke_col,
                     );
                 } else {
-                    paint_diamond(
-                        ctx.painter,
-                        pt,
-                        3.5,
-                        pal.curve_point,
-                        Stroke::NONE,
-                    );
+                    paint_diamond(ctx.painter, pt, 3.5, pal.curve_point, Stroke::NONE);
                 }
             }
         }
@@ -572,10 +579,14 @@ pub fn paint_scene(
             let dir = (b_pt - a).normalized();
             let perp = EguiVec2::new(-dir.y, dir.x);
             let ah = 5.0;
-            ctx.painter
-                .line_segment([b_pt, b_pt - dir * ah + perp * 3.0], Stroke::new(1.4, g_col));
-            ctx.painter
-                .line_segment([b_pt, b_pt - dir * ah - perp * 3.0], Stroke::new(1.4, g_col));
+            ctx.painter.line_segment(
+                [b_pt, b_pt - dir * ah + perp * 3.0],
+                Stroke::new(1.4, g_col),
+            );
+            ctx.painter.line_segment(
+                [b_pt, b_pt - dir * ah - perp * 3.0],
+                Stroke::new(1.4, g_col),
+            );
             ctx.painter
                 .line_segment([a, a + dir * ah + perp * 3.0], Stroke::new(1.4, g_col));
             ctx.painter
@@ -678,14 +689,25 @@ pub fn paint_scene(
             ctx.painter.circle_stroke(
                 wp,
                 6.5,
-                Stroke::new(1.5, if is_w_selected { pal.accent } else { pal.weight_stroke }),
+                Stroke::new(
+                    1.5,
+                    if is_w_selected {
+                        pal.accent
+                    } else {
+                        pal.weight_stroke
+                    },
+                ),
             );
             ctx.painter.text(
                 wp + EguiVec2::new(0.0, -15.0),
                 egui::Align2::CENTER_CENTER,
                 format!("{} ({:.1} kg)", w.name, w.mass_kg),
                 theme::font_mono_small(),
-                if w.enabled { pal.weight } else { pal.text_muted },
+                if w.enabled {
+                    pal.weight
+                } else {
+                    pal.text_muted
+                },
             );
         }
 
@@ -695,7 +717,10 @@ pub fn paint_scene(
             for v in &piece.vertices {
                 let sp = ctx.world_to_screen(piece.offset_x + v.x, piece.offset_y + v.y);
                 if v.is_anchor {
-                    let r = Rect::from_center_size(sp, EguiVec2::splat(if is_selected { 7.5 } else { 5.5 }));
+                    let r = Rect::from_center_size(
+                        sp,
+                        EguiVec2::splat(if is_selected { 7.5 } else { 5.5 }),
+                    );
                     ctx.painter.rect_filled(
                         r,
                         1.5,
@@ -730,9 +755,7 @@ pub fn paint_scene(
                     );
                 }
             }
-            if is_selected
-                && let Some(holes) = &piece.holes
-            {
+            if is_selected && let Some(holes) = &piece.holes {
                 for hole in holes {
                     for v in &hole.vertices {
                         let sp = ctx.world_to_screen(piece.offset_x + v.x, piece.offset_y + v.y);
@@ -880,10 +903,8 @@ pub fn paint_scene(
                         .circle_filled(sp, if is_hl { 3.5 } else { 2.4 }, col);
                 }
                 if is_hl || resolved_constr != SeamConstruction::TopStitched {
-                    let mid = Pos2::new(
-                        0.5 * (mpts[0].x + mpts[1].x),
-                        0.5 * (mpts[0].y + mpts[1].y),
-                    );
+                    let mid =
+                        Pos2::new(0.5 * (mpts[0].x + mpts[1].x), 0.5 * (mpts[0].y + mpts[1].y));
                     let tag_col = match resolved_constr {
                         SeamConstruction::JoinedFold => Color32::from_rgb(13, 148, 136),
                         SeamConstruction::Reversed => pal.warn,
@@ -944,9 +965,10 @@ pub fn paint_scene(
                             exclude_vertex: None,
                         };
                         let (snapped, _) = apply_snap_local(local, piece, &sctx, active_guides);
-                        spts.push(
-                            ctx.world_to_screen(piece.offset_x + snapped.x, piece.offset_y + snapped.y),
-                        );
+                        spts.push(ctx.world_to_screen(
+                            piece.offset_x + snapped.x,
+                            piece.offset_y + snapped.y,
+                        ));
                     }
                 }
                 for w in spts.windows(2) {
@@ -1017,8 +1039,10 @@ pub fn paint_scene(
         let (snapped, tag) = apply_snap_local(local, piece, &sctx, active_guides);
         let sp = ctx.world_to_screen(piece.offset_x + snapped.x, piece.offset_y + snapped.y);
         let pad_px = (3.0_f32 * ctx.zoom).max(6.0);
-        let ghost_col = Color32::from_rgba_unmultiplied(pal.weight.r(), pal.weight.g(), pal.weight.b(), 150);
-        let ghost_fill = Color32::from_rgba_unmultiplied(pal.weight.r(), pal.weight.g(), pal.weight.b(), 28);
+        let ghost_col =
+            Color32::from_rgba_unmultiplied(pal.weight.r(), pal.weight.g(), pal.weight.b(), 150);
+        let ghost_fill =
+            Color32::from_rgba_unmultiplied(pal.weight.r(), pal.weight.g(), pal.weight.b(), 28);
         ctx.painter.circle_filled(sp, pad_px, ghost_fill);
         ctx.painter
             .circle_stroke(sp, pad_px, Stroke::new(1.4, ghost_col));
@@ -1070,8 +1094,7 @@ pub fn paint_scene(
                         );
                     } else {
                         ctx.painter.circle_filled(sp, 4.2, pal.vertex_fill);
-                        ctx.painter
-                            .circle_stroke(sp, 4.2, Stroke::new(1.5, pal.ok));
+                        ctx.painter.circle_stroke(sp, 4.2, Stroke::new(1.5, pal.ok));
                     }
                 }
             }
@@ -1096,18 +1119,10 @@ pub fn paint_scene(
                     continue;
                 };
                 let base_col = if fp.fits_inside { pal.ok } else { pal.warn };
-                let fill_col = Color32::from_rgba_unmultiplied(
-                    base_col.r(),
-                    base_col.g(),
-                    base_col.b(),
-                    52,
-                );
-                let stroke_col = Color32::from_rgba_unmultiplied(
-                    base_col.r(),
-                    base_col.g(),
-                    base_col.b(),
-                    235,
-                );
+                let fill_col =
+                    Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 52);
+                let stroke_col =
+                    Color32::from_rgba_unmultiplied(base_col.r(), base_col.g(), base_col.b(), 235);
                 let poly_s: Vec<Pos2> = fp
                     .outline
                     .iter()
@@ -1213,13 +1228,18 @@ pub fn paint_scene(
 
     // 8. Bottom HUD pills: dynamically sized & stacked vertically if they would overlap (E8)
     let snap_txt = if effective_snap {
-        format!("Grid: {step_cm:.0} cm · Snap: {:.1} cm", project.grid_size_cm)
+        format!(
+            "Grid: {step_cm:.0} cm · Snap: {:.1} cm",
+            project.grid_size_cm
+        )
     } else if project.snap_to_grid && shift_down {
         format!("Grid: {step_cm:.0} cm · Snap bypassed (Shift)")
     } else {
         format!("Grid: {step_cm:.0} cm · Free")
     };
-    let left_galley = ctx.painter.layout_no_wrap(snap_txt.clone(), theme::font_mono_small(), pal.text_muted);
+    let left_galley =
+        ctx.painter
+            .layout_no_wrap(snap_txt.clone(), theme::font_mono_small(), pal.text_muted);
     let left_w = left_galley.size().x + 16.0;
     let left_h = left_galley.size().y + 8.0;
     let left_y = ctx.rect.max.y - left_h - 6.0;
@@ -1237,7 +1257,9 @@ pub fn paint_scene(
     if let Some(hp) = hover_pos {
         let w = ctx.screen_to_world(hp);
         let coord_txt = format!("X:{:6.1}  Y:{:6.1} cm", w.x, w.y);
-        let rg = ctx.painter.layout_no_wrap(coord_txt.clone(), theme::font_mono_small(), pal.pill_text);
+        let rg =
+            ctx.painter
+                .layout_no_wrap(coord_txt.clone(), theme::font_mono_small(), pal.pill_text);
         let rw = rg.size().x + 16.0;
         let rh = rg.size().y + 8.0;
         let would_overlap = (ctx.rect.width() - 24.0) < (left_w + rw + 8.0);
@@ -1311,7 +1333,13 @@ fn paint_edge_hover_preview(
                         ctx.painter.circle_stroke(sp, 9.0, Stroke::new(1.5, col));
                     }
                     if tool == EditorTool::AddCurvePoint {
-                        paint_diamond(ctx.painter, sp, 5.5, col, Stroke::new(1.5, pal.vertex_stroke));
+                        paint_diamond(
+                            ctx.painter,
+                            sp,
+                            5.5,
+                            col,
+                            Stroke::new(1.5, pal.vertex_stroke),
+                        );
                     } else {
                         ctx.painter.circle_filled(sp, 5.0, col);
                         ctx.painter
@@ -1327,7 +1355,10 @@ fn paint_edge_hover_preview(
                     };
                     (lbl, col)
                 }
-                EditorTool::Sew => (format!("Edge #{side_index}: {side_length_cm:.1} cm"), pal.accent),
+                EditorTool::Sew => (
+                    format!("Edge #{side_index}: {side_length_cm:.1} cm"),
+                    pal.accent,
+                ),
                 _ => return,
             };
             paint_clamped_pill(

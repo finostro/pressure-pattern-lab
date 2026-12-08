@@ -82,8 +82,20 @@ pub fn resize_handle_positions(
     piece: &PatternPiece,
     b: &PieceBounds,
 ) -> [Pos2; 4] {
-    let tl = world_to_screen(rect, pan, zoom, piece.offset_x + b.min_x, piece.offset_y + b.max_y);
-    let br = world_to_screen(rect, pan, zoom, piece.offset_x + b.max_x, piece.offset_y + b.min_y);
+    let tl = world_to_screen(
+        rect,
+        pan,
+        zoom,
+        piece.offset_x + b.min_x,
+        piece.offset_y + b.max_y,
+    );
+    let br = world_to_screen(
+        rect,
+        pan,
+        zoom,
+        piece.offset_x + b.max_x,
+        piece.offset_y + b.min_y,
+    );
     let o = RESIZE_HANDLE_OFFSET_PX;
     [
         Pos2::new(tl.x - o, br.y + o), // 0 = BL
@@ -115,7 +127,13 @@ pub fn find_select_handle(
                 continue;
             }
             for (pi, pt) in iline.points.iter().enumerate() {
-                let sp = world_to_screen(rect, pan, zoom, piece.offset_x + pt.x, piece.offset_y + pt.y);
+                let sp = world_to_screen(
+                    rect,
+                    pan,
+                    zoom,
+                    piece.offset_x + pt.x,
+                    piece.offset_y + pt.y,
+                );
                 let dist = sp.distance(pointer);
                 if dist <= VERTEX_HIT_RADIUS_PX && best.as_ref().is_none_or(|(bd, _)| dist < *bd) {
                     *best = Some((
@@ -133,9 +151,17 @@ pub fn find_select_handle(
         if let Some(holes) = &piece.holes {
             for hole in holes {
                 for (vi, v) in hole.vertices.iter().enumerate() {
-                    let sp = world_to_screen(rect, pan, zoom, piece.offset_x + v.x, piece.offset_y + v.y);
+                    let sp = world_to_screen(
+                        rect,
+                        pan,
+                        zoom,
+                        piece.offset_x + v.x,
+                        piece.offset_y + v.y,
+                    );
                     let dist = sp.distance(pointer);
-                    if dist <= VERTEX_HIT_RADIUS_PX && best.as_ref().is_none_or(|(bd, _)| dist < *bd) {
+                    if dist <= VERTEX_HIT_RADIUS_PX
+                        && best.as_ref().is_none_or(|(bd, _)| dist < *bd)
+                    {
                         *best = Some((
                             dist,
                             HoveredHandle::HoleVertex {
@@ -217,7 +243,8 @@ pub fn find_select_handle(
     if include_weights {
         for w in project.weights.iter().rev() {
             if let Some(piece) = project.pieces.iter().find(|p| p.id == w.piece_id) {
-                let wp = world_to_screen(rect, pan, zoom, piece.offset_x + w.x, piece.offset_y + w.y);
+                let wp =
+                    world_to_screen(rect, pan, zoom, piece.offset_x + w.x, piece.offset_y + w.y);
                 if wp.distance(pointer) <= WEIGHT_HIT_RADIUS_PX {
                     return Some(HoveredHandle::Weight {
                         weight_id: w.id.clone(),

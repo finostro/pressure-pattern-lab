@@ -122,7 +122,12 @@ pub fn ee_type(x: &[[f64; 3]; 4]) -> DType {
     let den = a * c - b * b;
     let par_tol = 1e-20 * (a * c).max(1.0);
     let parallel = || {
-        let cands = [pe_type(0, 2, 3, x), pe_type(1, 2, 3, x), pe_type(2, 0, 1, x), pe_type(3, 0, 1, x)];
+        let cands = [
+            pe_type(0, 2, 3, x),
+            pe_type(1, 2, 3, x),
+            pe_type(2, 0, 1, x),
+            pe_type(3, 0, 1, x),
+        ];
         let mut best = cands[0];
         let mut bd = f64::INFINITY;
         for ty in cands {
@@ -497,7 +502,8 @@ pub fn broad_phase(prims: &Prims, x: &[f64], dx: Option<&[f64]>, r: f64, cell: f
                 let b = aabb(&a, r);
                 query(&tri_grid, &b, inv_h, &mut buf);
                 for &t in &buf {
-                    if overlap(&b, &tri_box[t as usize]) && !prims.pt_excluded(p, t)
+                    if overlap(&b, &tri_box[t as usize])
+                        && !prims.pt_excluded(p, t)
                         && !prims.banned.contains(&(p, t, true))
                     {
                         acc.push(Pair::PT(p, t));
@@ -523,7 +529,9 @@ pub fn broad_phase(prims: &Prims, x: &[f64], dx: Option<&[f64]>, r: f64, cell: f
                 }
                 query(&edge_grid, &b, inv_h, &mut buf);
                 for &eb in &buf {
-                    if eb > ea && overlap(&b, &edge_box[eb as usize]) && !prims.ee_excluded(ea, eb)
+                    if eb > ea
+                        && overlap(&b, &edge_box[eb as usize])
+                        && !prims.ee_excluded(ea, eb)
                         && !prims.banned.contains(&(ea, eb, false))
                     {
                         acc.push(Pair::EE(ea, eb));

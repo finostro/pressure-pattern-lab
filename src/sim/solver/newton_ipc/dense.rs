@@ -41,9 +41,9 @@ pub fn sym_eigen<const N: usize>(m: &[[f64; N]; N]) -> ([f64; N], [[f64; N]; N])
     }
     for _ in 0..60 {
         let mut off = 0.0;
-        for i in 0..N {
-            for j in (i + 1)..N {
-                off += a[i][j] * a[i][j];
+        for (i, row) in a.iter().enumerate() {
+            for &val in &row[(i + 1)..N] {
+                off += val * val;
             }
         }
         if off.sqrt() <= 1e-15 * scale {
@@ -60,17 +60,18 @@ pub fn sym_eigen<const N: usize>(m: &[[f64; N]; N]) -> ([f64; N], [[f64; N]; N])
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
-                for k in 0..N {
-                    let akp = a[k][p];
-                    let akq = a[k][q];
-                    a[k][p] = c * akp - s * akq;
-                    a[k][q] = s * akp + c * akq;
+                for row in a.iter_mut() {
+                    let akp = row[p];
+                    let akq = row[q];
+                    row[p] = c * akp - s * akq;
+                    row[q] = s * akp + c * akq;
                 }
-                for k in 0..N {
-                    let apk = a[p][k];
-                    let aqk = a[q][k];
-                    a[p][k] = c * apk - s * aqk;
-                    a[q][k] = s * apk + c * aqk;
+                let (left, right) = a.split_at_mut(q);
+                for (apk, aqk) in left[p].iter_mut().zip(right[0].iter_mut()) {
+                    let old_p = *apk;
+                    let old_q = *aqk;
+                    *apk = c * old_p - s * old_q;
+                    *aqk = s * old_p + c * old_q;
                 }
                 for row in v.iter_mut() {
                     let vkp = row[p];

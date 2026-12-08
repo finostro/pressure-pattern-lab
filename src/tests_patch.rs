@@ -1,6 +1,6 @@
 use crate::model::patch::{
-    PatchShape, PatchSpec, PatchStitchPattern, apply_patch_preview,
-    compute_interior_patch_preview, compute_seam_bridge_preview,
+    PatchShape, PatchSpec, PatchStitchPattern, apply_patch_preview, compute_interior_patch_preview,
+    compute_seam_bridge_preview,
 };
 use crate::model::storage::{parse_project_json, save_project_file, serialize_project_json};
 use crate::model::types::{InflatableProject, PatchLink, Vec2, fabric_presets};
@@ -76,7 +76,8 @@ fn validation_detects_pressurized_patch_and_duplicate_seam() {
     assert!(
         issues
             .iter()
-            .any(|i| i.message.contains("reinforcement patch") && i.message.contains("Outside/Outside")),
+            .any(|i| i.message.contains("reinforcement patch")
+                && i.message.contains("Outside/Outside")),
         "Expected pressurized reinforcement patch warning, got: {issues:?}"
     );
 }
@@ -100,8 +101,16 @@ fn sample_arm_with_patch_is_clean_and_live_linked() {
         "Expected 3 live-linked SeamBridge hinge patches in sample file"
     );
     for p in &patches {
-        assert_eq!(p.chamber_in, None, "Patch {} must be Outside/Outside", p.name);
-        assert_eq!(p.chamber_out, None, "Patch {} must be Outside/Outside", p.name);
+        assert_eq!(
+            p.chamber_in, None,
+            "Patch {} must be Outside/Outside",
+            p.name
+        );
+        assert_eq!(
+            p.chamber_out, None,
+            "Patch {} must be Outside/Outside",
+            p.name
+        );
     }
 
     let mut coarse = proj.clone();
@@ -240,8 +249,9 @@ fn reinforcement_patch_seam_bridge_and_interior_generation() {
             seam_allowance_cm: Some(0.0),
             name: None,
         };
-        let prev = compute_interior_patch_preview(&proj, "arm_dist_tube", Vec2::new(28.0, 16.0), &spec)
-            .expect("interior preview");
+        let prev =
+            compute_interior_patch_preview(&proj, "arm_dist_tube", Vec2::new(28.0, 16.0), &spec)
+                .expect("interior preview");
         assert!(!prev.is_bridge);
         assert!(prev.footprints[0].fits_inside);
         let res = apply_patch_preview(&mut proj, &prev, &spec).expect("apply interior");
@@ -289,13 +299,18 @@ fn linked_patch_syncs_when_modifying_seams_in_patched_cloth() {
             .iter()
             .filter(|s| s.members.iter().any(|m| m.piece_id == patch_id))
             .collect();
-        assert!(
-            !patch_seams.is_empty(),
-            "[{label}] patch should have seams"
-        );
+        assert!(!patch_seams.is_empty(), "[{label}] patch should have seams");
         for s in patch_seams {
-            let p0 = proj.pieces.iter().find(|p| p.id == s.members[0].piece_id).unwrap();
-            let p1 = proj.pieces.iter().find(|p| p.id == s.members[1].piece_id).unwrap();
+            let p0 = proj
+                .pieces
+                .iter()
+                .find(|p| p.id == s.members[0].piece_id)
+                .unwrap();
+            let p1 = proj
+                .pieces
+                .iter()
+                .find(|p| p.id == s.members[1].piece_id)
+                .unwrap();
             let l0 = get_seam_member_length(p0, &s.members[0]);
             let l1 = get_seam_member_length(p1, &s.members[1]);
             assert!(
@@ -345,7 +360,12 @@ fn linked_patch_syncs_when_modifying_seams_in_patched_cloth() {
 
     // A1. Drag interior corner a1 deeper + wider on Host A -> patch A-half morphs into trapezoid!
     {
-        let pa = proj.pieces.iter().find(|p| p.id == piece_a_id).unwrap().clone();
+        let pa = proj
+            .pieces
+            .iter()
+            .find(|p| p.id == piece_a_id)
+            .unwrap()
+            .clone();
         let pt1 = pa
             .internal_lines
             .iter()
@@ -377,7 +397,12 @@ fn linked_patch_syncs_when_modifying_seams_in_patched_cloth() {
         .unwrap()
         .points[0];
     {
-        let pa = proj.pieces.iter().find(|p| p.id == piece_a_id).unwrap().clone();
+        let pa = proj
+            .pieces
+            .iter()
+            .find(|p| p.id == piece_a_id)
+            .unwrap()
+            .clone();
         let pt0 = pa
             .internal_lines
             .iter()
@@ -426,20 +451,38 @@ fn linked_patch_syncs_when_modifying_seams_in_patched_cloth() {
     // A4. Add curve point on outline_b -> patch piece gains matching non-anchor curve point!
     proj = add_curve_point_on_internal_segment(&proj, &piece_b_id, &outline_b_id, 1, 0.5);
     assert_eq!(
-        proj.pieces.iter().find(|p| p.id == patch_id).unwrap().vertices.len(),
+        proj.pieces
+            .iter()
+            .find(|p| p.id == patch_id)
+            .unwrap()
+            .vertices
+            .len(),
         verts_after_split + 1
     );
     assert_all_patch_seams_matched(&proj, &patch_id, "bridge curve point");
 
     // A5. Switch stitch pattern live (BoxX -> Cross -> PerimeterOnly)
-    assert!(set_linked_patch_stitch(&mut proj, &patch_id, PatchStitchKind::Cross));
+    assert!(set_linked_patch_stitch(
+        &mut proj,
+        &patch_id,
+        PatchStitchKind::Cross
+    ));
     assert_all_patch_seams_matched(&proj, &patch_id, "bridge stitch Cross");
-    assert!(set_linked_patch_stitch(&mut proj, &patch_id, PatchStitchKind::PerimeterOnly));
+    assert!(set_linked_patch_stitch(
+        &mut proj,
+        &patch_id,
+        PatchStitchKind::PerimeterOnly
+    ));
     assert_all_patch_seams_matched(&proj, &patch_id, "bridge stitch PerimeterOnly");
 
     // A6. Reverse sync: scale the patch piece itself -> Host A & Host B stay in sync!
     {
-        let p_snap = proj.pieces.iter().find(|p| p.id == patch_id).unwrap().clone();
+        let p_snap = proj
+            .pieces
+            .iter()
+            .find(|p| p.id == patch_id)
+            .unwrap()
+            .clone();
         let scaled = scale_piece_xy(&p_snap, 1.25, 1.3);
         *proj.pieces.iter_mut().find(|p| p.id == patch_id).unwrap() = scaled;
         proj = propagate_seam_lengths(&proj, &patch_id);
@@ -493,7 +536,12 @@ fn linked_patch_syncs_when_modifying_seams_in_patched_cloth() {
 
     // B1. Drag corner of interior outline on host cloth -> patch reshapes identically!
     {
-        let host = proj2.pieces.iter().find(|p| p.id == "arm_dist_tube").unwrap().clone();
+        let host = proj2
+            .pieces
+            .iter()
+            .find(|p| p.id == "arm_dist_tube")
+            .unwrap()
+            .clone();
         let pt2 = host
             .internal_lines
             .iter()
@@ -501,30 +549,55 @@ fn linked_patch_syncs_when_modifying_seams_in_patched_cloth() {
             .unwrap()
             .points[2];
         let moved = move_internal_line_point(&host, &i_outline_id, 2, pt2.x + 2.5, pt2.y + 1.8);
-        *proj2.pieces.iter_mut().find(|p| p.id == "arm_dist_tube").unwrap() = moved;
+        *proj2
+            .pieces
+            .iter_mut()
+            .find(|p| p.id == "arm_dist_tube")
+            .unwrap() = moved;
         proj2 = propagate_seam_lengths(&proj2, "arm_dist_tube");
     }
     assert_all_patch_seams_matched(&proj2, &ipatch_id, "interior corner drag");
 
     // B2. Translate whole outline + split into pentagon + remove point
     {
-        let host = proj2.pieces.iter().find(|p| p.id == "arm_dist_tube").unwrap().clone();
+        let host = proj2
+            .pieces
+            .iter()
+            .find(|p| p.id == "arm_dist_tube")
+            .unwrap()
+            .clone();
         let moved = translate_internal_line(&host, &i_outline_id, 2.0, -1.0);
-        *proj2.pieces.iter_mut().find(|p| p.id == "arm_dist_tube").unwrap() = moved;
+        *proj2
+            .pieces
+            .iter_mut()
+            .find(|p| p.id == "arm_dist_tube")
+            .unwrap() = moved;
         proj2 = propagate_symmetry(&proj2, "arm_dist_tube");
     }
     assert_all_patch_seams_matched(&proj2, &ipatch_id, "interior translate");
 
     proj2 = split_internal_line_with_remap(&proj2, "arm_dist_tube", &i_outline_id, 0, 0.5);
     assert_eq!(
-        proj2.pieces.iter().find(|p| p.id == ipatch_id).unwrap().vertices.len(),
+        proj2
+            .pieces
+            .iter()
+            .find(|p| p.id == ipatch_id)
+            .unwrap()
+            .vertices
+            .len(),
         5
     );
     assert_all_patch_seams_matched(&proj2, &ipatch_id, "interior split to pentagon");
 
     proj2 = remove_point_from_internal_line(&proj2, "arm_dist_tube", &i_outline_id, 1);
     assert_eq!(
-        proj2.pieces.iter().find(|p| p.id == ipatch_id).unwrap().vertices.len(),
+        proj2
+            .pieces
+            .iter()
+            .find(|p| p.id == ipatch_id)
+            .unwrap()
+            .vertices
+            .len(),
         4
     );
     assert_all_patch_seams_matched(&proj2, &ipatch_id, "interior remove point");

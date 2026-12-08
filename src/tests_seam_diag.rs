@@ -96,8 +96,8 @@ fn analyze_cap_loop(verts: &[usize], pos: &[f64], rest_uv: &[f64]) -> Option<Loo
             mu[k] += p[k];
         }
     }
-    for k in 0..3 {
-        mu[k] /= n as f64;
+    for m in &mut mu {
+        *m /= n as f64;
     }
     let mut cov = [[0.0; 3]; 3];
     for p in &pts {
@@ -109,7 +109,9 @@ fn analyze_cap_loop(verts: &[usize], pos: &[f64], rest_uv: &[f64]) -> Option<Loo
         }
     }
     let (evals, evecs) = jacobi_eigen_3x3(cov);
-    let min_k = (0..3).min_by(|&a, &b| evals[a].total_cmp(&evals[b])).unwrap();
+    let min_k = (0..3)
+        .min_by(|&a, &b| evals[a].total_cmp(&evals[b]))
+        .unwrap();
     let normal = [evecs[0][min_k], evecs[1][min_k], evecs[2][min_k]];
     let other: Vec<usize> = (0..3).filter(|&k| k != min_k).collect();
     let mut ax1 = [evecs[0][other[0]], evecs[1][other[0]], evecs[2][other[0]]];
@@ -188,10 +190,13 @@ fn analyze_cap_loop(verts: &[usize], pos: &[f64], rest_uv: &[f64]) -> Option<Loo
             }
             a.swap(piv, col);
             b.swap(piv, col);
-            for r in col + 1..3 {
-                let f = a[r][col] / a[col][col];
-                for k in col..3 {
-                    a[r][k] -= f * a[col][k];
+            let (top, bot) = a.split_at_mut(col + 1);
+            let piv_row = &top[col];
+            for (r_off, row) in bot.iter_mut().enumerate() {
+                let r = col + 1 + r_off;
+                let f = row[col] / piv_row[col];
+                for (dst, &src) in row[col..3].iter_mut().zip(&piv_row[col..3]) {
+                    *dst -= f * src;
                 }
                 b[r] -= f * b[col];
             }
@@ -279,8 +284,16 @@ fn analyze_cap_loop(verts: &[usize], pos: &[f64], rest_uv: &[f64]) -> Option<Loo
     all_z_modes.sort_by(|a, b| b.1.total_cmp(&a.1));
     all_z_modes.truncate(4);
 
-    let r_at_0_90_cm = if r_090.is_empty() { 0.0 } else { r_090.iter().sum::<f64>() / r_090.len() as f64 * 100.0 };
-    let r_at_45_135_cm = if r_45.is_empty() { 0.0 } else { r_45.iter().sum::<f64>() / r_45.len() as f64 * 100.0 };
+    let r_at_0_90_cm = if r_090.is_empty() {
+        0.0
+    } else {
+        r_090.iter().sum::<f64>() / r_090.len() as f64 * 100.0
+    };
+    let r_at_45_135_cm = if r_45.is_empty() {
+        0.0
+    } else {
+        r_45.iter().sum::<f64>() / r_45.len() as f64 * 100.0
+    };
 
     Some(LoopMetrics {
         n_pts: n,
@@ -298,7 +311,10 @@ fn analyze_cap_loop(verts: &[usize], pos: &[f64], rest_uv: &[f64]) -> Option<Loo
     })
 }
 
-fn find_cap_seam_loops(proj: &InflatableProject, solver: &InflatableSolver) -> Vec<(String, String, Vec<usize>)> {
+fn find_cap_seam_loops(
+    proj: &InflatableProject,
+    solver: &InflatableSolver,
+) -> Vec<(String, String, Vec<usize>)> {
     let mesh = &solver.mesh;
     let cap_pieces: HashSet<usize> = mesh
         .piece_ranges
@@ -354,7 +370,10 @@ fn seam_d3_and_turn(solver: &InflatableSolver, seam_name: &str) -> (f64, f64, f6
     let fp = mesh.vert_piece_idx[pe[0].0];
     let mut verts = vec![pe[0].0];
     for &(a, b) in &pe {
-        if mesh.vert_piece_idx[a] == fp && mesh.vert_piece_idx[b] == fp && *verts.last().unwrap() == a {
+        if mesh.vert_piece_idx[a] == fp
+            && mesh.vert_piece_idx[b] == fp
+            && *verts.last().unwrap() == a
+        {
             verts.push(b);
         }
     }
@@ -395,13 +414,20 @@ fn seam_d3_and_turn(solver: &InflatableSolver, seam_name: &str) -> (f64, f64, f6
         let l1 = dense::norm(v1);
         let l2 = dense::norm(v2);
         if l1 > 1e-12 && l2 > 1e-12 {
-            let ang = (dense::dot(v1, v2) / (l1 * l2)).clamp(-1.0, 1.0).acos().to_degrees();
+            let ang = (dense::dot(v1, v2) / (l1 * l2))
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
             max_turn = max_turn.max(ang);
             sum_turn += ang;
             n_turn += 1;
         }
     }
-    ((d3_sq / cnt.max(1) as f64).sqrt() * 1000.0, sum_turn / n_turn.max(1) as f64, max_turn)
+    (
+        (d3_sq / cnt.max(1) as f64).sqrt() * 1000.0,
+        sum_turn / n_turn.max(1) as f64,
+        max_turn,
+    )
 }
 
 #[test]
@@ -415,7 +441,12 @@ fn cap_circle_sampling_and_smooth_seams_xpbd_and_newton() {
     let init_caps = find_cap_seam_loops(&proj, &init_solver);
     assert!(!init_caps.is_empty());
     for (name, _, verts) in &init_caps {
-        let lm = analyze_cap_loop(verts, &init_solver.mesh.init_positions, &init_solver.mesh.rest_uv).unwrap();
+        let lm = analyze_cap_loop(
+            verts,
+            &init_solver.mesh.init_positions,
+            &init_solver.mesh.rest_uv,
+        )
+        .unwrap();
         assert!(
             lm.r_spread_pct < 0.02,
             "init cap '{name}' should lie on exact analytic circle, got spread={:.3}%",
@@ -426,14 +457,22 @@ fn cap_circle_sampling_and_smooth_seams_xpbd_and_newton() {
     // 2. Newton-IPC equilibrium: cap seam stays smooth and free of high-frequency zig-zag
     let mut nipc = InflatableSolver::new(&proj);
     nipc.set_method(SolverMethod::NewtonIpc);
-    assert!(nipc.newton_ipc_solve(20.0), "Newton-IPC should converge on tube.json res=1.0");
-    let (_, _, free_verts) = find_cap_seam_loops(&proj, &nipc).into_iter().last().unwrap();
+    assert!(
+        nipc.newton_ipc_solve(20.0),
+        "Newton-IPC should converge on tube.json res=1.0"
+    );
+    let (_, _, free_verts) = find_cap_seam_loops(&proj, &nipc)
+        .into_iter()
+        .last()
+        .unwrap();
     let lm_n = analyze_cap_loop(&free_verts, &nipc.positions, &nipc.mesh.rest_uv).unwrap();
     let (d3_n, _, max_turn_n) = seam_d3_and_turn(&nipc, "Seam 3 (2-way)");
     assert!(
         lm_n.r_spread_pct < 2.0 && d3_n < 0.15 && max_turn_n < 15.0,
         "NIPC free cap too wrinkly: spread={:.2}% d3={:.3}mm max_turn={:.1}°",
-        lm_n.r_spread_pct, d3_n, max_turn_n
+        lm_n.r_spread_pct,
+        d3_n,
+        max_turn_n
     );
 
     // 3. XPBD equilibrium (including 10x bending stiffness stress test): zero Nyquist sawtooth
@@ -447,7 +486,10 @@ fn cap_circle_sampling_and_smooth_seams_xpbd_and_newton() {
     assert!(
         lm_x.r_spread_pct < 2.5 && d3_x < 0.20 && max_turn_x < 16.0 && d3_x1 < 0.15,
         "XPBD seams too wrinkly: cap spread={:.2}% d3={:.3}mm max_turn={:.1}°, seam1 d3={:.3}mm",
-        lm_x.r_spread_pct, d3_x, max_turn_x, d3_x1
+        lm_x.r_spread_pct,
+        d3_x,
+        max_turn_x,
+        d3_x1
     );
 
     // 4. Stiff bending (10x) in XPBD must remain unconditionally stable (no strided-bending explosion)
@@ -457,13 +499,19 @@ fn cap_circle_sampling_and_smooth_seams_xpbd_and_newton() {
     for _ in 0..120 {
         xpbd_stiff.step(1.0 / 60.0, 36, 2);
     }
-    let (_, _, free_stiff) = find_cap_seam_loops(&stiff, &xpbd_stiff).into_iter().last().unwrap();
-    let lm_s = analyze_cap_loop(&free_stiff, &xpbd_stiff.positions, &xpbd_stiff.mesh.rest_uv).unwrap();
+    let (_, _, free_stiff) = find_cap_seam_loops(&stiff, &xpbd_stiff)
+        .into_iter()
+        .last()
+        .unwrap();
+    let lm_s =
+        analyze_cap_loop(&free_stiff, &xpbd_stiff.positions, &xpbd_stiff.mesh.rest_uv).unwrap();
     let (d3_s, _, max_turn_s) = seam_d3_and_turn(&xpbd_stiff, "Seam 3 (2-way)");
     assert!(
         lm_s.r_spread_pct < 2.0 && d3_s < 0.15 && max_turn_s < 14.0,
         "XPBD 10x-bending cap unstable: spread={:.2}% d3={:.3}mm max_turn={:.1}°",
-        lm_s.r_spread_pct, d3_s, max_turn_s
+        lm_s.r_spread_pct,
+        d3_s,
+        max_turn_s
     );
 }
 
@@ -473,11 +521,26 @@ fn diag_verify_all_samples_after_fix() {
     let sample_files = [
         ("samples/tube.json", "Seam 3 (2-way)"),
         ("samples/horizontal_cantilever_tube.json", "Tip Cap Seam"),
-        ("samples/lifting_arm_50cm_modelA_22deg.json", "Pocket Walls Hinge Seam"),
-        ("samples/lifting_arm_50cm_modelB_10deg.json", "Proximal Pocket 3-Way Seam"),
-        ("samples/50cm_2-chamber_lifting_arm_with_patch.json", "Tip Cap Seam"),
-        ("samples/lifting_arm_120cm.json", "Proximal Pocket 3-Way Seam"),
-        ("samples/lifting_arm_120cm_modelB_10deg.json", "Proximal Pocket 3-Way Seam"),
+        (
+            "samples/lifting_arm_50cm_modelA_22deg.json",
+            "Pocket Walls Hinge Seam",
+        ),
+        (
+            "samples/lifting_arm_50cm_modelB_10deg.json",
+            "Proximal Pocket 3-Way Seam",
+        ),
+        (
+            "samples/50cm_2-chamber_lifting_arm_with_patch.json",
+            "Tip Cap Seam",
+        ),
+        (
+            "samples/lifting_arm_120cm.json",
+            "Proximal Pocket 3-Way Seam",
+        ),
+        (
+            "samples/lifting_arm_120cm_modelB_10deg.json",
+            "Proximal Pocket 3-Way Seam",
+        ),
     ];
 
     for (f, watch) in sample_files {
@@ -491,20 +554,44 @@ fn diag_verify_all_samples_after_fix() {
         let (d3n, avgn, maxn) = seam_d3_and_turn(&nipc, watch);
         println!(
             "  NIPC ({:.1}s conv={ok} it={} s={:.2} res={:.1e}) | '{watch}' d3={d3n:.3}mm turn={avgn:.1}/{maxn:.1}°",
-            t0.elapsed().as_secs_f64(), nt.iterations, nt.load_factor, nt.residual
+            t0.elapsed().as_secs_f64(),
+            nt.iterations,
+            nt.load_factor,
+            nt.residual
         );
         for (sname, cname, verts) in find_cap_seam_loops(&proj, &nipc) {
-            if sname.contains("Root") || sname == "Seam 2 (2-way)" { continue; }
+            if sname.contains("Root") || sname == "Seam 2 (2-way)" {
+                continue;
+            }
             if let Some(lm) = analyze_cap_loop(&verts, &nipc.positions, &nipc.mesh.rest_uv) {
-                let rm: String = lm.top_r_modes.iter().take(3).map(|(m, a, ph)| format!("m{m}={a:.2}%({ph:+.0}°)")).collect::<Vec<_>>().join(" ");
-                println!("    [NIPC] CAP '{sname}' ({cname}, n={}): R={:.3}cm [{:.3}..{:.3}] spread={:.2}% rms={:.2}% z={:.2}/{:.2}mm | {rm}",
-                    lm.n_pts, lm.r_mean_cm, lm.r_min_cm, lm.r_max_cm, lm.r_spread_pct, lm.r_rms_pct, lm.z_rms_mm, lm.z_max_mm);
+                let rm: String = lm
+                    .top_r_modes
+                    .iter()
+                    .take(3)
+                    .map(|(m, a, ph)| format!("m{m}={a:.2}%({ph:+.0}°)"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                println!(
+                    "    [NIPC] CAP '{sname}' ({cname}, n={}): R={:.3}cm [{:.3}..{:.3}] spread={:.2}% rms={:.2}% z={:.2}/{:.2}mm | {rm}",
+                    lm.n_pts,
+                    lm.r_mean_cm,
+                    lm.r_min_cm,
+                    lm.r_max_cm,
+                    lm.r_spread_pct,
+                    lm.r_rms_pct,
+                    lm.z_rms_mm,
+                    lm.z_max_mm
+                );
             }
         }
 
         let mut xpbd = InflatableSolver::new(&proj);
         let t1 = Instant::now();
-        let max_f = if xpbd.mesh.num_vertices > 5000 { 60 } else { 120 };
+        let max_f = if xpbd.mesh.num_vertices > 5000 {
+            60
+        } else {
+            120
+        };
         for _ in 0..max_f {
             xpbd.step(1.0 / 60.0, 36, 2);
         }
@@ -512,14 +599,33 @@ fn diag_verify_all_samples_after_fix() {
         let (d3x, avgx, maxx) = seam_d3_and_turn(&xpbd, watch);
         println!(
             "  XPBD ({max_f}f in {:.1}s res={:.1e} xsec={}) | '{watch}' d3={d3x:.3}mm turn={avgx:.1}/{maxx:.1}°",
-            t1.elapsed().as_secs_f64(), xt.convergence_residual, xt.intersection_count
+            t1.elapsed().as_secs_f64(),
+            xt.convergence_residual,
+            xt.intersection_count
         );
         for (sname, cname, verts) in find_cap_seam_loops(&proj, &xpbd) {
-            if sname.contains("Root") || sname == "Seam 2 (2-way)" { continue; }
+            if sname.contains("Root") || sname == "Seam 2 (2-way)" {
+                continue;
+            }
             if let Some(lm) = analyze_cap_loop(&verts, &xpbd.positions, &xpbd.mesh.rest_uv) {
-                let rm: String = lm.top_r_modes.iter().take(3).map(|(m, a, ph)| format!("m{m}={a:.2}%({ph:+.0}°)")).collect::<Vec<_>>().join(" ");
-                println!("    [XPBD] CAP '{sname}' ({cname}, n={}): R={:.3}cm [{:.3}..{:.3}] spread={:.2}% rms={:.2}% z={:.2}/{:.2}mm | {rm}",
-                    lm.n_pts, lm.r_mean_cm, lm.r_min_cm, lm.r_max_cm, lm.r_spread_pct, lm.r_rms_pct, lm.z_rms_mm, lm.z_max_mm);
+                let rm: String = lm
+                    .top_r_modes
+                    .iter()
+                    .take(3)
+                    .map(|(m, a, ph)| format!("m{m}={a:.2}%({ph:+.0}°)"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                println!(
+                    "    [XPBD] CAP '{sname}' ({cname}, n={}): R={:.3}cm [{:.3}..{:.3}] spread={:.2}% rms={:.2}% z={:.2}/{:.2}mm | {rm}",
+                    lm.n_pts,
+                    lm.r_mean_cm,
+                    lm.r_min_cm,
+                    lm.r_max_cm,
+                    lm.r_spread_pct,
+                    lm.r_rms_pct,
+                    lm.z_rms_mm,
+                    lm.z_max_mm
+                );
             }
         }
         let _ = std::io::stdout().flush();

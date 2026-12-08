@@ -124,7 +124,10 @@ impl MaterialTable {
                 }
             })
             .collect();
-        let mats: Vec<MatParams> = materials.iter().map(|m| MatParams::from_material(m)).collect();
+        let mats: Vec<MatParams> = materials
+            .iter()
+            .map(|m| MatParams::from_material(m))
+            .collect();
         let mat_of_range = |r: usize| range_mat.get(r).copied().unwrap_or(0) as usize;
 
         let tri_mat: Vec<u32> = mesh
@@ -200,7 +203,11 @@ impl MaterialTable {
         }
         let vert_true_mass = (0..mesh.num_vertices)
             .map(|v| {
-                let gsm = if area[v] > 0.0 { gsm_area[v] / area[v] } else { mats[0].gsm_kg };
+                let gsm = if area[v] > 0.0 {
+                    gsm_area[v] / area[v]
+                } else {
+                    mats[0].gsm_kg
+                };
                 (mesh.vert_area[v].max(1e-5) * gsm).max(1e-6)
             })
             .collect();
@@ -294,7 +301,13 @@ impl MaterialTable {
             })
         };
         for (s_idx, st) in mesh.seam_stitches.iter().enumerate() {
-            if self.stitch_break_n_per_cm.get(s_idx).copied().unwrap_or(1.0) <= 0.0 {
+            if self
+                .stitch_break_n_per_cm
+                .get(s_idx)
+                .copied()
+                .unwrap_or(1.0)
+                <= 0.0
+            {
                 continue; // JoinedFold continuous cloth has zero sewn-seam micro-leakage
             }
             let ra = mesh.vert_piece_idx[st.v_a];
@@ -361,8 +374,9 @@ impl FailureAvgKernel {
         let mut cloth_weights: Vec<f32> = Vec::with_capacity(n_v * 4);
         cloth_offsets.push(0);
 
-        let mut piece_grids: Vec<HashMap<(i32, i32), Vec<usize>>> =
-            (0..mesh.piece_ranges.len()).map(|_| HashMap::new()).collect();
+        let mut piece_grids: Vec<HashMap<(i32, i32), Vec<usize>>> = (0..mesh.piece_ranges.len())
+            .map(|_| HashMap::new())
+            .collect();
         for (p_idx, pr) in mesh.piece_ranges.iter().enumerate() {
             let grid = &mut piece_grids[p_idx];
             for v in pr.vert_start..pr.vert_end {
@@ -493,8 +507,7 @@ impl FailureAvgKernel {
 
     /// Pack CSR `[offsets (n+1), nbrs (nnz), bitcast<u32>(weights) (nnz)]` for GPU upload.
     pub fn pack_cloth_u32(&self) -> Vec<u32> {
-        let mut out =
-            Vec::with_capacity(self.cloth_offsets.len() + self.cloth_nbrs.len() * 2);
+        let mut out = Vec::with_capacity(self.cloth_offsets.len() + self.cloth_nbrs.len() * 2);
         out.extend_from_slice(&self.cloth_offsets);
         out.extend_from_slice(&self.cloth_nbrs);
         out.extend(self.cloth_weights.iter().map(|w| w.to_bits()));
@@ -505,8 +518,7 @@ impl FailureAvgKernel {
     }
 
     pub fn pack_seam_u32(&self) -> Vec<u32> {
-        let mut out =
-            Vec::with_capacity(self.seam_offsets.len() + self.seam_nbrs.len() * 2);
+        let mut out = Vec::with_capacity(self.seam_offsets.len() + self.seam_nbrs.len() * 2);
         out.extend_from_slice(&self.seam_offsets);
         out.extend_from_slice(&self.seam_nbrs);
         out.extend(self.seam_weights.iter().map(|w| w.to_bits()));

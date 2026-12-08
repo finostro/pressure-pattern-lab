@@ -1,7 +1,6 @@
 # Simulation Realism Fixes — Handoff
 
 **Date:** 2026-11-27  
-**Workspace:** `/home/felipe-inostroza/Downloads/inflatacad-rs-source/inflatacad-rs` (git repo with no commits; nothing is tracked)  
 **Reference Docs:**
 - [`docs/SIMULATION_REALISM_REPORT.md`](SIMULATION_REALISM_REPORT.md) — Revision 2, §13 priority order
 - [`docs/SIMULATION_REALISM_REPORT_ANALYSIS.md`](SIMULATION_REALISM_REPORT_ANALYSIS.md) — companion audit of the original report

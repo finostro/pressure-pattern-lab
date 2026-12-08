@@ -707,11 +707,7 @@ pub fn mirror_point_across_axis(pt: Vec2, cfg: SelfSymmetryConfig) -> Vec2 {
 
 /// Returns all distinct symmetry-transformed counterparts of `pt` under `cfg`
 /// (up to 1 for X or Y, up to 3 for XY), excluding `pt` itself and duplicates within `min_dist`.
-pub fn self_symmetry_mirror_points(
-    pt: Vec2,
-    cfg: SelfSymmetryConfig,
-    min_dist: f64,
-) -> Vec<Vec2> {
+pub fn self_symmetry_mirror_points(pt: Vec2, cfg: SelfSymmetryConfig, min_dist: f64) -> Vec<Vec2> {
     let mut raw = Vec::with_capacity(3);
     if let Some(cx) = cfg.x_coord() {
         raw.push(Vec2::new(2.0 * cx - pt.x, pt.y));
@@ -727,7 +723,10 @@ pub fn self_symmetry_mirror_points(
         if cand.dist(pt) <= min_dist {
             continue;
         }
-        if out.iter().any(|existing: &Vec2| existing.dist(cand) <= min_dist) {
+        if out
+            .iter()
+            .any(|existing: &Vec2| existing.dist(cand) <= min_dist)
+        {
             continue;
         }
         out.push(cand);
@@ -1830,9 +1829,7 @@ fn vertices_match_approx(a: &[PatternVertex], b: &[PatternVertex], tol: f64) -> 
         return false;
     }
     a.iter().zip(b.iter()).all(|(va, vb)| {
-        va.is_anchor == vb.is_anchor
-            && (va.x - vb.x).abs() <= tol
-            && (va.y - vb.y).abs() <= tol
+        va.is_anchor == vb.is_anchor && (va.x - vb.x).abs() <= tol && (va.y - vb.y).abs() <= tol
     })
 }
 
@@ -2645,10 +2642,7 @@ pub fn remove_hole_vertex_with_remap(
 
     for &idx in to_remove.iter().rev() {
         let rm_anchor = hole.vertices[idx].is_anchor;
-        let anchor_ord_in_hole = hole.vertices[..idx]
-            .iter()
-            .filter(|v| v.is_anchor)
-            .count();
+        let anchor_ord_in_hole = hole.vertices[..idx].iter().filter(|v| v.is_anchor).count();
         let removed_side_global = hole_first_side + anchor_ord_in_hole;
         hole.vertices.remove(idx);
 
@@ -2704,9 +2698,7 @@ pub fn translate_internal_line(
 pub(crate) fn ensure_internal_point_anchors(line: &mut InternalSewLine) {
     let n = line.points.len();
     if line.point_anchors.len() != n {
-        line.point_anchors = (0..n)
-            .map(|i| is_internal_point_anchor(line, i))
-            .collect();
+        line.point_anchors = (0..n).map(|i| is_internal_point_anchor(line, i)).collect();
     }
 }
 

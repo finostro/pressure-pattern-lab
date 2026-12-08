@@ -63,7 +63,8 @@ fn cad_symmetry_cutout_split_curve_and_json_roundtrip() {
 #[test]
 fn dual_xy_self_symmetry_and_mirror_xy_links() {
     // 1. Dual X+Y self-symmetry on a 40x20 rectangle centered at (20, 10)
-    let mut rect = create_rectangle_piece(Some("r_xy"), "RectXY", 40.0, 20.0, 0.0, 0.0, Some(1), None);
+    let mut rect =
+        create_rectangle_piece(Some("r_xy"), "RectXY", 40.0, 20.0, 0.0, 0.0, Some(1), None);
     rect.self_symmetry = SelfSymmetryConfig::from_axes(Some(20.0), Some(10.0));
     assert_eq!(rect.self_symmetry.unwrap().axis, SelfSymmetryAxis::XY);
     assert_eq!(rect.self_symmetry.unwrap().x_coord(), Some(20.0));
@@ -128,10 +129,26 @@ fn dual_xy_self_symmetry_and_mirror_xy_links() {
     let hid = with_hole.holes.as_ref().unwrap()[0].id.clone();
     let h_moved = move_hole_vertex_with_self_symmetry(&with_hole, &hid, 0, 13.0, 6.0);
     let hverts = &h_moved.holes.as_ref().unwrap()[0].vertices;
-    assert!(hverts.iter().any(|v| (v.x - 13.0).abs() < 1e-6 && (v.y - 6.0).abs() < 1e-6));
-    assert!(hverts.iter().any(|v| (v.x - 27.0).abs() < 1e-6 && (v.y - 6.0).abs() < 1e-6));
-    assert!(hverts.iter().any(|v| (v.x - 13.0).abs() < 1e-6 && (v.y - 14.0).abs() < 1e-6));
-    assert!(hverts.iter().any(|v| (v.x - 27.0).abs() < 1e-6 && (v.y - 14.0).abs() < 1e-6));
+    assert!(
+        hverts
+            .iter()
+            .any(|v| (v.x - 13.0).abs() < 1e-6 && (v.y - 6.0).abs() < 1e-6)
+    );
+    assert!(
+        hverts
+            .iter()
+            .any(|v| (v.x - 27.0).abs() < 1e-6 && (v.y - 6.0).abs() < 1e-6)
+    );
+    assert!(
+        hverts
+            .iter()
+            .any(|v| (v.x - 13.0).abs() < 1e-6 && (v.y - 14.0).abs() < 1e-6)
+    );
+    assert!(
+        hverts
+            .iter()
+            .any(|v| (v.x - 27.0).abs() < 1e-6 && (v.y - 14.0).abs() < 1e-6)
+    );
 
     // 5. Non-uniform scaling updates both X and Y self-symmetry axes
     let scaled = scale_piece_xy(&rect, 2.0, 0.5);
@@ -141,11 +158,15 @@ fn dual_xy_self_symmetry_and_mirror_xy_links() {
     assert!((sym.y_coord().unwrap() - (sb.min_y + sb.max_y) * 0.5).abs() < 1e-6);
 
     // 6. Linked SymmetryMode::MirrorXY copy preserves winding & propagates edits
-    let mut asym = create_rectangle_piece(Some("asym"), "Asym", 20.0, 10.0, 0.0, 0.0, Some(1), None);
+    let mut asym =
+        create_rectangle_piece(Some("asym"), "Asym", 20.0, 10.0, 0.0, 0.0, Some(1), None);
     asym.vertices[1].x = 24.0;
     asym.vertices[1].y = 2.0;
     let copy_xy = create_symmetry_copy(&asym, SymmetryMode::MirrorXY);
-    assert_eq!(copy_xy.symmetry_link.as_ref().unwrap().mode, SymmetryMode::MirrorXY);
+    assert_eq!(
+        copy_xy.symmetry_link.as_ref().unwrap().mode,
+        SymmetryMode::MirrorXY
+    );
     let signed_area = |verts: &[PatternVertex]| -> f64 {
         let mut a = 0.0;
         for i in 0..verts.len() {
@@ -168,7 +189,10 @@ fn dual_xy_self_symmetry_and_mirror_xy_links() {
     // 7. JSON roundtrip (both new XY/MirrorXY and legacy X format)
     let json = serialize_project_json(&link_proj).expect("serialize");
     let parsed = parse_project_json(&json).expect("parse");
-    assert_eq!(parsed.pieces[0].self_symmetry, link_proj.pieces[0].self_symmetry);
+    assert_eq!(
+        parsed.pieces[0].self_symmetry,
+        link_proj.pieces[0].self_symmetry
+    );
     assert_eq!(
         parsed.pieces[1].symmetry_link.as_ref().unwrap().mode,
         SymmetryMode::MirrorXY
@@ -176,17 +200,26 @@ fn dual_xy_self_symmetry_and_mirror_xy_links() {
 
     let legacy_json = include_str!("../samples/bending_tube.json");
     let legacy_parsed = parse_project_json(legacy_json).expect("parse legacy sample");
-    assert!(legacy_parsed
-        .pieces
-        .iter()
-        .any(|p| p.self_symmetry.is_some_and(|s| s.axis == SelfSymmetryAxis::X)));
+    assert!(legacy_parsed.pieces.iter().any(|p| {
+        p.self_symmetry
+            .is_some_and(|s| s.axis == SelfSymmetryAxis::X)
+    }));
 }
 
 #[test]
 fn cutout_hole_equal_symmetry_tracking() {
     // 1. Cut a hole from a cutter piece — automatically linked with SymmetryMode::Equal
     let panel = create_rectangle_piece(Some("panel"), "Panel", 50.0, 40.0, 0.0, 0.0, Some(1), None);
-    let mut cutter = create_rectangle_piece(Some("cutter"), "Cutter", 10.0, 6.0, 20.0, 17.0, Some(2), None);
+    let mut cutter = create_rectangle_piece(
+        Some("cutter"),
+        "Cutter",
+        10.0,
+        6.0,
+        20.0,
+        17.0,
+        Some(2),
+        None,
+    );
     let (panel_with_hole, _) = cut_hole_with_piece(&panel, &cutter).expect("cutout");
     let hole_id = panel_with_hole.holes.as_ref().unwrap()[0].id.clone();
     assert_eq!(
@@ -294,7 +327,8 @@ fn cutout_hole_equal_symmetry_tracking() {
         c.offset_y = 8.0;
         c
     };
-    let (panel_two_holes, _) = cut_hole_with_piece(&proj.pieces[0], &cutter_for_second).expect("second hole");
+    let (panel_two_holes, _) =
+        cut_hole_with_piece(&proj.pieces[0], &cutter_for_second).expect("second hole");
     proj.pieces[0] = panel_two_holes;
     assert_eq!(proj.pieces[0].holes.as_ref().unwrap().len(), 2);
     proj.pieces[0] = scale_hole_xy(&proj.pieces[0], &hole_id, 0.5, 0.5);
@@ -318,10 +352,12 @@ fn cutout_hole_equal_symmetry_tracking() {
     );
     let legacy_knee = include_str!("../samples/knee_v2.json");
     let parsed_knee = parse_project_json(legacy_knee).expect("parse legacy knee_v2");
-    assert!(parsed_knee
-        .pieces
-        .iter()
-        .any(|p| p.holes.as_ref().is_some_and(|hs| !hs.is_empty())));
+    assert!(
+        parsed_knee
+            .pieces
+            .iter()
+            .any(|p| p.holes.as_ref().is_some_and(|hs| !hs.is_empty()))
+    );
 }
 
 #[test]
@@ -401,7 +437,10 @@ fn verify_knee_v3_initial_backtracking_and_zero_step1_tunneling() {
             gn.backtrack_count,
             gn.volumes
                 .iter()
-                .map(|v| (v.chamber_id, format!("{:.2}L@{:.1}kPa", v.volume_liters, v.pressure_kpa)))
+                .map(|v| (
+                    v.chamber_id,
+                    format!("{:.2}L@{:.1}kPa", v.volume_liters, v.pressure_kpa)
+                ))
                 .collect::<Vec<_>>()
         );
 
@@ -409,10 +448,8 @@ fn verify_knee_v3_initial_backtracking_and_zero_step1_tunneling() {
         let mut proj_auto = proj.clone();
         proj_auto.pieces[0].init3d = None;
         let mut gpu_auto = GpuInflatableSolver::new(ctx, &proj_auto);
-        let init_auto_isects = count_non_adjacent_tri_intersections(
-            &gpu_auto.mesh,
-            &gpu_auto.mesh.init_positions,
-        );
+        let init_auto_isects =
+            count_non_adjacent_tri_intersections(&gpu_auto.mesh, &gpu_auto.mesh.init_positions);
         let mut pouch_init_gap = 0.0_f64;
         for st in &gpu_auto.mesh.seam_stitches {
             if st.seam_idx >= 7 {
@@ -439,7 +476,10 @@ fn verify_knee_v3_initial_backtracking_and_zero_step1_tunneling() {
             gauto
                 .volumes
                 .iter()
-                .map(|v| (v.chamber_id, format!("{:.2}L@{:.1}kPa", v.volume_liters, v.pressure_kpa)))
+                .map(|v| (
+                    v.chamber_id,
+                    format!("{:.2}L@{:.1}kPa", v.volume_liters, v.pressure_kpa)
+                ))
                 .collect::<Vec<_>>()
         );
         assert_eq!(
@@ -677,9 +717,9 @@ fn ui_cad_helpers_and_chamber_overlap_measurement() {
                 reverse: true,
             },
         ],
-            fold_hint: SeamFoldHint::Auto,
-            construction: SeamConstruction::Auto,
-});
+        fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
+    });
     let cleaned = remove_internal_sew_line(&proj, "p1", &lid);
     assert!(cleaned.pieces[0].internal_lines.is_empty());
     assert!(cleaned.seams.is_empty());
@@ -851,8 +891,14 @@ fn internal_seams_splits_curves_and_closed_polygons() {
         get_internal_line_segments(&proj.pieces[0].internal_lines[0]).len(),
         2
     );
-    assert!(!is_internal_point_anchor(&proj.pieces[0].internal_lines[0], 1));
-    assert!(is_internal_point_anchor(&proj.pieces[0].internal_lines[0], 2));
+    assert!(!is_internal_point_anchor(
+        &proj.pieces[0].internal_lines[0],
+        1
+    ));
+    assert!(is_internal_point_anchor(
+        &proj.pieces[0].internal_lines[0],
+        2
+    ));
 
     // Remove anchor point 2 -> merges back to 1 segment & remaps seam index down
     proj = remove_point_from_internal_line(&proj, "host", &lid, 2);
@@ -878,7 +924,10 @@ fn internal_seams_splits_curves_and_closed_polygons() {
         Vec::new(),
     );
     assert!((internal_line_length(&host2.internal_lines[0]) - 80.0).abs() < 1e-6);
-    assert_eq!(get_internal_line_segments(&host2.internal_lines[0]).len(), 1);
+    assert_eq!(
+        get_internal_line_segments(&host2.internal_lines[0]).len(),
+        1
+    );
     assert!(get_internal_line_segments(&host2.internal_lines[0])[0].is_full_loop);
 
     let pouch_patch =
@@ -948,7 +997,10 @@ fn internal_seams_splits_curves_and_closed_polygons() {
 
     // SVG & DXF export closes internal polygon cleanly
     let svg = export_project_to_svg(&split_poly);
-    assert!(svg.contains(" Z\""), "SVG must close closed internal polygon path");
+    assert!(
+        svg.contains(" Z\""),
+        "SVG must close closed internal polygon path"
+    );
     let dxf = export_project_to_dxf(&split_poly);
     assert!(dxf.contains("INTERNAL_SEW"));
 
@@ -1052,9 +1104,9 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_top".into(),
             name: "Top Cap Seam".into(),
@@ -1076,9 +1128,9 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_bot".into(),
             name: "Bottom Cap Seam".into(),
@@ -1100,9 +1152,9 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
     ];
 
     let mut mat = fabric_presets()[0].clone();
@@ -1544,9 +1596,9 @@ fn verify_pouch_motor_niiyama_geometry() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s1".into(),
             name: "S1".into(),
@@ -1568,9 +1620,9 @@ fn verify_pouch_motor_niiyama_geometry() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s2".into(),
             name: "S2".into(),
@@ -1592,9 +1644,9 @@ fn verify_pouch_motor_niiyama_geometry() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s3".into(),
             name: "S3".into(),
@@ -1616,9 +1668,9 @@ fn verify_pouch_motor_niiyama_geometry() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
     ];
     let mut mat = fabric_presets()[2].clone();
     mat.tensile_stiffness_n_per_mm = 250.0;
@@ -1914,9 +1966,9 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_lc".into(),
             name: "Lower Close".into(),
@@ -1938,9 +1990,9 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_top".into(),
             name: "Top Seam".into(),
@@ -1962,9 +2014,9 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_bot".into(),
             name: "Bot Seam".into(),
@@ -1986,9 +2038,9 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_mid".into(),
             name: "3-Way Divider Seam".into(),
@@ -2017,9 +2069,9 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
     ];
 
     let mut proj = InflatableProject {
@@ -2272,9 +2324,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_bot".into(),
             name: "Bot".into(),
@@ -2296,9 +2348,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_top".into(),
             name: "Top".into(),
@@ -2320,9 +2372,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         // Sew Patch C2 (sides 0=B, 1=R, 2=T, 3=L) onto the 4 internal lines of Tube
         Seam {
             id: "s_pt".into(),
@@ -2345,9 +2397,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: false,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_pr".into(),
             name: "PR".into(),
@@ -2369,9 +2421,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: false,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_pb".into(),
             name: "PB".into(),
@@ -2393,9 +2445,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_pl".into(),
             name: "PL".into(),
@@ -2417,9 +2469,9 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                     reverse: true,
                 },
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
     ];
 
     let proj = InflatableProject {
@@ -2782,63 +2834,63 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             color: SEAM_COLORS[0].into(),
             lock_length: false,
             members: vec![b_mem("piece_332", 10, false), b_mem("piece_332", 11, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_373".into(),
             name: "Top".into(),
             color: SEAM_COLORS[1].into(),
             lock_length: true,
             members: vec![b_mem("piece_332", 2, false), b_mem("piece_185", 0, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_374".into(),
             name: "Bot".into(),
             color: SEAM_COLORS[2].into(),
             lock_length: true,
             members: vec![b_mem("piece_332", 0, false), b_mem("piece_156", 0, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_375".into(),
             name: "Cyl".into(),
             color: SEAM_COLORS[3].into(),
             lock_length: false,
             members: vec![b_mem("piece_332", 1, false), b_mem("piece_332", 3, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_378".into(),
             name: "H2".into(),
             color: SEAM_COLORS[4].into(),
             lock_length: false,
             members: vec![b_mem("piece_332", 7, false), b_mem("piece_332", 6, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_381".into(),
             name: "H3".into(),
             color: SEAM_COLORS[5].into(),
             lock_length: false,
             members: vec![b_mem("piece_332", 8, false), b_mem("piece_332", 9, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_382".into(),
             name: "H4".into(),
             color: SEAM_COLORS[6].into(),
             lock_length: false,
             members: vec![b_mem("piece_332", 5, false), b_mem("piece_332", 4, true)],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_391".into(),
             name: "PT".into(),
@@ -2848,9 +2900,9 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 i_mem("piece_332", &il_t, false),
                 b_mem("piece_327", 2, false),
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_392".into(),
             name: "PR".into(),
@@ -2860,9 +2912,9 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 i_mem("piece_332", &il_r, false),
                 b_mem("piece_327", 1, false),
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_393".into(),
             name: "PB".into(),
@@ -2872,9 +2924,9 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 i_mem("piece_332", &il_b, false),
                 b_mem("piece_327", 0, true),
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
         Seam {
             id: "s_394".into(),
             name: "PL".into(),
@@ -2884,9 +2936,9 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 b_mem("piece_327", 3, false),
                 i_mem("piece_332", &il_l, true),
             ],
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-},
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        },
     ];
 
     let proj = InflatableProject {
@@ -4347,9 +4399,9 @@ fn verify_2d_seam_allowance_geometry_and_plotter_export() {
                 reverse: true,
             },
         ],
-            fold_hint: SeamFoldHint::Auto,
-            construction: SeamConstruction::Auto,
-});
+        fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
+    });
     set_piece_allowance_sewn_edges_only(&mut proj, 0);
     let cut_sewn = compute_piece_cut_outline(&proj.pieces[0], &proj);
     let b_sewn = get_cut_outline_bounds(&cut_sewn);
@@ -4519,10 +4571,7 @@ fn verify_3d_starting_pose_editing_and_inference() {
     );
 }
 
-fn measure_crease_metrics(
-    mesh: &crate::sim::mesher::SimMesh,
-    pos: &[f64],
-) -> (f64, f64, usize) {
+fn measure_crease_metrics(mesh: &crate::sim::mesher::SimMesh, pos: &[f64]) -> (f64, f64, usize) {
     use std::collections::HashMap;
     // Build interior edge -> (tri0, tri1) map within each piece
     let mut edge_tris: HashMap<(usize, usize), (usize, Option<usize>)> = HashMap::new();
@@ -4546,8 +4595,16 @@ fn measure_crease_metrics(
         let i0 = mesh.triangles[t * 3] * 3;
         let i1 = mesh.triangles[t * 3 + 1] * 3;
         let i2 = mesh.triangles[t * 3 + 2] * 3;
-        let e1 = [pos[i1] - pos[i0], pos[i1 + 1] - pos[i0 + 1], pos[i1 + 2] - pos[i0 + 2]];
-        let e2 = [pos[i2] - pos[i0], pos[i2 + 1] - pos[i0 + 1], pos[i2 + 2] - pos[i0 + 2]];
+        let e1 = [
+            pos[i1] - pos[i0],
+            pos[i1 + 1] - pos[i0 + 1],
+            pos[i1 + 2] - pos[i0 + 2],
+        ];
+        let e2 = [
+            pos[i2] - pos[i0],
+            pos[i2 + 1] - pos[i0 + 1],
+            pos[i2 + 2] - pos[i0 + 2],
+        ];
         let nx = e1[1] * e2[2] - e1[2] * e2[1];
         let ny = e1[2] * e2[0] - e1[0] * e2[2];
         let nz = e1[0] * e2[1] - e1[1] * e2[0];
@@ -4642,46 +4699,109 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
         let len = 52.0;
         let circ = 40.0;
         let r = circ / (2.0 * std::f64::consts::PI);
-        p.pieces.push(create_rectangle_piece(Some("body"), "Body", len, circ, 0.0, 0.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_l"), "Left Cap", r, 24, -15.0, 20.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_r"), "Right Cap", r, 24, 67.0, 20.0, Some(1), None));
+        p.pieces.push(create_rectangle_piece(
+            Some("body"),
+            "Body",
+            len,
+            circ,
+            0.0,
+            0.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_l"),
+            "Left Cap",
+            r,
+            24,
+            -15.0,
+            20.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_r"),
+            "Right Cap",
+            r,
+            24,
+            67.0,
+            20.0,
+            Some(1),
+            None,
+        ));
         // Side 0 (bottom y=0, x: 0->len) sewn to Side 2 (top y=circ, x: len->0)
         p.seams.push(Seam {
             id: "s_wrap".into(),
             name: "Long Seam".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: false,
             color: "#D9532F".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_cap_l".into(),
             name: "Left Cap".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_l".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_l".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#2563EB".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_cap_r".into(),
             name: "Right Cap".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_r".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_r".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#0D9488".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         let ideal_l = std::f64::consts::PI * r * r * len / 1000.0;
         out.push(("2_horizontal_self_close", p, ideal_l));
     }
@@ -4692,12 +4812,40 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
         let half_c = 20.0;
         let height = 50.0;
         let r = (2.0 * half_c) / (2.0 * std::f64::consts::PI);
-        p.pieces.push(create_rectangle_piece(Some("front"), "Front Half", half_c, height, 0.0, 0.0, Some(1), None));
-        p.pieces.push(create_rectangle_piece(Some("back"), "Back Half", half_c, height, 26.0, 0.0, Some(1), None));
-        let mut cap_b = create_circle_piece(Some("cap_b"), "Bottom Cap", r, 24, 13.0, -15.0, Some(1), None);
+        p.pieces.push(create_rectangle_piece(
+            Some("front"),
+            "Front Half",
+            half_c,
+            height,
+            0.0,
+            0.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_rectangle_piece(
+            Some("back"),
+            "Back Half",
+            half_c,
+            height,
+            26.0,
+            0.0,
+            Some(1),
+            None,
+        ));
+        let mut cap_b = create_circle_piece(
+            Some("cap_b"),
+            "Bottom Cap",
+            r,
+            24,
+            13.0,
+            -15.0,
+            Some(1),
+            None,
+        );
         // Make opposite anchor so circle has 2 semicircular sides (side 0 and side 1)
         cap_b.vertices[12].is_anchor = true;
-        let mut cap_t = create_circle_piece(Some("cap_t"), "Top Cap", r, 24, 13.0, 65.0, Some(1), None);
+        let mut cap_t =
+            create_circle_piece(Some("cap_t"), "Top Cap", r, 24, 13.0, 65.0, Some(1), None);
         cap_t.vertices[12].is_anchor = true;
         p.pieces.push(cap_b);
         p.pieces.push(cap_t);
@@ -4707,77 +4855,149 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             id: "s_side1".into(),
             name: "Side Seam 1".into(),
             members: vec![
-                SeamMember { piece_id: "front".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "back".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "front".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "back".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: false,
             color: "#D9532F".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         // Back right (1) <-> Front left (3)
         p.seams.push(Seam {
             id: "s_side2".into(),
             name: "Side Seam 2".into(),
             members: vec![
-                SeamMember { piece_id: "back".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "front".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "back".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "front".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: false,
             color: "#EA580C".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         // Bottom cap halves
         p.seams.push(Seam {
             id: "s_bot_f".into(),
             name: "Bot Front".into(),
             members: vec![
-                SeamMember { piece_id: "front".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_b".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "front".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_b".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#2563EB".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_bot_b".into(),
             name: "Bot Back".into(),
             members: vec![
-                SeamMember { piece_id: "back".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_b".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "back".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_b".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#3B82F6".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         // Top cap halves
         p.seams.push(Seam {
             id: "s_top_f".into(),
             name: "Top Front".into(),
             members: vec![
-                SeamMember { piece_id: "front".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_t".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
+                SeamMember {
+                    piece_id: "front".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_t".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
             ],
             lock_length: true,
             color: "#0D9488".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_top_b".into(),
             name: "Top Back".into(),
             members: vec![
-                SeamMember { piece_id: "back".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_t".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
+                SeamMember {
+                    piece_id: "back".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_t".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
             ],
             lock_length: true,
             color: "#14B8A6".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         let ideal_l = std::f64::consts::PI * r * r * height / 1000.0;
         out.push(("3_two_panel_split_tube", p, ideal_l));
     }
@@ -4799,16 +5019,46 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 None,
             ));
         }
-        p.pieces.push(create_rectangle_piece(Some("bot"), "Bottom Cap", w, w, 0.0, -18.0, Some(1), None));
-        p.pieces.push(create_rectangle_piece(Some("top"), "Top Cap", w, w, 0.0, 56.0, Some(1), None));
+        p.pieces.push(create_rectangle_piece(
+            Some("bot"),
+            "Bottom Cap",
+            w,
+            w,
+            0.0,
+            -18.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_rectangle_piece(
+            Some("top"),
+            "Top Cap",
+            w,
+            w,
+            0.0,
+            56.0,
+            Some(1),
+            None,
+        ));
         for i in 0..4 {
             let nxt = (i + 1) % 4;
             p.seams.push(Seam {
                 id: format!("sw_{i}"),
                 name: format!("Wall Seam {i}"),
                 members: vec![
-                    SeamMember { piece_id: format!("w{i}"), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: format!("w{nxt}"), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: format!("w{i}"),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(1),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: format!("w{nxt}"),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(3),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
                 lock_length: false,
                 color: "#D9532F".into(),
@@ -4819,8 +5069,20 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 id: format!("sb_{i}"),
                 name: format!("Bot {i}"),
                 members: vec![
-                    SeamMember { piece_id: format!("w{i}"), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "bot".into(), kind: SeamMemberKind::Boundary, side_index: Some(i), internal_line_id: None, reverse: false },
+                    SeamMember {
+                        piece_id: format!("w{i}"),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(0),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "bot".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(i),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
                 ],
                 lock_length: false,
                 color: "#2563EB".into(),
@@ -4831,8 +5093,20 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 id: format!("st_{i}"),
                 name: format!("Top {i}"),
                 members: vec![
-                    SeamMember { piece_id: format!("w{i}"), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "top".into(), kind: SeamMemberKind::Boundary, side_index: Some((4 - i) % 4), internal_line_id: None, reverse: false },
+                    SeamMember {
+                        piece_id: format!("w{i}"),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(2),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "top".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some((4 - i) % 4),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
                 ],
                 lock_length: false,
                 color: "#0D9488".into(),
@@ -4851,61 +5125,145 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
         let circ = 40.0;
         let seg_h = 26.0;
         let r = circ / (2.0 * std::f64::consts::PI);
-        p.pieces.push(create_rectangle_piece(Some("seg1"), "Lower Tube", circ, seg_h, 0.0, 0.0, Some(1), None));
-        p.pieces.push(create_rectangle_piece(Some("seg2"), "Upper Tube", circ, seg_h, 0.0, 34.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_b"), "Bottom Cap", r, 24, 20.0, -14.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_t"), "Top Cap", r, 24, 20.0, 74.0, Some(1), None));
+        p.pieces.push(create_rectangle_piece(
+            Some("seg1"),
+            "Lower Tube",
+            circ,
+            seg_h,
+            0.0,
+            0.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_rectangle_piece(
+            Some("seg2"),
+            "Upper Tube",
+            circ,
+            seg_h,
+            0.0,
+            34.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_b"),
+            "Bottom Cap",
+            r,
+            24,
+            20.0,
+            -14.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_t"),
+            "Top Cap",
+            r,
+            24,
+            20.0,
+            74.0,
+            Some(1),
+            None,
+        ));
         for seg in ["seg1", "seg2"] {
             p.seams.push(Seam {
                 id: format!("s_wrap_{seg}"),
                 name: format!("Wrap {seg}"),
                 members: vec![
-                    SeamMember { piece_id: seg.into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: seg.into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: seg.into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(1),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: seg.into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(3),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
                 lock_length: false,
                 color: "#D9532F".into(),
-                            fold_hint: SeamFoldHint::Auto,
-                            construction: SeamConstruction::Auto,
-});
+                fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
+            });
         }
         // Join seg1 top (side 2) <-> seg2 bottom (side 0)
         p.seams.push(Seam {
             id: "s_mid".into(),
             name: "Mid Ring Seam".into(),
             members: vec![
-                SeamMember { piece_id: "seg1".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "seg2".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "seg1".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "seg2".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: false,
             color: "#9333EA".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_bot".into(),
             name: "Bot Cap".into(),
             members: vec![
-                SeamMember { piece_id: "seg1".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_b".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "seg1".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_b".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#2563EB".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_top".into(),
             name: "Top Cap".into(),
             members: vec![
-                SeamMember { piece_id: "seg2".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_t".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "seg2".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_t".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#0D9488".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         let ideal_l = std::f64::consts::PI * r * r * (2.0 * seg_h) / 1000.0;
         out.push(("5_two_segment_inline", p, ideal_l));
     }
@@ -4916,49 +5274,112 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
         let circ = 40.0;
         let r = circ / (2.0 * std::f64::consts::PI);
         // Sinusoidal/slanted miter top edge
-        let mut body = create_rectangle_piece(Some("body"), "Miter Body", circ, 45.0, 0.0, 0.0, Some(1), None);
+        let mut body = create_rectangle_piece(
+            Some("body"),
+            "Miter Body",
+            circ,
+            45.0,
+            0.0,
+            0.0,
+            Some(1),
+            None,
+        );
         // Tilt the top edge (y=45 at left/right, y=55 at center -> ~25 deg miter cut)
         body.vertices[2].y = 38.0;
         body.vertices[3].y = 54.0;
         p.pieces.push(body);
-        p.pieces.push(create_circle_piece(Some("cap_b"), "Bottom Cap", r, 24, 20.0, -14.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_t"), "Top Cap", r * 1.08, 24, 20.0, 68.0, Some(1), None));
+        p.pieces.push(create_circle_piece(
+            Some("cap_b"),
+            "Bottom Cap",
+            r,
+            24,
+            20.0,
+            -14.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_t"),
+            "Top Cap",
+            r * 1.08,
+            24,
+            20.0,
+            68.0,
+            Some(1),
+            None,
+        ));
         p.seams.push(Seam {
             id: "s_wrap".into(),
             name: "Wrap".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: false,
             color: "#D9532F".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_bot".into(),
             name: "Bot".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_b".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_b".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#2563EB".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_top".into(),
             name: "Top".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_t".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_t".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#0D9488".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         let ideal_l = std::f64::consts::PI * r * r * 46.0 / 1000.0;
         out.push(("6_miter_silnylon_45kpa", p, ideal_l));
     }
@@ -4969,45 +5390,108 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
         let circ = 40.0;
         let h = 50.0;
         let r = circ / (2.0 * std::f64::consts::PI);
-        p.pieces.push(create_rectangle_piece(Some("body"), "Body", circ, h, 0.0, 0.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_b"), "Bot Cap", r, 24, 20.0, -14.0, Some(1), None));
-        p.pieces.push(create_circle_piece(Some("cap_t"), "Top Cap", r, 24, 20.0, 64.0, Some(1), None));
+        p.pieces.push(create_rectangle_piece(
+            Some("body"),
+            "Body",
+            circ,
+            h,
+            0.0,
+            0.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_b"),
+            "Bot Cap",
+            r,
+            24,
+            20.0,
+            -14.0,
+            Some(1),
+            None,
+        ));
+        p.pieces.push(create_circle_piece(
+            Some("cap_t"),
+            "Top Cap",
+            r,
+            24,
+            20.0,
+            64.0,
+            Some(1),
+            None,
+        ));
         p.seams.push(Seam {
             id: "s_wrap".into(),
             name: "Wrap".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: false,
             color: "#D9532F".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_bot".into(),
             name: "Bot".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_b".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_b".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#2563EB".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         p.seams.push(Seam {
             id: "s_top".into(),
             name: "Top".into(),
             members: vec![
-                SeamMember { piece_id: "body".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "cap_t".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "body".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(2),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "cap_t".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
             lock_length: true,
             color: "#0D9488".into(),
-                    fold_hint: SeamFoldHint::Auto,
-                    construction: SeamConstruction::Auto,
-});
+            fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
+        });
         let ideal_l = std::f64::consts::PI * r * r * h / 1000.0;
         out.push(("7_mid_sim_shock", p, ideal_l));
     }
@@ -5050,7 +5534,7 @@ fn verify_tube_crumpling_prevention_and_backtracking_cpu_and_gpu() {
             tel.max_cloth_strain_pct, tel.backtrack_count
         );
         assert!(
-            ratio >= 0.95 && ratio <= 1.20,
+            (0.95..=1.20).contains(&ratio),
             "{key}: volume ratio {ratio:.2} out of [0.95, 1.20] (vol={vol:.3}L, ideal={ideal_l:.3}L)"
         );
         assert!(
@@ -5122,7 +5606,7 @@ fn verify_tube_crumpling_prevention_and_backtracking_cpu_and_gpu() {
                 tel.backtrack_count
             );
             assert!(
-                ratio >= 0.95 && ratio <= 1.20,
+                (0.95..=1.20).contains(&ratio),
                 "GPU {key}: volume ratio {ratio:.2} out of [0.95, 1.20]"
             );
             assert!(
@@ -5149,9 +5633,21 @@ fn verify_seam_fold_hint_3d_initialization_angles() {
             let i0 = mesh.triangles[t * 3] * 3;
             let i1 = mesh.triangles[t * 3 + 1] * 3;
             let i2 = mesh.triangles[t * 3 + 2] * 3;
-            let p0 = DVec3::new(mesh.init_positions[i0], mesh.init_positions[i0 + 1], mesh.init_positions[i0 + 2]);
-            let p1 = DVec3::new(mesh.init_positions[i1], mesh.init_positions[i1 + 1], mesh.init_positions[i1 + 2]);
-            let p2 = DVec3::new(mesh.init_positions[i2], mesh.init_positions[i2 + 1], mesh.init_positions[i2 + 2]);
+            let p0 = DVec3::new(
+                mesh.init_positions[i0],
+                mesh.init_positions[i0 + 1],
+                mesh.init_positions[i0 + 2],
+            );
+            let p1 = DVec3::new(
+                mesh.init_positions[i1],
+                mesh.init_positions[i1 + 1],
+                mesh.init_positions[i1 + 2],
+            );
+            let p2 = DVec3::new(
+                mesh.init_positions[i2],
+                mesh.init_positions[i2 + 1],
+                mesh.init_positions[i2 + 2],
+            );
             sum += (p1 - p0).cross(p2 - p0);
         }
         sum.normalize()
@@ -5319,7 +5815,9 @@ fn verify_intersection_detection_and_backtracking_effectiveness() {
     }
     let fast_cnt = pierced.count_mesh_intersections_fast();
     let exact_cnt = count_non_adjacent_tri_intersections(&pierced.mesh, &pierced.positions);
-    println!("[Isect detector sanity] pierced tube: fast_edge_tri={fast_cnt}, exact_tri_tri={exact_cnt}");
+    println!(
+        "[Isect detector sanity] pierced tube: fast_edge_tri={fast_cnt}, exact_tri_tri={exact_cnt}"
+    );
     assert!(
         fast_cnt >= 10,
         "Fast spatial-hash intersection detector must detect wall piercing (got {fast_cnt}, exact={exact_cnt})"
@@ -5481,9 +5979,14 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
     let mut peak_pv_ratio = 1.0_f64;
     for _ in 0..20 {
         s_gas.step(1.0 / 60.0, 24, 2);
-        let t_now = s_gas.chamber_gas.get(&1).map(|g| g.temp_k).unwrap_or(T_AIR_K);
+        let t_now = s_gas
+            .chamber_gas
+            .get(&1)
+            .map(|g| g.temp_k)
+            .unwrap_or(T_AIR_K);
         let tl = s_gas.get_telemetry();
-        let pv_now = (tl.volumes[0].pressure_kpa * 1000.0 + P_ATM_PA) * (tl.volumes[0].volume_liters * 1e-3);
+        let pv_now =
+            (tl.volumes[0].pressure_kpa * 1000.0 + P_ATM_PA) * (tl.volumes[0].volume_liters * 1e-3);
         peak_temp_k = peak_temp_k.max(t_now);
         peak_pv_ratio = peak_pv_ratio.max(pv_now / pv0);
     }
@@ -5491,7 +5994,11 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
     for _ in 0..110 {
         s_gas.step(1.0 / 60.0, 24, 2);
     }
-    let final_temp_k = s_gas.chamber_gas.get(&1).map(|g| g.temp_k).unwrap_or(T_AIR_K);
+    let final_temp_k = s_gas
+        .chamber_gas
+        .get(&1)
+        .map(|g| g.temp_k)
+        .unwrap_or(T_AIR_K);
     let tel_rel = s_gas.get_telemetry();
     let pv_rel = (tel_rel.volumes[0].pressure_kpa * 1000.0 + P_ATM_PA)
         * (tel_rel.volumes[0].volume_liters * 1e-3);
@@ -5575,16 +6082,8 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
         p.sim_settings.floor_enabled = false;
         p.sim_settings.press_plate_enabled = false;
         p.sim_settings.mesh_resolution_cm = 4.0;
-        let mut bot = create_rectangle_piece(
-            Some("p_bot"),
-            "Bottom",
-            24.0,
-            24.0,
-            0.0,
-            0.0,
-            Some(1),
-            None,
-        );
+        let mut bot =
+            create_rectangle_piece(Some("p_bot"), "Bottom", 24.0, 24.0, 0.0, 0.0, Some(1), None);
         bot.is_base = Some(true);
         bot.init3d = Some(Init3DHint::Plane {
             origin_cm: [0.0, 0.0, 0.0],
@@ -5592,16 +6091,8 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
             axis_y: [0.0, 0.0, 1.0],
             flip_normal: false,
         });
-        let mut top = create_rectangle_piece(
-            Some("p_top"),
-            "Top",
-            16.0,
-            16.0,
-            0.0,
-            0.0,
-            Some(1),
-            None,
-        );
+        let mut top =
+            create_rectangle_piece(Some("p_top"), "Top", 16.0, 16.0, 0.0, 0.0, Some(1), None);
         top.init3d = Some(Init3DHint::Plane {
             origin_cm: [4.0, 0.30, 4.0],
             axis_x: [1.0, 0.0, 0.0],
@@ -5845,7 +6336,11 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
         let mut g_peak_t = T_AIR_K;
         for _ in 0..20 {
             g_gas.step_sync(1.0 / 60.0, 24, 2, vis);
-            let t_now = g_gas.chamber_gas.get(&1).map(|g| g.temp_k).unwrap_or(T_AIR_K);
+            let t_now = g_gas
+                .chamber_gas
+                .get(&1)
+                .map(|g| g.temp_k)
+                .unwrap_or(T_AIR_K);
             g_peak_t = g_peak_t.max(t_now);
         }
         let gp_crush = g_gas.get_telemetry().volumes[0].pressure_kpa;
@@ -5886,7 +6381,9 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
             g_dyn_ms / 40.0
         );
         assert!(
-            g_qs_drop.is_finite() && g_dyn_drop.is_finite() && g_qs.get_telemetry().intersection_count == 0,
+            g_qs_drop.is_finite()
+                && g_dyn_drop.is_finite()
+                && g_qs.get_telemetry().intersection_count == 0,
             "GPU live toggle into True-Time Dynamics must remain completely stable and intersection-free"
         );
     }
@@ -5911,14 +6408,30 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     } else if std::env::var("ARM_VARIANT").as_deref() == Ok("unretuned") {
         crate::model::presets::create_lifting_arm_120cm_with_params(22.0, 28.0, 20.0, 52.0)
     } else if std::env::var("ARM_VARIANT").as_deref() == Ok("custom_50cm") {
-        let r = std::env::var("ARM50_RADIUS").ok().and_then(|s| s.parse().ok()).unwrap_or(7.5);
-        let m = std::env::var("ARM50_MITER").ok().and_then(|s| s.parse().ok()).unwrap_or(22.0);
-        let l = std::env::var("ARM50_LENS").ok().and_then(|s| s.parse().ok()).unwrap_or(19.0);
-        let p1 = std::env::var("ARM50_P1").ok().and_then(|s| s.parse().ok()).unwrap_or(24.0);
-        let rp = std::env::var("ARM50_RES_P").ok().and_then(|s| s.parse().ok()).unwrap_or(62.0);
+        let r = std::env::var("ARM50_RADIUS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(7.5);
+        let m = std::env::var("ARM50_MITER")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(22.0);
+        let l = std::env::var("ARM50_LENS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(19.0);
+        let p1 = std::env::var("ARM50_P1")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(24.0);
+        let rp = std::env::var("ARM50_RES_P")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(62.0);
         crate::model::presets::create_lifting_arm_50cm_with_params(r, m, l, p1, rp)
     } else {
-        let raw = std::fs::read_to_string(sample_path).expect("read samples/lifting_arm_120cm.json");
+        let raw =
+            std::fs::read_to_string(sample_path).expect("read samples/lifting_arm_120cm.json");
         parse_project_json(&raw).expect("parse samples/lifting_arm_120cm.json")
     };
     if let Ok(res_str) = std::env::var("ARM_MESH_RES_CM")
@@ -5929,7 +6442,10 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     if std::env::var("ARM_TRUE_TIME").is_ok() {
         proj.sim_settings.true_time_dynamics = true;
     }
-    assert!(!proj.sim_settings.floor_enabled, "1.2m lifting arm must run free-hanging with floor_enabled=false");
+    assert!(
+        !proj.sim_settings.floor_enabled,
+        "1.2m lifting arm must run free-hanging with floor_enabled=false"
+    );
     let substeps: usize = std::env::var("ARM_SUBSTEPS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -5938,10 +6454,22 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(2);
-    let down_f: usize = std::env::var("ARM_DOWN_F").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
-    let inf_f: usize = std::env::var("ARM_INF_F").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
-    let hold_f: usize = std::env::var("ARM_HOLD_F").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
-    let stride: usize = std::env::var("ARM_STRIDE").ok().and_then(|s| s.parse().ok()).unwrap_or(6);
+    let down_f: usize = std::env::var("ARM_DOWN_F")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(180);
+    let inf_f: usize = std::env::var("ARM_INF_F")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(180);
+    let hold_f: usize = std::env::var("ARM_HOLD_F")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(120);
+    let stride: usize = std::env::var("ARM_STRIDE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
     let skip_assert = std::env::var("ARM_SKIP_ASSERT").is_ok();
     let eq_mode = std::env::var("ARM_EQ_MODE").is_ok();
     assert_eq!(proj.chambers.len(), 2);
@@ -5964,7 +6492,10 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         gpu.mesh.num_triangles,
         gpu.mesh.seam_stitches.len(),
     );
-    assert_eq!(init_isects, 0, "1.2m lifting arm must initialize with 0 intersections");
+    assert_eq!(
+        init_isects, 0,
+        "1.2m lifting arm must initialize with 0 intersections"
+    );
 
     let anim_dir = std::env::var("EXPORT_ARM_ANIM_DIR").ok();
     let mut anim_frames: Vec<serde_json::Value> = Vec::new();
@@ -5974,9 +6505,16 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         }
         let tel = gpu.get_telemetry();
         let pos = gpu.readback_positions();
-        let wc = gpu.weight_centroids_3d().first().copied().unwrap_or([0.0; 3]);
+        let wc = gpu
+            .weight_centroids_3d()
+            .first()
+            .copied()
+            .unwrap_or([0.0; 3]);
         // Round to 0.1 mm for compact animation export
-        let pos_mm: Vec<f64> = pos.iter().map(|&v| (v * 10000.0).round() / 10000.0).collect();
+        let pos_mm: Vec<f64> = pos
+            .iter()
+            .map(|&v| (v * 10000.0).round() / 10000.0)
+            .collect();
         anim_frames.push(serde_json::json!({
             "t": (tel.sim_time_s * 1000.0).round() / 1000.0,
             "phase": phase,
@@ -5999,7 +6537,8 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     };
 
     let abort_isects = (gpu.mesh.num_triangles / 15).clamp(150, 1200);
-    let mut lift_hist: std::collections::VecDeque<f64> = std::collections::VecDeque::with_capacity(128);
+    let mut lift_hist: std::collections::VecDeque<f64> =
+        std::collections::VecDeque::with_capacity(128);
     let push_vel = |hist: &mut std::collections::VecDeque<f64>, lift: f64| -> f64 {
         let v = if hist.len() >= 120 {
             (lift - hist.front().copied().unwrap_or(lift)) * 0.5
@@ -6024,13 +6563,25 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         let tel = gpu.get_telemetry();
         vel_d1 = push_vel(&mut lift_hist, tel.weights[0].lift_cm);
         if eq_mode && f % 300 == 0 {
-            println!("    [P1 t={:4.1}s] lift={:+6.2}cm v={:+5.2}cm/s P1={:4.1} P2={:4.1} isect={} bt={}",
-                tel.sim_time_s, tel.weights[0].lift_cm, vel_d1, tel.volumes[0].pressure_kpa, tel.volumes[1].pressure_kpa, tel.intersection_count, tel.backtrack_count);
+            println!(
+                "    [P1 t={:4.1}s] lift={:+6.2}cm v={:+5.2}cm/s P1={:4.1} P2={:4.1} isect={} bt={}",
+                tel.sim_time_s,
+                tel.weights[0].lift_cm,
+                vel_d1,
+                tel.volumes[0].pressure_kpa,
+                tel.volumes[1].pressure_kpa,
+                tel.intersection_count,
+                tel.backtrack_count
+            );
         }
         if f % stride == 0 {
             record_anim("1. Natural Bend DOWN", "VENT", &gpu);
             if !eq_mode {
-                assert!(tel.intersection_count < abort_isects, "Phase 1 early abort at f={f}: intersections={}", tel.intersection_count);
+                assert!(
+                    tel.intersection_count < abort_isects,
+                    "Phase 1 early abort at f={f}: intersections={}",
+                    tel.intersection_count
+                );
             }
         }
         if eq_mode && f >= 360 {
@@ -6050,8 +6601,15 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     let isect_d1 = count_non_adjacent_tri_intersections(&gpu.mesh, &pos_d1);
     let ov_d1 = compute_chamber_overlap_liters_for_positions(&gpu.mesh, &pos_d1);
     let tz_d1 = gpu.weight_centroids_3d()[0][2] * 100.0;
-    println!("  [Phase 1 DOWN1 t={:.1}s] lift={lift_d1:+.2}cm (v={vel_d1:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_d1} ov={ov_d1:.4}L SF={:.2}/{:.2} bt={}",
-        tel_d1.sim_time_s, tel_d1.volumes[0].pressure_kpa, tel_d1.volumes[1].pressure_kpa, tel_d1.cloth_safety_factor, tel_d1.seam_safety_factor, tel_d1.backtrack_count);
+    println!(
+        "  [Phase 1 DOWN1 t={:.1}s] lift={lift_d1:+.2}cm (v={vel_d1:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_d1} ov={ov_d1:.4}L SF={:.2}/{:.2} bt={}",
+        tel_d1.sim_time_s,
+        tel_d1.volumes[0].pressure_kpa,
+        tel_d1.volumes[1].pressure_kpa,
+        tel_d1.cloth_safety_factor,
+        tel_d1.seam_safety_factor,
+        tel_d1.backtrack_count
+    );
 
     // Phase 2: Actuate Valve 2 = Inflate -> lifts 2 kg UP!
     gpu.set_chamber_valve(2, ValveAction::Inflate);
@@ -6062,7 +6620,10 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
             record_anim("2. Valve 2 INFLATE (Lifting 2 kg)", "INFLATE", &gpu);
             let isc = gpu.get_telemetry().intersection_count;
             if !eq_mode {
-                assert!(isc < abort_isects, "Phase 2 early abort at f={f}: intersections={isc}");
+                assert!(
+                    isc < abort_isects,
+                    "Phase 2 early abort at f={f}: intersections={isc}"
+                );
             }
         }
     }
@@ -6078,8 +6639,16 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         let tel = gpu.get_telemetry();
         vel_u1 = push_vel(&mut lift_hist, tel.weights[0].lift_cm);
         if eq_mode && f % 300 == 0 {
-            println!("    [P3 t={:4.1}s] lift={:+6.2}cm v={:+5.2}cm/s P1={:4.1} P2={:4.1} isect={} bt={}",
-                tel.sim_time_s, tel.weights[0].lift_cm, vel_u1, tel.volumes[0].pressure_kpa, tel.volumes[1].pressure_kpa, tel.intersection_count, tel.backtrack_count);
+            println!(
+                "    [P3 t={:4.1}s] lift={:+6.2}cm v={:+5.2}cm/s P1={:4.1} P2={:4.1} isect={} bt={}",
+                tel.sim_time_s,
+                tel.weights[0].lift_cm,
+                vel_u1,
+                tel.volumes[0].pressure_kpa,
+                tel.volumes[1].pressure_kpa,
+                tel.intersection_count,
+                tel.backtrack_count
+            );
         }
         if f % stride == 0 {
             record_anim("3. Valve 2 CLOSED (Holding 2 kg UP)", "CLOSED", &gpu);
@@ -6101,8 +6670,15 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     let isect_u1 = count_non_adjacent_tri_intersections(&gpu.mesh, &pos_u1);
     let ov_u1 = compute_chamber_overlap_liters_for_positions(&gpu.mesh, &pos_u1);
     let tz_u1 = gpu.weight_centroids_3d()[0][2] * 100.0;
-    println!("  [Phase 3 UP1   t={:.1}s] lift={lift_u1:+.2}cm (v={vel_u1:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_u1} ov={ov_u1:.4}L SF={:.2}/{:.2} bt={}",
-        tel_u1.sim_time_s, tel_u1.volumes[0].pressure_kpa, tel_u1.volumes[1].pressure_kpa, tel_u1.cloth_safety_factor, tel_u1.seam_safety_factor, tel_u1.backtrack_count);
+    println!(
+        "  [Phase 3 UP1   t={:.1}s] lift={lift_u1:+.2}cm (v={vel_u1:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_u1} ov={ov_u1:.4}L SF={:.2}/{:.2} bt={}",
+        tel_u1.sim_time_s,
+        tel_u1.volumes[0].pressure_kpa,
+        tel_u1.volumes[1].pressure_kpa,
+        tel_u1.cloth_safety_factor,
+        tel_u1.seam_safety_factor,
+        tel_u1.backtrack_count
+    );
 
     // Phase 4: Valve 2 = Vent -> Lower 2 kg weight BACK DOWN to equilibrium!
     gpu.set_chamber_valve(2, ValveAction::Vent);
@@ -6115,13 +6691,25 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         let tel = gpu.get_telemetry();
         vel_d2 = push_vel(&mut lift_hist, tel.weights[0].lift_cm);
         if eq_mode && f % 300 == 0 {
-            println!("    [P4 t={:4.1}s] lift={:+6.2}cm v={:+5.2}cm/s P1={:4.1} P2={:4.1} isect={} bt={}",
-                tel.sim_time_s, tel.weights[0].lift_cm, vel_d2, tel.volumes[0].pressure_kpa, tel.volumes[1].pressure_kpa, tel.intersection_count, tel.backtrack_count);
+            println!(
+                "    [P4 t={:4.1}s] lift={:+6.2}cm v={:+5.2}cm/s P1={:4.1} P2={:4.1} isect={} bt={}",
+                tel.sim_time_s,
+                tel.weights[0].lift_cm,
+                vel_d2,
+                tel.volumes[0].pressure_kpa,
+                tel.volumes[1].pressure_kpa,
+                tel.intersection_count,
+                tel.backtrack_count
+            );
         }
         if f % stride == 0 {
             record_anim("4. Valve 2 VENT (Lowering 2 kg)", "VENT", &gpu);
             if !eq_mode {
-                assert!(tel.intersection_count < abort_isects, "Phase 4 early abort at f={f}: intersections={}", tel.intersection_count);
+                assert!(
+                    tel.intersection_count < abort_isects,
+                    "Phase 4 early abort at f={f}: intersections={}",
+                    tel.intersection_count
+                );
             }
         }
         if eq_mode && f >= 360 {
@@ -6140,8 +6728,15 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     let lift_d2 = tel_d2.weights[0].lift_cm;
     let isect_d2 = count_non_adjacent_tri_intersections(&gpu.mesh, &pos_d2);
     let ov_d2 = compute_chamber_overlap_liters_for_positions(&gpu.mesh, &pos_d2);
-    println!("  [Phase 4 DOWN2 t={:.1}s] lift={lift_d2:+.2}cm (v={vel_d2:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_d2} ov={ov_d2:.4}L SF={:.2}/{:.2} bt={}",
-        tel_d2.sim_time_s, tel_d2.volumes[0].pressure_kpa, tel_d2.volumes[1].pressure_kpa, tel_d2.cloth_safety_factor, tel_d2.seam_safety_factor, tel_d2.backtrack_count);
+    println!(
+        "  [Phase 4 DOWN2 t={:.1}s] lift={lift_d2:+.2}cm (v={vel_d2:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_d2} ov={ov_d2:.4}L SF={:.2}/{:.2} bt={}",
+        tel_d2.sim_time_s,
+        tel_d2.volumes[0].pressure_kpa,
+        tel_d2.volumes[1].pressure_kpa,
+        tel_d2.cloth_safety_factor,
+        tel_d2.seam_safety_factor,
+        tel_d2.backtrack_count
+    );
 
     // Phase 5-6: Cycle 2 (skipped in single-cycle full-equilibrium mode)
     let (lift_u2, isect_u2, ov_u2, tz_u2, tel_u2) = if eq_mode {
@@ -6153,7 +6748,10 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
             if f % stride == 0 {
                 record_anim("5. Valve 2 INFLATE (Cycle 2 Lift)", "INFLATE", &gpu);
                 let isc = gpu.get_telemetry().intersection_count;
-                assert!(isc < abort_isects, "Phase 5 early abort at f={f}: intersections={isc}");
+                assert!(
+                    isc < abort_isects,
+                    "Phase 5 early abort at f={f}: intersections={isc}"
+                );
             }
         }
         gpu.set_chamber_valve(2, ValveAction::Closed);
@@ -6172,8 +6770,15 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         let isect_u2 = count_non_adjacent_tri_intersections(&gpu.mesh, &pos_u2);
         let ov_u2 = compute_chamber_overlap_liters_for_positions(&gpu.mesh, &pos_u2);
         let tz_u2 = gpu.weight_centroids_3d()[0][2] * 100.0;
-        println!("  [Phase 6 UP2   t={:.1}s] lift={lift_u2:+.2}cm (v={vel_u2:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_u2} ov={ov_u2:.4}L SF={:.2}/{:.2} bt={}",
-            tel_u2.sim_time_s, tel_u2.volumes[0].pressure_kpa, tel_u2.volumes[1].pressure_kpa, tel_u2.cloth_safety_factor, tel_u2.seam_safety_factor, tel_u2.backtrack_count);
+        println!(
+            "  [Phase 6 UP2   t={:.1}s] lift={lift_u2:+.2}cm (v={vel_u2:+.2}cm/s) P1={:.1}kPa P2={:.1}kPa isect={isect_u2} ov={ov_u2:.4}L SF={:.2}/{:.2} bt={}",
+            tel_u2.sim_time_s,
+            tel_u2.volumes[0].pressure_kpa,
+            tel_u2.volumes[1].pressure_kpa,
+            tel_u2.cloth_safety_factor,
+            tel_u2.seam_safety_factor,
+            tel_u2.backtrack_count
+        );
         (lift_u2, isect_u2, ov_u2, tz_u2, tel_u2)
     };
 
@@ -6189,7 +6794,11 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     if let Some(dir) = anim_dir {
         std::fs::create_dir_all(&dir).expect("create anim export dir");
         let tri_piece: Vec<usize> = gpu.mesh.tri_piece_idx.clone();
-        let piece_is_base: Vec<bool> = proj.pieces.iter().map(|p| p.is_base == Some(true)).collect();
+        let piece_is_base: Vec<bool> = proj
+            .pieces
+            .iter()
+            .map(|p| p.is_base == Some(true))
+            .collect();
         let meta = serde_json::json!({
             "mesh_res_cm": gpu.mesh.effective_resolution_cm,
             "num_verts": gpu.mesh.num_vertices,
@@ -6203,33 +6812,64 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
         });
         let out_path = format!("{dir}/lifting_arm_anim_data.json");
         std::fs::write(&out_path, serde_json::to_string(&meta).unwrap()).expect("write anim data");
-        println!("[Anim Export] Wrote {} frames to {out_path}", anim_frames.len());
+        println!(
+            "[Anim Export] Wrote {} frames to {out_path}",
+            anim_frames.len()
+        );
     }
 
     if skip_assert {
         return;
     }
-    assert!(lift_d1 < -3.0, "Chamber 1 must naturally bend DOWN (< -3 cm), got {lift_d1:+.1} cm");
-    assert!(lift_u1 > 5.0, "Chamber 2 must lift 2 kg weight UP past horizontal (> +5 cm), got {lift_u1:+.1} cm");
+    assert!(
+        lift_d1 < -3.0,
+        "Chamber 1 must naturally bend DOWN (< -3 cm), got {lift_d1:+.1} cm"
+    );
+    assert!(
+        lift_u1 > 5.0,
+        "Chamber 2 must lift 2 kg weight UP past horizontal (> +5 cm), got {lift_u1:+.1} cm"
+    );
     assert!(
         lift_u1 - lift_d1 > 10.0,
         "Total vertical lifting stroke must exceed 10 cm, got {:.1} cm",
         lift_u1 - lift_d1
     );
-    assert!(lift_d2 < -3.0, "Venting Valve 2 must lower 2 kg weight back DOWN (< -3 cm), got {lift_d2:+.1} cm");
-    assert!(lift_u2 > 4.0, "Re-inflating Valve 2 must repeatably lift 2 kg UP (> +4 cm), got {lift_u2:+.1} cm");
-    assert!(isect_u1 <= 2 && isect_u2 <= 2, "Lifted arm must have <= 2 grazing intersections (got {isect_u1}, {isect_u2})");
-    assert!(isect_d1 < 25 && isect_d2 < 25, "Vented arm intersections must stay minimal (got {isect_d1}, {isect_d2})");
-    assert!(ov_d1 < 0.03 && ov_u1 < 0.01 && ov_d2 < 0.03 && ov_u2 < 0.01, "Chamber overlap must stay ~0 L");
-    assert!(tz_d1.abs() < 2.5 && tz_u1.abs() < 2.5 && tz_u2.abs() < 2.5, "Actuation must stay planar in Y (|z| < 2.5 cm)");
+    assert!(
+        lift_d2 < -3.0,
+        "Venting Valve 2 must lower 2 kg weight back DOWN (< -3 cm), got {lift_d2:+.1} cm"
+    );
+    assert!(
+        lift_u2 > 4.0,
+        "Re-inflating Valve 2 must repeatably lift 2 kg UP (> +4 cm), got {lift_u2:+.1} cm"
+    );
+    assert!(
+        isect_u1 <= 2 && isect_u2 <= 2,
+        "Lifted arm must have <= 2 grazing intersections (got {isect_u1}, {isect_u2})"
+    );
+    assert!(
+        isect_d1 < 25 && isect_d2 < 25,
+        "Vented arm intersections must stay minimal (got {isect_d1}, {isect_d2})"
+    );
+    assert!(
+        ov_d1 < 0.03 && ov_u1 < 0.01 && ov_d2 < 0.03 && ov_u2 < 0.01,
+        "Chamber overlap must stay ~0 L"
+    );
+    assert!(
+        tz_d1.abs() < 2.5 && tz_u1.abs() < 2.5 && tz_u2.abs() < 2.5,
+        "Actuation must stay planar in Y (|z| < 2.5 cm)"
+    );
 }
 
 #[test]
 fn verify_lifting_arm_model_a_and_b_samples_roundtrip() {
-    let model_a = crate::model::presets::create_lifting_arm_120cm_with_params(22.0, 28.0, 20.0, 52.0);
-    let model_b = crate::model::presets::create_lifting_arm_120cm_with_params(10.0, 34.0, 24.0, 46.0);
-    let model_a50 = crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0);
-    let model_b50 = crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 10.0, 23.0, 20.0, 46.0);
+    let model_a =
+        crate::model::presets::create_lifting_arm_120cm_with_params(22.0, 28.0, 20.0, 52.0);
+    let model_b =
+        crate::model::presets::create_lifting_arm_120cm_with_params(10.0, 34.0, 24.0, 46.0);
+    let model_a50 =
+        crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0);
+    let model_b50 =
+        crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 10.0, 23.0, 20.0, 46.0);
 
     for (path, proj) in [
         ("samples/lifting_arm_120cm.json", &model_a),
@@ -6250,7 +6890,10 @@ fn verify_lifting_arm_model_a_and_b_samples_roundtrip() {
         assert_eq!(parsed.weights.len(), 1);
         let mesh = crate::sim::mesher::build_sim_mesh(&parsed);
         let init_isects = count_non_adjacent_tri_intersections(&mesh, &mesh.init_positions);
-        assert_eq!(init_isects, 0, "{path} must initialize with 0 intersections");
+        assert_eq!(
+            init_isects, 0,
+            "{path} must initialize with 0 intersections"
+        );
     }
 }
 
@@ -6258,6 +6901,7 @@ fn verify_lifting_arm_model_a_and_b_samples_roundtrip() {
 /// (Model A ±22°/28cm and Model B ±10°/34cm):
 /// - Full single-roll 1:1 SVG & DXF (`<= 780 mm` wide, fits both 841 mm A0 & 914 mm 36" rolls)
 /// - 2-sheet ISO A0 1:1 SVGs (`<= 841 x 1189 mm` each, zero piece overlaps)
+///
 /// Run with `EXPORT_PLOT_FILES=1` to write the files into `samples/plotting/`.
 #[test]
 fn verify_lifting_arm_plotting_exports() {
@@ -6274,11 +6918,21 @@ fn verify_lifting_arm_plotting_exports() {
         (idx, get_cut_outline_bounds(&cut))
     }
 
-    fn place_piece(proj: &mut InflatableProject, id: &str, left_cm: f64, bottom_cm: f64) -> (f64, f64, f64, f64) {
+    fn place_piece(
+        proj: &mut InflatableProject,
+        id: &str,
+        left_cm: f64,
+        bottom_cm: f64,
+    ) -> (f64, f64, f64, f64) {
         let (idx, cb) = piece_cut_bounds(proj, id);
         proj.pieces[idx].offset_x = left_cm - cb.min_x;
         proj.pieces[idx].offset_y = bottom_cm - cb.min_y;
-        (left_cm, bottom_cm, left_cm + cb.width, bottom_cm + cb.height)
+        (
+            left_cm,
+            bottom_cm,
+            left_cm + cb.width,
+            bottom_cm + cb.height,
+        )
     }
 
     fn assert_no_overlaps(proj: &InflatableProject, label: &str) {
@@ -6306,7 +6960,16 @@ fn verify_lifting_arm_plotting_exports() {
                 assert!(
                     !(overlap_x && overlap_y),
                     "[{label}] cut outlines overlap between {} ({:.1}..{:.1}, {:.1}..{:.1}) and {} ({:.1}..{:.1}, {:.1}..{:.1})",
-                    a.0, a.1, a.3, a.2, a.4, b.0, b.1, b.3, b.2, b.4
+                    a.0,
+                    a.1,
+                    a.3,
+                    a.2,
+                    a.4,
+                    b.0,
+                    b.1,
+                    b.3,
+                    b.2,
+                    b.4
                 );
             }
         }
@@ -6373,14 +7036,34 @@ fn verify_lifting_arm_plotting_exports() {
             let top_arc: Vec<(f64, f64)> = pwall.vertices[2..].iter().map(|v| (v.x, v.y)).collect();
             let mut oval_verts = Vec::with_capacity(top_arc.len() * 2 + 2);
             // Anchor 0 at (+z_h, 0): side 0 = top arc (+z_h -> -z_h, y>0, CCW, Proximal 3-Way)
-            oval_verts.push(PatternVertex { id: "fw_0".into(), x: z_h, y: 0.0, is_anchor: true });
+            oval_verts.push(PatternVertex {
+                id: "fw_0".into(),
+                x: z_h,
+                y: 0.0,
+                is_anchor: true,
+            });
             for (i, &(x, y)) in top_arc.iter().enumerate() {
-                oval_verts.push(PatternVertex { id: format!("fw_t{i}"), x, y, is_anchor: false });
+                oval_verts.push(PatternVertex {
+                    id: format!("fw_t{i}"),
+                    x,
+                    y,
+                    is_anchor: false,
+                });
             }
             // Anchor 1 at (-z_h, 0): side 1 = bottom mirrored arc (-z_h -> +z_h, y<0, CCW, Distal 3-Way)
-            oval_verts.push(PatternVertex { id: "fw_1".into(), x: -z_h, y: 0.0, is_anchor: true });
+            oval_verts.push(PatternVertex {
+                id: "fw_1".into(),
+                x: -z_h,
+                y: 0.0,
+                is_anchor: true,
+            });
             for (i, &(x, y)) in top_arc.iter().rev().enumerate() {
-                oval_verts.push(PatternVertex { id: format!("fw_b{i}"), x, y: -y, is_anchor: false });
+                oval_verts.push(PatternVertex {
+                    id: format!("fw_b{i}"),
+                    x,
+                    y: -y,
+                    is_anchor: false,
+                });
             }
             proj.pieces.push(PatternPiece {
                 id: "arm_pocket_wall_folded".into(),
@@ -6409,7 +7092,7 @@ fn verify_lifting_arm_plotting_exports() {
                 seam_allowance_cm: None,
                 side_seam_allowance_cm: std::collections::BTreeMap::new(),
                 material_override: None,
-        patch_link: None,
+                patch_link: None,
             });
         }
 
@@ -6444,7 +7127,11 @@ fn verify_lifting_arm_plotting_exports() {
         // C1 elliptical port hole on Proximal Tube (lower flank th=140° = back_arc + 0.30*pocket_arc,
         // keeping >= 1.0 cm clearance above rigid collar and below 3-way miter seam)
         let c1_hole_side_idx = {
-            let prox = proj.pieces.iter_mut().find(|p| p.id == "arm_prox_tube").unwrap();
+            let prox = proj
+                .pieces
+                .iter_mut()
+                .find(|p| p.id == "arm_prox_tube")
+                .unwrap();
             let outer_anchors = prox.vertices.iter().filter(|v| v.is_anchor).count();
             let x_c1 = collar_w * (220.0 / 360.0); // 140° from top (+40° off dead-bottom underside)
             // Find miter y at x_c1 by interpolating nearest top-boundary vertices
@@ -6468,7 +7155,11 @@ fn verify_lifting_arm_plotting_exports() {
 
         // C2 elliptical port hole on Bottom Lifting Bellows Lens (proximal underside belly x=0, y=-0.22*lens_h)
         let c2_hole_side_idx = {
-            let lens = proj.pieces.iter_mut().find(|p| p.id == "arm_bottom_lens").unwrap();
+            let lens = proj
+                .pieces
+                .iter_mut()
+                .find(|p| p.id == "arm_bottom_lens")
+                .unwrap();
             let outer_anchors = lens.vertices.iter().filter(|v| v.is_anchor).count();
             let lb = get_piece_bounds(lens);
             let y_c2 = -lb.height * 0.22;
@@ -6498,8 +7189,18 @@ fn verify_lifting_arm_plotting_exports() {
                     is_anchor: i == 0 || i == h_segs,
                 });
             }
-            verts.push(PatternVertex { id: format!("{id}_tr"), x: c_port, y: top_y, is_anchor: true });
-            verts.push(PatternVertex { id: format!("{id}_tl"), x: 0.0, y: top_y, is_anchor: true });
+            verts.push(PatternVertex {
+                id: format!("{id}_tr"),
+                x: c_port,
+                y: top_y,
+                is_anchor: true,
+            });
+            verts.push(PatternVertex {
+                id: format!("{id}_tl"),
+                x: 0.0,
+                y: top_y,
+                is_anchor: true,
+            });
             PatternPiece {
                 id: id.into(),
                 name: name.into(),
@@ -6520,7 +7221,7 @@ fn verify_lifting_arm_plotting_exports() {
                 seam_allowance_cm: Some(0.8),
                 side_seam_allowance_cm: std::collections::BTreeMap::new(),
                 material_override: None,
-        patch_link: None,
+                patch_link: None,
             }
         };
 
@@ -6565,18 +7266,33 @@ fn verify_lifting_arm_plotting_exports() {
                 seam_allowance_cm: Some(0.0),
                 side_seam_allowance_cm: side_sa,
                 material_override: None,
-        patch_link: None,
+                patch_link: None,
             }
         };
 
-        proj.pieces.push(make_mitered_sleeve("arm_c1_port_sleeve", "C1 Port Sleeve (Ø2cm 35°)", 1));
-        proj.pieces.push(make_mitered_sleeve("arm_c2_port_sleeve", "C2 Port Sleeve (Ø2cm 35°)", 2));
-        proj.pieces.push(make_doubler_patch("arm_c1_doubler", "C1 Port Doubler Patch"));
-        proj.pieces.push(make_doubler_patch("arm_c2_doubler", "C2 Port Doubler Patch"));
+        proj.pieces.push(make_mitered_sleeve(
+            "arm_c1_port_sleeve",
+            "C1 Port Sleeve (Ø2cm 35°)",
+            1,
+        ));
+        proj.pieces.push(make_mitered_sleeve(
+            "arm_c2_port_sleeve",
+            "C2 Port Sleeve (Ø2cm 35°)",
+            2,
+        ));
+        proj.pieces.push(make_doubler_patch(
+            "arm_c1_doubler",
+            "C1 Port Doubler Patch",
+        ));
+        proj.pieces.push(make_doubler_patch(
+            "arm_c2_doubler",
+            "C2 Port Doubler Patch",
+        ));
 
         // --- 4. Remap Seams (remove eliminated collar & pocket-hinge seams, add port seams) ---
-        proj.seams
-            .retain(|s| s.id != "s_collar_long" && s.id != "s_collar_prox" && s.id != "s_pocket_hinge");
+        proj.seams.retain(|s| {
+            s.id != "s_collar_long" && s.id != "s_collar_prox" && s.id != "s_pocket_hinge"
+        });
         for seam in &mut proj.seams {
             for m in &mut seam.members {
                 if m.piece_id == "arm_root_collar" {
@@ -6599,8 +7315,20 @@ fn verify_lifting_arm_plotting_exports() {
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
             members: vec![
-                SeamMember { piece_id: "arm_prox_tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(c1_hole_side_idx), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "arm_c1_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "arm_prox_tube".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(c1_hole_side_idx),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "arm_c1_port_sleeve".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
         });
         proj.seams.push(Seam {
@@ -6611,8 +7339,20 @@ fn verify_lifting_arm_plotting_exports() {
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
             members: vec![
-                SeamMember { piece_id: "arm_c1_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "arm_c1_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "arm_c1_port_sleeve".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "arm_c1_port_sleeve".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
         });
         proj.seams.push(Seam {
@@ -6623,8 +7363,20 @@ fn verify_lifting_arm_plotting_exports() {
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
             members: vec![
-                SeamMember { piece_id: "arm_bottom_lens".into(), kind: SeamMemberKind::Boundary, side_index: Some(c2_hole_side_idx), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "arm_c2_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "arm_bottom_lens".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(c2_hole_side_idx),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "arm_c2_port_sleeve".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(0),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
         });
         proj.seams.push(Seam {
@@ -6635,8 +7387,20 @@ fn verify_lifting_arm_plotting_exports() {
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
             members: vec![
-                SeamMember { piece_id: "arm_c2_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                SeamMember { piece_id: "arm_c2_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                SeamMember {
+                    piece_id: "arm_c2_port_sleeve".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(1),
+                    internal_line_id: None,
+                    reverse: false,
+                },
+                SeamMember {
+                    piece_id: "arm_c2_port_sleeve".into(),
+                    kind: SeamMemberKind::Boundary,
+                    side_index: Some(3),
+                    internal_line_id: None,
+                    reverse: true,
+                },
             ],
         });
 
@@ -6670,7 +7434,9 @@ fn verify_lifting_arm_plotting_exports() {
             for m in &seam.members {
                 if let Some(p) = proj.pieces.iter().find(|pc| pc.id == m.piece_id) {
                     if let Some(si) = m.side_index
-                        && let Some(side) = get_boundary_sides(p).into_iter().find(|s| s.side_index == si)
+                        && let Some(side) = get_boundary_sides(p)
+                            .into_iter()
+                            .find(|s| s.side_index == si)
                     {
                         len_cm = len_cm.max(side.length_cm);
                     }
@@ -6709,8 +7475,14 @@ fn verify_lifting_arm_plotting_exports() {
     let gap = 3.0_f64;
 
     for (sample_path, tag) in [
-        ("samples/lifting_arm_120cm_modelA_22deg.json", "lifting_arm_modelA_22deg"),
-        ("samples/lifting_arm_120cm_modelB_10deg.json", "lifting_arm_modelB_10deg"),
+        (
+            "samples/lifting_arm_120cm_modelA_22deg.json",
+            "lifting_arm_modelA_22deg",
+        ),
+        (
+            "samples/lifting_arm_120cm_modelB_10deg.json",
+            "lifting_arm_modelB_10deg",
+        ),
     ] {
         let raw = std::fs::read_to_string(sample_path).expect("read sample");
         let mut base = parse_project_json(&raw).expect("parse sample");
@@ -6738,11 +7510,17 @@ fn verify_lifting_arm_plotting_exports() {
         assert_no_overlaps(&sheet1, &format!("{tag}_sheet1"));
         let s1_svg = export_project_to_svg(&sheet1);
         let (s1_w, s1_h) = parse_svg_dims_mm(&s1_svg);
-        assert!(s1_w <= 841.0 && s1_h <= 1189.0, "{tag} sheet1 ({s1_w:.1}x{s1_h:.1} mm) exceeds ISO A0");
+        assert!(
+            s1_w <= 841.0 && s1_h <= 1189.0,
+            "{tag} sheet1 ({s1_w:.1}x{s1_h:.1} mm) exceeds ISO A0"
+        );
 
         // --- Sheet 2: Merged Proximal+Sleeve, Bellows Lens, Folded Pocket Wall, 2 End Caps ---
         let mut sheet2 = base.clone();
-        sheet2.name = format!("{} — Sheet 2/2 (A0: Proximal, Bellows, Wall & Caps)", base.name);
+        sheet2.name = format!(
+            "{} — Sheet 2/2 (A0: Proximal, Bellows, Wall & Caps)",
+            base.name
+        );
         sheet2.pieces.retain(|p| !is_sheet1(&p.id));
         // Bottom row: Root Cap + Tip Cap
         let r_rcap = place_piece(&mut sheet2, "arm_root_cap", 0.0, 0.0);
@@ -6750,14 +7528,22 @@ fn verify_lifting_arm_plotting_exports() {
         let row2_y = r_rcap.3.max(r_tcap.3) + gap;
         // Middle row: Bottom Bellows Lens (left) + 1-Piece Folded Pocket Wall (right)
         let r_lens = place_piece(&mut sheet2, "arm_bottom_lens", 0.0, row2_y);
-        let r_wall = place_piece(&mut sheet2, "arm_pocket_wall_folded", r_lens.2 + 3.5, row2_y);
+        let r_wall = place_piece(
+            &mut sheet2,
+            "arm_pocket_wall_folded",
+            r_lens.2 + 3.5,
+            row2_y,
+        );
         let row3_y = r_lens.3.max(r_wall.3) + gap;
         // Top row: Merged Proximal Tube + 14cm Root Sleeve
         let _r_prox = place_piece(&mut sheet2, "arm_prox_tube", 0.0, row3_y);
         assert_no_overlaps(&sheet2, &format!("{tag}_sheet2"));
         let s2_svg = export_project_to_svg(&sheet2);
         let (s2_w, s2_h) = parse_svg_dims_mm(&s2_svg);
-        assert!(s2_w <= 841.0 && s2_h <= 1189.0, "{tag} sheet2 ({s2_w:.1}x{s2_h:.1} mm) exceeds ISO A0");
+        assert!(
+            s2_w <= 841.0 && s2_h <= 1189.0,
+            "{tag} sheet2 ({s2_w:.1}x{s2_h:.1} mm) exceeds ISO A0"
+        );
 
         // --- Full Single-Roll Layout (all 10 pieces, <= 780 mm wide) ---
         let mut full = base.clone();
@@ -6775,7 +7561,10 @@ fn verify_lifting_arm_plotting_exports() {
         let full_svg = export_project_to_svg(&full);
         let full_dxf = export_project_to_dxf(&full);
         let (fw, fh) = parse_svg_dims_mm(&full_svg);
-        assert!(fw <= 841.0, "{tag} roll width ({fw:.1} mm) must fit A0 (841 mm) & 36\" (914 mm) rolls");
+        assert!(
+            fw <= 841.0,
+            "{tag} roll width ({fw:.1} mm) must fit A0 (841 mm) & 36\" (914 mm) rolls"
+        );
 
         println!(
             "[{tag} (Option C, 10 pcs)] Roll: {fw:.1} x {fh:.1} mm | Sheet 1 A0: {s1_w:.1} x {s1_h:.1} mm | Sheet 2 A0: {s2_w:.1} x {s2_h:.1} mm"
@@ -6796,8 +7585,14 @@ fn verify_lifting_arm_plotting_exports() {
 
     // --- 50 cm Scaled Models (all 10 Option C pieces fit on ONE SINGLE ISO A0 sheet <= 841 x 1189 mm!) ---
     for (sample_path, tag) in [
-        ("samples/lifting_arm_50cm_modelA_22deg.json", "lifting_arm_50cm_modelA_22deg"),
-        ("samples/lifting_arm_50cm_modelB_10deg.json", "lifting_arm_50cm_modelB_10deg"),
+        (
+            "samples/lifting_arm_50cm_modelA_22deg.json",
+            "lifting_arm_50cm_modelA_22deg",
+        ),
+        (
+            "samples/lifting_arm_50cm_modelB_10deg.json",
+            "lifting_arm_50cm_modelB_10deg",
+        ),
     ] {
         if !std::path::Path::new(sample_path).exists() {
             continue;
@@ -6871,7 +7666,16 @@ fn verify_angled_port_seam_stress() {
         let l_tube = 26.0_f64;
 
         // Tube piece with elliptical hole centered at (c_tube/2, l_tube/2)
-        let mut tube = create_rectangle_piece(Some("tube"), "Tube", c_tube, l_tube, 0.0, 0.0, Some(1), None);
+        let mut tube = create_rectangle_piece(
+            Some("tube"),
+            "Tube",
+            c_tube,
+            l_tube,
+            0.0,
+            0.0,
+            Some(1),
+            None,
+        );
         let h_segs = 24usize;
         let mut h_verts = Vec::with_capacity(h_segs);
         for i in 0..h_segs {
@@ -6898,7 +7702,16 @@ fn verify_angled_port_seam_stress() {
             wrap_y: false,
         });
 
-        let mut cap_l = create_circle_piece(Some("cap_l"), "Cap L", tube_r_cm, 24, -tube_r_cm - 5.0, 0.0, Some(1), None);
+        let mut cap_l = create_circle_piece(
+            Some("cap_l"),
+            "Cap L",
+            tube_r_cm,
+            24,
+            -tube_r_cm - 5.0,
+            0.0,
+            Some(1),
+            None,
+        );
         cap_l.is_base = Some(true);
         cap_l.init3d = Some(Init3DHint::Plane {
             origin_cm: [0.0, 20.0, 0.0],
@@ -6906,7 +7719,16 @@ fn verify_angled_port_seam_stress() {
             axis_y: [0.0, 0.0, -1.0],
             flip_normal: false,
         });
-        let mut cap_r = create_circle_piece(Some("cap_r"), "Cap R", tube_r_cm, 24, c_tube + tube_r_cm + 5.0, 0.0, Some(1), None);
+        let mut cap_r = create_circle_piece(
+            Some("cap_r"),
+            "Cap R",
+            tube_r_cm,
+            24,
+            c_tube + tube_r_cm + 5.0,
+            0.0,
+            Some(1),
+            None,
+        );
         cap_r.init3d = Some(Init3DHint::Plane {
             origin_cm: [l_tube, 20.0, 0.0],
             axis_x: [0.0, 1.0, 0.0],
@@ -6928,8 +7750,18 @@ fn verify_angled_port_seam_stress() {
                 is_anchor: i == 0 || i == h_segs,
             });
         }
-        s_verts.push(PatternVertex { id: "st_1".into(), x: c_port, y: sl_len + 2.0 * port_r * cot_a, is_anchor: true });
-        s_verts.push(PatternVertex { id: "st_0".into(), x: 0.0, y: sl_len + 2.0 * port_r * cot_a, is_anchor: true });
+        s_verts.push(PatternVertex {
+            id: "st_1".into(),
+            x: c_port,
+            y: sl_len + 2.0 * port_r * cot_a,
+            is_anchor: true,
+        });
+        s_verts.push(PatternVertex {
+            id: "st_0".into(),
+            x: 0.0,
+            y: sl_len + 2.0 * port_r * cot_a,
+            is_anchor: true,
+        });
 
         let sleeve = PatternPiece {
             id: "port_sleeve".into(),
@@ -6951,57 +7783,162 @@ fn verify_angled_port_seam_stress() {
             seam_allowance_cm: None,
             side_seam_allowance_cm: std::collections::BTreeMap::new(),
             material_override: None,
-        patch_link: None,
+            patch_link: None,
         };
-        let port_cap = create_circle_piece(Some("port_cap"), "Port Plug", port_r, 12, c_tube + 16.0, 25.0, Some(1), None);
+        let port_cap = create_circle_piece(
+            Some("port_cap"),
+            "Port Plug",
+            port_r,
+            12,
+            c_tube + 16.0,
+            25.0,
+            Some(1),
+            None,
+        );
 
         let seams = vec![
             Seam {
-                id: "s_tube_long".into(), name: "Tube Long".into(), color: "#2563EB".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                id: "s_tube_long".into(),
+                name: "Tube Long".into(),
+                color: "#2563EB".into(),
+                lock_length: true,
+                fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
                 members: vec![
-                    SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: "tube".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(1),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "tube".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(3),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
             },
             Seam {
-                id: "s_cap_l".into(), name: "Cap L".into(), color: "#2563EB".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                id: "s_cap_l".into(),
+                name: "Cap L".into(),
+                color: "#2563EB".into(),
+                lock_length: true,
+                fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
                 members: vec![
-                    SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "cap_l".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: "tube".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(0),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "cap_l".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(0),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
             },
             Seam {
-                id: "s_cap_r".into(), name: "Cap R".into(), color: "#2563EB".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                id: "s_cap_r".into(),
+                name: "Cap R".into(),
+                color: "#2563EB".into(),
+                lock_length: true,
+                fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
                 members: vec![
-                    SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "cap_r".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: "tube".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(2),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "cap_r".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(0),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
             },
             Seam {
-                id: "s_sleeve_long".into(), name: "Sleeve Long".into(), color: "#EA580C".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                id: "s_sleeve_long".into(),
+                name: "Sleeve Long".into(),
+                color: "#EA580C".into(),
+                lock_length: true,
+                fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
                 members: vec![
-                    SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: "port_sleeve".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(1),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "port_sleeve".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(3),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
             },
             Seam {
-                id: "s_port_cap".into(), name: "Port Plug".into(), color: "#EA580C".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                id: "s_port_cap".into(),
+                name: "Port Plug".into(),
+                color: "#EA580C".into(),
+                lock_length: true,
+                fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
                 members: vec![
-                    SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "port_cap".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: "port_sleeve".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(2),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "port_cap".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(0),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
             },
             Seam {
-                id: "s_port_ring".into(), name: "Port Ring".into(), color: "#DB2777".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                id: "s_port_ring".into(),
+                name: "Port Ring".into(),
+                color: "#DB2777".into(),
+                lock_length: true,
+                fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
                 members: vec![
-                    SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(4), internal_line_id: None, reverse: false },
-                    SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
+                    SeamMember {
+                        piece_id: "tube".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(4),
+                        internal_line_id: None,
+                        reverse: false,
+                    },
+                    SeamMember {
+                        piece_id: "port_sleeve".into(),
+                        kind: SeamMemberKind::Boundary,
+                        side_index: Some(0),
+                        internal_line_id: None,
+                        reverse: true,
+                    },
                 ],
             },
         ];
@@ -7044,7 +7981,11 @@ fn verify_angled_port_seam_stress() {
             let pa = solver.mesh.vert_piece_idx[st.v_a];
             let pb = solver.mesh.vert_piece_idx[st.v_b];
             if (pa == tube_pid && pb == 3) || (pa == 3 && pb == tube_pid) {
-                let t = solver.stitch_tension_n_per_cm.get(si).copied().unwrap_or(0.0);
+                let t = solver
+                    .stitch_tension_n_per_cm
+                    .get(si)
+                    .copied()
+                    .unwrap_or(0.0);
                 port_seam_max = port_seam_max.max(t);
                 port_cloth_max = port_cloth_max
                     .max(solver.vert_tension_n_per_cm[st.v_a])
@@ -7120,7 +8061,10 @@ mod ui_improvement_tests {
             let (s, u, f) = cam.basis();
             for v in [s, u, f] {
                 assert!(v.is_finite(), "non-finite basis vector at pitch={pole}");
-                assert!((v.length() - 1.0).abs() < 1e-5, "non-unit basis at pitch={pole}");
+                assert!(
+                    (v.length() - 1.0).abs() < 1e-5,
+                    "non-unit basis at pitch={pole}"
+                );
             }
             assert!(s.dot(u).abs() < 1e-5);
             assert!(s.dot(f).abs() < 1e-5);
@@ -7148,7 +8092,14 @@ mod ui_improvement_tests {
         let mut edit_ctx = EditCtx::default();
         let mut out = UiOutcome::default();
 
-        assert!(finish_internal_line(&mut ed, &mut proj, &mut sel, false, &mut edit_ctx, &mut out));
+        assert!(finish_internal_line(
+            &mut ed,
+            &mut proj,
+            &mut sel,
+            false,
+            &mut edit_ctx,
+            &mut out
+        ));
         assert!(out.project_changed);
         assert!(out.commit_history);
         assert!(out.rebuild_mesh);
@@ -7177,12 +8128,20 @@ mod ui_improvement_tests {
         solver.update_live_parameters(&proj);
         // Simulate live pressure drift (e.g. compression or valve hold) while setpoint stays 20 kPa.
         solver.effective_pressures_pa.insert(1, 28_000.0);
-        let mass_before = solver.chamber_gas.get(&1).map(|g| g.air_mass_kg).unwrap_or(0.0);
+        let mass_before = solver
+            .chamber_gas
+            .get(&1)
+            .map(|g| g.air_mass_kg)
+            .unwrap_or(0.0);
         assert!(mass_before > 0.0);
 
         // Calling update_live_parameters with unchanged setpoint must NOT reset trapped air mass.
         solver.update_live_parameters(&proj);
-        let mass_after_noop = solver.chamber_gas.get(&1).map(|g| g.air_mass_kg).unwrap_or(0.0);
+        let mass_after_noop = solver
+            .chamber_gas
+            .get(&1)
+            .map(|g| g.air_mass_kg)
+            .unwrap_or(0.0);
         assert!(
             (mass_after_noop - mass_before).abs() < 1e-12,
             "trapped air mass changed on unrelated update: {mass_before} -> {mass_after_noop}"
@@ -7191,7 +8150,11 @@ mod ui_improvement_tests {
         // Explicitly changing the pressure setpoint MUST update trapped air mass.
         proj.chambers[0].pressure_kpa = 45.0;
         solver.update_live_parameters(&proj);
-        let mass_after_setpoint = solver.chamber_gas.get(&1).map(|g| g.air_mass_kg).unwrap_or(0.0);
+        let mass_after_setpoint = solver
+            .chamber_gas
+            .get(&1)
+            .map(|g| g.air_mass_kg)
+            .unwrap_or(0.0);
         assert!(
             mass_after_setpoint > mass_before * 1.1,
             "changing sealed chamber setpoint should update trapped air mass"
@@ -7201,12 +8164,18 @@ mod ui_improvement_tests {
     #[test]
     fn ui_improvement_b8_file_workflow_state_machine() {
         let mut wf = FileWorkflowState::default();
-        assert_eq!(wf.window_title("Knee Actuator"), "Knee Actuator — InflataCAD");
+        assert_eq!(
+            wf.window_title("Knee Actuator"),
+            "Knee Actuator — InflataCAD"
+        );
         assert_eq!(wf.window_title(""), "Untitled — InflataCAD");
 
         wf.mark_dirty();
         assert!(wf.is_dirty);
-        assert_eq!(wf.window_title("Knee Actuator"), "Knee Actuator* — InflataCAD");
+        assert_eq!(
+            wf.window_title("Knee Actuator"),
+            "Knee Actuator* — InflataCAD"
+        );
 
         wf.on_opened(PathBuf::from("/tmp/my_pouch.json"));
         assert!(!wf.is_dirty);
@@ -7222,7 +8191,10 @@ mod ui_improvement_tests {
         wf.on_new_or_preset();
         assert!(wf.current_path.is_none());
         assert!(!wf.is_dirty);
-        assert_eq!(wf.window_title("Simple Pillow"), "Simple Pillow — InflataCAD");
+        assert_eq!(
+            wf.window_title("Simple Pillow"),
+            "Simple Pillow — InflataCAD"
+        );
     }
 
     #[test]
@@ -7258,7 +8230,10 @@ mod ui_improvement_tests {
         assert!((snapped_v.y - 2.63).abs() < 1e-9);
 
         // 3. Bypass disables all snapping.
-        let ctx_bypass = SnapCtx { bypass: true, ..ctx };
+        let ctx_bypass = SnapCtx {
+            bypass: true,
+            ..ctx
+        };
         guides.clear();
         let raw = Vec2::new(1.5, 2.7);
         let (unmodified, btag) = apply_snap_world(raw, &ctx_bypass, &mut guides);
@@ -7271,10 +8246,26 @@ mod ui_improvement_tests {
     fn ui_improvement_l9_validation_and_delete_pieces() {
         let mut proj = create_simple_pillow_preset();
         // Issue 1: piece with inner == outer chamber
-        let p_bad_ch =
-            create_rectangle_piece(Some("p_same_ch"), "SameChamber", 10.0, 10.0, 0.0, 0.0, Some(1), Some(1));
-        let p_long =
-            create_rectangle_piece(Some("p_long"), "LongEdge", 20.0, 10.0, 15.0, 0.0, Some(1), None);
+        let p_bad_ch = create_rectangle_piece(
+            Some("p_same_ch"),
+            "SameChamber",
+            10.0,
+            10.0,
+            0.0,
+            0.0,
+            Some(1),
+            Some(1),
+        );
+        let p_long = create_rectangle_piece(
+            Some("p_long"),
+            "LongEdge",
+            20.0,
+            10.0,
+            15.0,
+            0.0,
+            Some(1),
+            None,
+        );
         proj.pieces = vec![p_bad_ch, p_long];
 
         // Issue 2: unused chamber
@@ -7381,12 +8372,21 @@ mod ui_improvement_tests {
         ];
 
         let issues = validate_project(&proj);
-        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error && i.target == IssueTarget::Piece("p_same_ch".into())));
-        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Warn && i.target == IssueTarget::Chamber(99)));
-        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error && i.target == IssueTarget::Weight("w_missing".into())));
-        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error && i.target == IssueTarget::Seam("s_single".into())));
-        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error && i.target == IssueTarget::Seam("s_missing".into())));
-        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Warn && i.target == IssueTarget::Seam("s_mismatch".into())));
+        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error
+            && i.target == IssueTarget::Piece("p_same_ch".into())));
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.severity == IssueSeverity::Warn && i.target == IssueTarget::Chamber(99))
+        );
+        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error
+            && i.target == IssueTarget::Weight("w_missing".into())));
+        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error
+            && i.target == IssueTarget::Seam("s_single".into())));
+        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error
+            && i.target == IssueTarget::Seam("s_missing".into())));
+        assert!(issues.iter().any(|i| i.severity == IssueSeverity::Warn
+            && i.target == IssueTarget::Seam("s_mismatch".into())));
 
         // Shared delete_pieces removes piece, collapses all 3 seams referencing it, and removes its mounted weight.
         let summary = delete_pieces(&mut proj, &["p_same_ch".to_string()]);
@@ -7408,7 +8408,11 @@ mod ui_improvement_tests {
             for k in 0..=100 {
                 let c = heat_rgb(k as f32 * 0.0099, cmap);
                 let d: f32 = (0..3).map(|i| (c[i] - RIP_RGB[i]).abs()).sum();
-                assert!(d > 0.5, "{cmap:?} colormap too close to RIP color at t={}", k as f32 * 0.0099);
+                assert!(
+                    d > 0.5,
+                    "{cmap:?} colormap too close to RIP color at t={}",
+                    k as f32 * 0.0099
+                );
             }
         }
     }
@@ -7515,7 +8519,10 @@ fn verify_lifting_arm_high_res_and_true_time_mass_scaling() {
         let pos = gpu.readback_positions();
         let tel = gpu.get_telemetry();
         let exact_end = count_non_adjacent_tri_intersections(&gpu.mesh, &pos);
-        assert!(pos.iter().all(|v| v.is_finite()), "50cm 1.0cm arm positions must be finite");
+        assert!(
+            pos.iter().all(|v| v.is_finite()),
+            "50cm 1.0cm arm positions must be finite"
+        );
         assert!(
             max_isect < 80 && exact_end < 30,
             "50cm 1.0cm lifting arm must not collapse with intersections (max={max_isect}, end={exact_end})"
@@ -7677,7 +8684,8 @@ fn verify_cross_seam_bending_star_tjunction_and_small_fixes() {
     );
 
     // 5. Grain angle updates properly under rotate_piece and apply_symmetry_transform(MirrorX).
-    let mut bias_piece = create_rectangle_piece(Some("bp"), "Bias", 10.0, 10.0, 0.0, 0.0, Some(1), None);
+    let mut bias_piece =
+        create_rectangle_piece(Some("bp"), "Bias", 10.0, 10.0, 0.0, 0.0, Some(1), None);
     bias_piece.grain_angle_deg = Some(30.0);
     let rot_p = rotate_piece(&bias_piece, 15.0);
     assert!(
@@ -7813,7 +8821,8 @@ fn verify_validation_mode_disables_stabilization_and_reports_residual() {
     proj.sim_settings.stabilize_base = false;
     // Analytic: D = 13.14 cm, L = 52.35 cm, hoop N = P*R = 13.1 N/cm -> ~1% hoop, ~0.5% axial strain.
     let r0 = 0.0657_f64;
-    let v_analytic_l = std::f64::consts::PI * r0 * r0 * 0.5235 * 1.0094_f64.powi(2) * 1.005 * 1000.0;
+    let l0 = 52.35_f64 / 100.0;
+    let v_analytic_l = std::f64::consts::PI * r0 * r0 * l0 * 1.0094_f64.powi(2) * 1.005 * 1000.0;
 
     let mut bal = InflatableSolver::new(&proj);
     bal.step(1.0 / 60.0, 36, 2);
@@ -7842,9 +8851,16 @@ fn verify_validation_mode_disables_stabilization_and_reports_residual() {
         tv.overall_safety_factor,
         tv.convergence_residual,
         tv.effective_mass_ratio,
-        crate::sim::solver::SimTelemetry { stabilization_flags: flags_seen, ..tv.clone() }.stabilization_reasons()
+        crate::sim::solver::SimTelemetry {
+            stabilization_flags: flags_seen,
+            ..tv.clone()
+        }
+        .stabilization_reasons()
     );
-    assert_eq!(flags_seen & (STAB_STARTUP | STAB_BACKTRACK | STAB_COOLDOWN), 0);
+    assert_eq!(
+        flags_seen & (STAB_STARTUP | STAB_BACKTRACK | STAB_COOLDOWN),
+        0
+    );
     assert!(tv.convergence_residual.is_finite() && tb.convergence_residual.is_finite());
     assert!(
         tv.convergence_residual < tb.convergence_residual,
@@ -7853,7 +8869,10 @@ fn verify_validation_mode_disables_stabilization_and_reports_residual() {
     assert!(tv.effective_mass_ratio > 1.0);
     let err_b = (tb.volumes[0].volume_liters - v_analytic_l).abs();
     let err_v = (tv.volumes[0].volume_liters - v_analytic_l).abs();
-    assert!(err_v <= err_b + 0.02, "Validation must be at least as close to analytic volume");
+    assert!(
+        err_v <= err_b + 0.02,
+        "Validation must be at least as close to analytic volume"
+    );
 }
 
 fn run_warp_coupon(
@@ -7863,8 +8882,16 @@ fn run_warp_coupon(
 ) -> (f64, crate::sim::solver::SimTelemetry, InflatableSolver) {
     let (width_m, len_m, force_n) = (0.12_f64, 0.36_f64, 60.0_f64);
     let mut proj = create_blank_project();
-    let mut strip =
-        create_rectangle_piece(Some("strip"), "Coupon", width_m * 100.0, len_m * 100.0, 0.0, 0.0, None, None);
+    let mut strip = create_rectangle_piece(
+        Some("strip"),
+        "Coupon",
+        width_m * 100.0,
+        len_m * 100.0,
+        0.0,
+        0.0,
+        None,
+        None,
+    );
     strip.grain_angle_deg = Some(grain_deg);
     proj.chambers.clear();
     proj.material.tensile_stiffness_n_per_mm = 100.0;
@@ -7964,11 +8991,18 @@ fn verify_per_piece_material_jcurve_directional_strength_and_bending() {
     assert!((e_lin - 0.005).abs() < 0.0006);
     assert!((e_j - 0.0125).abs() < 0.0012, "J-curve strain {e_j}");
     assert!((e_ov - 0.010).abs() < 0.0012, "override strain {e_ov}");
-    assert!((t_warp_load.cloth_safety_factor - t_lin.cloth_safety_factor).abs() < 0.1 * t_lin.cloth_safety_factor);
+    assert!(
+        (t_warp_load.cloth_safety_factor - t_lin.cloth_safety_factor).abs()
+            < 0.1 * t_lin.cloth_safety_factor
+    );
     assert!(t_weft_load.cloth_safety_factor < 0.35 * t_lin.cloth_safety_factor);
     let area: f64 = s_ov.mesh.tri_rest_area.iter().sum();
     let mass: f64 = s_ov.true_mass.iter().sum();
-    assert!((mass - area * 0.5).abs() < 0.05 * area * 0.5, "override gsm mass {mass} vs {}", area * 0.5);
+    assert!(
+        (mass - area * 0.5).abs() < 0.05 * area * 0.5,
+        "override gsm mass {mass} vs {}",
+        area * 0.5
+    );
 
     // Directional bending: hinges along weft bend warp yarns (B_warp), hinges along warp bend weft.
     let mut proj = create_blank_project();
@@ -8011,7 +9045,11 @@ fn verify_gpu_vs_cpu_per_piece_material_and_jcurve_parity() {
     body.toe_stiffness_ratio = Some(0.3);
     body.weft_break_strength_n_per_cm = Some(body.cloth_break_strength_n_per_cm * 0.4);
     body.weft_bending_factor = Some(body.bending_factor * 0.5);
-    let rect = proj.pieces.iter_mut().find(|p| p.name == "Rectangle").expect("rectangle");
+    let rect = proj
+        .pieces
+        .iter_mut()
+        .find(|p| p.name == "Rectangle")
+        .expect("rectangle");
     rect.material_override = Some(body);
 
     let vis = RenderVisualParams::default();
@@ -8040,8 +9078,14 @@ fn verify_gpu_vs_cpu_per_piece_material_and_jcurve_parity() {
         g1.max_cloth_strain_pct
     );
     let rel = |a: f64, b: f64| (a - b).abs() / b.abs().max(1e-6);
-    assert!(c1.volumes[0].volume_liters > c0.volumes[0].volume_liters * 1.01, "soft J-curved body must inflate more");
-    assert!(c1.cloth_safety_factor < c0.cloth_safety_factor, "weak weft must lower cloth SF");
+    assert!(
+        c1.volumes[0].volume_liters > c0.volumes[0].volume_liters * 1.01,
+        "soft J-curved body must inflate more"
+    );
+    assert!(
+        c1.cloth_safety_factor < c0.cloth_safety_factor,
+        "weak weft must lower cloth SF"
+    );
     assert!(rel(g1.volumes[0].volume_liters, c1.volumes[0].volume_liters) < 0.03);
     assert!(rel(g1.cloth_safety_factor, c1.cloth_safety_factor) < 0.2);
     assert!(rel(g0.cloth_safety_factor, c0.cloth_safety_factor) < 0.2);
@@ -8144,8 +9188,18 @@ fn verify_mesh_independent_failure_metric_cpu_and_gpu() {
         );
         assert!(rel(tg.max_cloth_tension_n_per_cm, tc.max_cloth_tension_n_per_cm) < 0.12);
         assert!(rel(tg.max_seam_tension_n_per_cm, tc.max_seam_tension_n_per_cm) < 0.12);
-        assert!(rel(tg.peak_nodal_cloth_tension_n_per_cm, tc.peak_nodal_cloth_tension_n_per_cm) < 0.18);
-        assert!(rel(tg.peak_nodal_seam_tension_n_per_cm, tc.peak_nodal_seam_tension_n_per_cm) < 0.18);
+        assert!(
+            rel(
+                tg.peak_nodal_cloth_tension_n_per_cm,
+                tc.peak_nodal_cloth_tension_n_per_cm
+            ) < 0.18
+        );
+        assert!(
+            rel(
+                tg.peak_nodal_seam_tension_n_per_cm,
+                tc.peak_nodal_seam_tension_n_per_cm
+            ) < 0.18
+        );
     }
 }
 
@@ -8275,7 +9329,8 @@ fn verify_thermodynamics_vent_ordering_and_vacuum_cpu_and_gpu() {
     );
 
     // 2. Vent ordering (hose -> valve) vs fill ordering (valve -> hose) in choked/semi-choked regime
-    let q_vh = coupled_valve_hose_flow_at_temp_kg_s(400_000.0, P_ATM_PA, 0.003, 0.004, 3.0, T_AIR_K);
+    let q_vh =
+        coupled_valve_hose_flow_at_temp_kg_s(400_000.0, P_ATM_PA, 0.003, 0.004, 3.0, T_AIR_K);
     let q_hv = coupled_hose_valve_vent_flow_kg_s(400_000.0, P_ATM_PA, 0.003, 0.004, 3.0, T_AIR_K);
     println!(
         "[Item 10 flow order] valve->hose={:.3}g/s vs hose->valve(vent)={:.3}g/s",
@@ -8471,7 +9526,9 @@ fn verify_thermodynamics_vent_ordering_and_vacuum_cpu_and_gpu() {
 
 #[test]
 fn verify_pneumatic_system_reservoir_valve_lag_and_regulator_cpu_and_gpu() {
-    use crate::sim::pneumatics::{ChamberGasState, ReservoirState, ValveAction, air_mass_from_pv, step_chamber_gas_substeps};
+    use crate::sim::pneumatics::{
+        ChamberGasState, ReservoirState, ValveAction, air_mass_from_pv, step_chamber_gas_substeps,
+    };
     use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
 
     // 1. Unit check: solenoid valve spool response lag (120 ms vs instant 0 ms)
@@ -8743,7 +9800,12 @@ fn verify_contact_thickness_substep_friction_and_air_buoyancy_cpu_and_gpu() {
             heavy_gpu.step_sync(1.0 / 60.0, 24, 2, vis);
         }
         let pos_heavy = heavy_gpu.readback_positions();
-        let mean_y_heavy: f64 = pos_heavy.chunks_exact(3).map(|p| p[1]).sum::<f64>()
+        let mean_y_heavy: f64 = pos_heavy
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| p[1])
+            .sum::<f64>()
             / (heavy_gpu.mesh.num_vertices as f64);
 
         let mut light_proj = base_balloon.clone();
@@ -8754,7 +9816,12 @@ fn verify_contact_thickness_substep_friction_and_air_buoyancy_cpu_and_gpu() {
             light_gpu.step_sync(1.0 / 60.0, 24, 2, vis);
         }
         let pos_light = light_gpu.readback_positions();
-        let mean_y_light: f64 = pos_light.chunks_exact(3).map(|p| p[1]).sum::<f64>()
+        let mean_y_light: f64 = pos_light
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| p[1])
+            .sum::<f64>()
             / (light_gpu.mesh.num_vertices as f64);
         println!(
             "[Item 12 buoyancy GPU] mean_y: 1kPa={:.4}m vs 20kPa(heavier air)={:.4}m (diff={:+.2}mm)",
@@ -8790,7 +9857,10 @@ fn verify_fabrication_auto_join_and_merge_50cm_model_b() {
     //    and open multi-piece seams to TopStitched.
     for s in &proj.seams {
         let resolved = resolve_seam_construction(&proj, s);
-        if matches!(s.id.as_str(), "s_collar_long" | "s_prox_long" | "s_dist_long") {
+        if matches!(
+            s.id.as_str(),
+            "s_collar_long" | "s_prox_long" | "s_dist_long"
+        ) {
             assert_eq!(
                 resolved,
                 SeamConstruction::Reversed,
@@ -8815,7 +9885,11 @@ fn verify_fabrication_auto_join_and_merge_50cm_model_b() {
         vec!["s_collar_prox".to_string(), "s_pocket_hinge".to_string()],
         "Expected exactly s_collar_prox and s_pocket_hinge to be flat-joinable, got {detected:?}"
     );
-    let top_hinge_idx = proj.seams.iter().position(|s| s.id == "s_top_hinge").unwrap();
+    let top_hinge_idx = proj
+        .seams
+        .iter()
+        .position(|s| s.id == "s_top_hinge")
+        .unwrap();
     assert!(
         check_seam_joinability(&proj, top_hinge_idx).is_err(),
         "Curved 3D miter hinge must not be flat-joinable"
@@ -8828,8 +9902,16 @@ fn verify_fabrication_auto_join_and_merge_50cm_model_b() {
     }
     let fab = build_fabrication_project(&proj);
     assert_eq!(fab.joined_count, 2);
-    assert!(fab.warnings.is_empty(), "Unexpected join warnings: {:?}", fab.warnings);
-    assert_eq!(fab.project.pieces.len(), 6, "8 pieces minus 2 joins = 6 cut pieces");
+    assert!(
+        fab.warnings.is_empty(),
+        "Unexpected join warnings: {:?}",
+        fab.warnings
+    );
+    assert_eq!(
+        fab.project.pieces.len(),
+        6,
+        "8 pieces minus 2 joins = 6 cut pieces"
+    );
     assert_eq!(
         fab.project.seams.len(),
         7,
@@ -8901,15 +9983,34 @@ fn verify_fabrication_auto_join_and_merge_50cm_model_b() {
     // 4. SVG & DXF export directly from the unjoined project automatically merges JoinedFold seams
     //    and clearly distinguishes [TS] Top-Stitched, [REV] Reversed, and FOLD_LINES.
     let svg = export_project_to_svg(&proj);
-    assert_eq!(svg.matches("id=\"cut_").count(), 6, "SVG must have 6 merged outer cut paths");
-    assert!(svg.contains("<g id=\"FOLD_LINES\""), "SVG must include FOLD_LINES layer");
-    assert!(svg.contains("id=\"fold_"), "SVG must emit fold reference path(s)");
-    assert!(svg.contains("[REV]"), "SVG must label Reversed (no top-stitch) seams");
+    assert_eq!(
+        svg.matches("id=\"cut_").count(),
+        6,
+        "SVG must have 6 merged outer cut paths"
+    );
+    assert!(
+        svg.contains("<g id=\"FOLD_LINES\""),
+        "SVG must include FOLD_LINES layer"
+    );
+    assert!(
+        svg.contains("id=\"fold_"),
+        "SVG must emit fold reference path(s)"
+    );
+    assert!(
+        svg.contains("[REV]"),
+        "SVG must label Reversed (no top-stitch) seams"
+    );
     assert!(svg.contains("[TS]"), "SVG must label Top-Stitched seams");
-    assert!(svg.contains("Seam Key:"), "SVG must include seam construction legend");
+    assert!(
+        svg.contains("Seam Key:"),
+        "SVG must include seam construction legend"
+    );
 
     let dxf = export_project_to_dxf(&proj);
-    assert!(dxf.contains("FOLD_LINES"), "DXF must include FOLD_LINES layer");
+    assert!(
+        dxf.contains("FOLD_LINES"),
+        "DXF must include FOLD_LINES layer"
+    );
     assert!(dxf.contains("[REV]"), "DXF must tag Reversed seams");
     assert!(dxf.contains("[TS]"), "DXF must tag Top-Stitched seams");
 }
@@ -8946,7 +10047,10 @@ fn verify_seam_construction_affects_simulation_strength_and_leak() {
     let mesh_rev = build_sim_mesh(&proj_rev);
     let mt_rev = MaterialTable::build(&proj_rev, &mesh_rev);
     let leak_rev = mt_rev.chamber_leak_diam_m(&proj_rev, &mesh_rev, 1);
-    assert!(leak_rev > 0.0, "Sewn seams with seam_leak_mm2_per_m must produce positive leak");
+    assert!(
+        leak_rev > 0.0,
+        "Sewn seams with seam_leak_mm2_per_m must produce positive leak"
+    );
 
     let mesh_fold = build_sim_mesh(&proj_fold);
     let mt_fold = MaterialTable::build(&proj_fold, &mesh_fold);

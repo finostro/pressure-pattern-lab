@@ -283,15 +283,22 @@ pub fn paint_clamped_pill(
     let pad = EguiVec2::new(8.0, 4.0);
     let size = galley.size() + pad * 2.0;
     let margin = 6.0;
-    let min_x = anchor
-        .x
-        .clamp(canvas_rect.min.x + margin, (canvas_rect.max.x - size.x - margin).max(canvas_rect.min.x + margin));
-    let min_y = anchor
-        .y
-        .clamp(canvas_rect.min.y + margin, (canvas_rect.max.y - size.y - margin).max(canvas_rect.min.y + margin));
+    let min_x = anchor.x.clamp(
+        canvas_rect.min.x + margin,
+        (canvas_rect.max.x - size.x - margin).max(canvas_rect.min.x + margin),
+    );
+    let min_y = anchor.y.clamp(
+        canvas_rect.min.y + margin,
+        (canvas_rect.max.y - size.y - margin).max(canvas_rect.min.y + margin),
+    );
     let pill = Rect::from_min_size(Pos2::new(min_x, min_y), size);
     painter.rect_filled(pill, 4.0, bg_color);
-    painter.rect_stroke(pill, 4.0, Stroke::new(1.0, border_color), egui::StrokeKind::Middle);
+    painter.rect_stroke(
+        pill,
+        4.0,
+        Stroke::new(1.0, border_color),
+        egui::StrokeKind::Middle,
+    );
     painter.galley(pill.min + pad, galley, text_color);
     pill
 }

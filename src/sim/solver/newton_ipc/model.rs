@@ -193,7 +193,9 @@ impl Model {
         let edg: f64 = self
             .edges
             .par_iter()
-            .map(|el| elements::edge_spring(p3(x, el.n[0]), p3(x, el.n[1]), el.rest, el.k, false, false).0)
+            .map(|el| {
+                elements::edge_spring(p3(x, el.n[0]), p3(x, el.n[1]), el.rest, el.k, false, false).0
+            })
             .sum();
         let bend: f64 = self
             .hinges
@@ -208,7 +210,8 @@ impl Model {
             e += Self::chamber_energy(ld, i, self.chamber_volume(ch, x, ld.centers[i]));
         }
         for n in 0..self.n_mesh_nodes {
-            e += (self.node_mass[n] * ld.gravity + self.node_wload[n] * ld.wload_scale) * x[n * 3 + 1];
+            e += (self.node_mass[n] * ld.gravity + self.node_wload[n] * ld.wload_scale)
+                * x[n * 3 + 1];
         }
         e += self.plane_energy(x, ld);
         if let Some(prims) = &self.prims
@@ -225,12 +228,25 @@ impl Model {
 
     /// Gradient and lower-triangle Hessian blocks of one element, with pattern slots resolved, so
     /// the hash lookups run in the parallel element loop and only the adds are serial.
-    fn local<const N: usize>(&self, nodes: &[u32], g: &[f64; N], h: Option<&[[f64; N]; N]>, scale: f64, pat: &BlockPattern) -> Local {
+    fn local<const N: usize>(
+        &self,
+        nodes: &[u32],
+        g: &[f64; N],
+        h: Option<&[[f64; N]; N]>,
+        scale: f64,
+        pat: &BlockPattern,
+    ) -> Local {
         let k = nodes.len();
-        let mut l = Local { nodes: [0; 4], k, g: [0.0; 12], blocks: [(0, [[0.0; 3]; 3]); 10], nb: 0 };
+        let mut l = Local {
+            nodes: [0; 4],
+            k,
+            g: [0.0; 12],
+            blocks: [(0, [[0.0; 3]; 3]); 10],
+            nb: 0,
+        };
         l.nodes[..k].copy_from_slice(nodes);
-        for i in 0..N {
-            l.g[i] = g[i] * scale;
+        for (dst, &src) in l.g[..N].iter_mut().zip(g.iter()) {
+            *dst = src * scale;
         }
         let Some(h) = h else { return l };
         for a in 0..k {
@@ -243,7 +259,9 @@ impl Model {
                 if fb < 0 || fa < fb {
                     continue;
                 }
-                let (slot, _) = pat.slot(fa as u32, fb as u32).expect("block missing from pattern");
+                let (slot, _) = pat
+                    .slot(fa as u32, fb as u32)
+                    .expect("block missing from pattern");
                 let mut m = [[0.0; 3]; 3];
                 for r in 0..3 {
                     for c in 0..3 {
@@ -318,7 +336,9 @@ impl Model {
 
     /// Mesh nodes within `d̂` of the plate.
     pub fn plate_active(&self, x: &[f64], ld: &Loads) -> Vec<u32> {
-        let Some(pn) = self.plate else { return Vec::new() };
+        let Some(pn) = self.plate else {
+            return Vec::new();
+        };
         let yp = x[pn as usize * 3 + 1];
         (0..self.n_mesh_nodes as u32)
             .filter(|&n| {
@@ -347,11 +367,19 @@ impl Model {
             .par_iter()
             .map(|t| {
                 let p = [p3(x, t.n[0]), p3(x, t.n[1]), p3(x, t.n[2])];
-                let (ee, gg, hh) = elements::membrane(&p, &t.wt, &self.mats[t.mat as usize], want_h, project);
+                let (ee, gg, hh) =
+                    elements::membrane(&p, &t.wt, &self.mats[t.mat as usize], want_h, project);
                 (ee, self.local(&t.n, &gg, want_h.then_some(&hh), 1.0, pat))
             })
             .chain(self.edges.par_iter().map(|el| {
-                let (ee, gg, hh) = elements::edge_spring(p3(x, el.n[0]), p3(x, el.n[1]), el.rest, el.k, want_h, project);
+                let (ee, gg, hh) = elements::edge_spring(
+                    p3(x, el.n[0]),
+                    p3(x, el.n[1]),
+                    el.rest,
+                    el.k,
+                    want_h,
+                    project,
+                );
                 (ee, self.local(&el.n, &gg, want_h.then_some(&hh), 1.0, pat))
             }))
             .chain(self.hinges.par_iter().map(|h| {
@@ -385,8 +413,9 @@ impl Model {
                 .map(|t| {
                     let pts = [p3(x, t[0]), p3(x, t[1]), p3(x, t[2])];
                     let (_, gv) = elements::tet_volume(c, &pts);
-                    let hv = (want_h && coef != 0.0)
-                        .then(|| elements::tet_volume_hess(c, &pts, coef, project && ld.project_pressure));
+                    let hv = (want_h && coef != 0.0).then(|| {
+                        elements::tet_volume_hess(c, &pts, coef, project && ld.project_pressure)
+                    });
                     let gs = gv.map(|v| v * coef);
                     (gv, self.local(t, &gs, hv.as_ref(), 1.0, pat))
                 })
@@ -441,7 +470,11 @@ impl Model {
         let plane_h = |d: f64| {
             let (b, b1, b2) = contact::barrier(d * d, ld.sh);
             let h = ld.kappa * (b2 * 4.0 * d * d + 2.0 * b1);
-            (ld.kappa * b, ld.kappa * b1 * 2.0 * d, if project { h.max(0.0) } else { h })
+            (
+                ld.kappa * b,
+                ld.kappa * b1 * 2.0 * d,
+                if project { h.max(0.0) } else { h },
+            )
         };
         if let Some(f) = ld.floor {
             for n in 0..self.n_mesh_nodes {
@@ -480,8 +513,18 @@ impl Model {
             let loc: Vec<_> = pairs
                 .par_iter()
                 .filter_map(|&pr| {
-                    contact::pair_eval(prims, x, pr, ld.sh, project)
-                        .map(|(b, gb, hb)| (b, self.local(&prims.pair_nodes(pr), &gb, want_h.then_some(&hb), ld.kappa, pat)))
+                    contact::pair_eval(prims, x, pr, ld.sh, project).map(|(b, gb, hb)| {
+                        (
+                            b,
+                            self.local(
+                                &prims.pair_nodes(pr),
+                                &gb,
+                                want_h.then_some(&hb),
+                                ld.kappa,
+                                pat,
+                            ),
+                        )
+                    })
                 })
                 .collect();
             for (b, l) in &loc {
@@ -490,7 +533,13 @@ impl Model {
             }
         }
 
-        Assembly { e, g, blocks, rank1, volumes }
+        Assembly {
+            e,
+            g,
+            blocks,
+            rank1,
+            volumes,
+        }
     }
 
     /// Largest step fraction keeping every node strictly above the floor and below the plate.

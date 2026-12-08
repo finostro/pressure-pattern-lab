@@ -20,8 +20,12 @@ use crate::model::types::{
     SeamMemberKind, Vec2,
 };
 use crate::ui::colormap::parse_hex_color32;
-use crate::ui::editor2d::actions::{commit_pending_seam, delete_handle, delete_selected_pieces, finish_internal_line};
-use crate::ui::editor2d::canvas::{CanvasCtx, ZOOM_MAX, ZOOM_MIN, paint_grid, screen_to_world, world_to_screen};
+use crate::ui::editor2d::actions::{
+    commit_pending_seam, delete_handle, delete_selected_pieces, finish_internal_line,
+};
+use crate::ui::editor2d::canvas::{
+    CanvasCtx, ZOOM_MAX, ZOOM_MIN, paint_grid, screen_to_world, world_to_screen,
+};
 use crate::ui::editor2d::hit_test::{FrameHits, compute_frame_hits};
 use crate::ui::editor2d::paint::paint_scene;
 use crate::ui::editor2d::snap::{SnapGuide, paint_snap_guides};
@@ -128,7 +132,8 @@ impl Editor2DCache {
             self.boundary_sides.clear();
             self.cut_outlines.clear();
             for p in &project.pieces {
-                self.boundary_sides.insert(p.id.clone(), get_boundary_sides(p));
+                self.boundary_sides
+                    .insert(p.id.clone(), get_boundary_sides(p));
                 if project.show_seam_allowance {
                     self.cut_outlines
                         .insert(p.id.clone(), compute_piece_cut_outline(p, project));
@@ -154,7 +159,8 @@ impl Editor2DCache {
                         SeamMemberKind::Boundary => {
                             let key = (m.piece_id.clone(), m.side_index.unwrap_or(0));
                             self.side_seam_color.insert(key.clone(), col);
-                            self.side_seam_construction.insert(key.clone(), resolved_constr);
+                            self.side_seam_construction
+                                .insert(key.clone(), resolved_constr);
                             if is_hl {
                                 self.hl_boundary.insert(key, m.reverse);
                             }
@@ -377,8 +383,13 @@ pub fn render_pattern_editor_2d(
         None
     };
     if response.hovered() {
-        let (scroll_x, scroll_y, pinch) =
-            ui.input(|i| (i.smooth_scroll_delta.x, i.smooth_scroll_delta.y, i.zoom_delta()));
+        let (scroll_x, scroll_y, pinch) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta.x,
+                i.smooth_scroll_delta.y,
+                i.zoom_delta(),
+            )
+        });
         if scroll_x.abs() > 0.1 {
             state.pan.x += scroll_x;
         }
@@ -426,10 +437,13 @@ pub fn render_pattern_editor_2d(
                 && let Some(last) = state.pending_sew_members.last_mut()
             {
                 last.reverse = !last.reverse;
-                out.set_status(StatusMsg::info("Flipped stitch direction of last queued edge."));
+                out.set_status(StatusMsg::info(
+                    "Flipped stitch direction of last queued edge.",
+                ));
             }
         } else if state.tool == EditorTool::ReinforcementPatch {
-            let rot_step = if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::R)) {
+            let rot_step = if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::R))
+            {
                 Some(45.0)
             } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::R)) {
                 Some(15.0)

@@ -34,18 +34,42 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+O", "Open project (*.json)"),
     ("Ctrl+S / Ctrl+Shift+S", "Save / Save As"),
     ("Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"),
-    ("Ctrl+1 / 2 / 3", "Switch Workspace (Pattern / Simulate / Split)"),
+    (
+        "Ctrl+1 / 2 / 3",
+        "Switch Workspace (Pattern / Simulate / Split)",
+    ),
     ("Space", "Play / Pause simulation"),
-    ("1 – 7 (in 2D view)", "Select / Split / Curve / Sew Line / Sew / Weight / Patch"),
-    ("Shift (in 2D view)", "Bypass snap · Shift+Click/Drag multi-select"),
-    ("Ctrl (2D resize / 3D gizmo)", "2D Free aspect resize · 3D Gizmo snap (0.5 cm / 15°)"),
+    (
+        "1 – 7 (in 2D view)",
+        "Select / Split / Curve / Sew Line / Sew / Weight / Patch",
+    ),
+    (
+        "Shift (in 2D view)",
+        "Bypass snap · Shift+Click/Drag multi-select",
+    ),
+    (
+        "Ctrl (2D resize / 3D gizmo)",
+        "2D Free aspect resize · 3D Gizmo snap (0.5 cm / 15°)",
+    ),
     ("F", "2D Sew: Flip edge direction · 3D: Frame selection/all"),
     ("Home / Ctrl+0", "2D: Fit all pieces · 3D: Isometric view"),
     ("O (in 3D view)", "Toggle Perspective / Orthographic"),
-    ("Q / A (in 3D or Sim)", "Hold to Inflate / Vent active chamber"),
-    ("[ / ] (in 3D or Sim)", "Cycle active chamber for keyboard valves"),
-    ("Delete / Backspace", "Delete hovered vertex or selected piece(s)"),
-    ("Esc", "1st press: Cancel pending/drag · 2nd press: Select tool"),
+    (
+        "Q / A (in 3D or Sim)",
+        "Hold to Inflate / Vent active chamber",
+    ),
+    (
+        "[ / ] (in 3D or Sim)",
+        "Cycle active chamber for keyboard valves",
+    ),
+    (
+        "Delete / Backspace",
+        "Delete hovered vertex or selected piece(s)",
+    ),
+    (
+        "Esc",
+        "1st press: Cancel pending/drag · 2nd press: Select tool",
+    ),
     ("F1", "Toggle Keyboard Shortcuts help"),
 ];
 
@@ -641,15 +665,21 @@ impl InflataCadApp {
             self.save_as_dialog();
             return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::S))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::S))
+        }) {
             self.save_current_or_as();
             return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::O))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::O))
+        }) {
             self.request_action(PendingAction::OpenDialog, ctx);
             return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::N))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::N))
+        }) {
             self.request_action(PendingAction::New, ctx);
             return;
         }
@@ -658,15 +688,21 @@ impl InflataCadApp {
             return;
         }
         // Workspace presets: Ctrl+1 / Ctrl+2 / Ctrl+3 (L3)
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num1))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num1))
+        }) {
             self.set_workspace(Workspace::Pattern);
             return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num2))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num2))
+        }) {
             self.set_workspace(Workspace::Simulate);
             return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num3))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num3))
+        }) {
             self.set_workspace(Workspace::Split);
             return;
         }
@@ -703,7 +739,8 @@ impl InflataCadApp {
                 self.pending_action = None;
             } else if self.editor2d.cancel_pending(&mut self.project) {
                 self.bump_revision();
-                self.status_log.push(StatusMsg::info("Cancelled active operation."));
+                self.status_log
+                    .push(StatusMsg::info("Cancelled active operation."));
             } else if self.editor2d.tool != EditorTool::Select {
                 self.editor2d.reset_tool();
             } else {
@@ -781,7 +818,10 @@ impl InflataCadApp {
         let cid = self.project.chambers[idx].id;
         let (q_down, a_down) = ctx.input(|i| {
             let no_mod = !i.modifiers.command && !i.modifiers.ctrl && !i.modifiers.alt;
-            (no_mod && i.key_down(egui::Key::Q), no_mod && i.key_down(egui::Key::A))
+            (
+                no_mod && i.key_down(egui::Key::Q),
+                no_mod && i.key_down(egui::Key::A),
+            )
         });
         if q_down {
             Some((cid, ValveAction::Inflate))
@@ -1161,18 +1201,13 @@ impl InflataCadApp {
                 .selected_text(self.prefs.solver_method.label())
                 .width(84.0)
                 .show_ui(ui, |ui| {
-                    for m in SolverMethod::ALL {
-                        let lbl = if m.is_available() {
-                            m.label().to_string()
-                        } else {
-                            format!("{} (not implemented)", m.label())
-                        };
-                        ui.selectable_value(&mut self.prefs.solver_method, m, lbl)
+                    for m in SolverMethod::ALL.into_iter().filter(|m| m.is_available()) {
+                        ui.selectable_value(&mut self.prefs.solver_method, m, m.label())
                             .on_hover_text(m.detail_label());
                     }
                 })
                 .response
-                .on_hover_text("Solver method. VBD and Newton-IPC run on the CPU.\nSwitching restarts the simulation.");
+                .on_hover_text("Solver method. Newton-IPC runs on the CPU.\nSwitching restarts the simulation.");
             if self.prefs.solver_method != prev_m {
                 let m = self.prefs.solver_method;
                 self.rebuild_solver(false);
@@ -1384,8 +1419,11 @@ impl InflataCadApp {
                                             self.highlighted_seam_id = Some(sid.clone());
                                         }
                                         IssueTarget::Chamber(cid) => {
-                                            if let Some(pos) =
-                                                self.project.chambers.iter().position(|c| c.id == *cid)
+                                            if let Some(pos) = self
+                                                .project
+                                                .chambers
+                                                .iter()
+                                                .position(|c| c.id == *cid)
                                             {
                                                 self.inspector.active_valve_chamber_idx = pos;
                                             }
@@ -1417,7 +1455,9 @@ impl InflataCadApp {
                             .spacing([16.0, 6.0])
                             .show(ui, |ui| {
                                 for &(keys, desc) in SHORTCUTS {
-                                    ui.label(RichText::new(keys).monospace().strong().color(pal.accent));
+                                    ui.label(
+                                        RichText::new(keys).monospace().strong().color(pal.accent),
+                                    );
                                     ui.label(desc);
                                     ui.end_row();
                                 }
@@ -1435,7 +1475,12 @@ impl InflataCadApp {
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label(RichText::new("InflataCAD").strong().size(18.0).color(pal.accent));
+                    ui.label(
+                        RichText::new(format!("InflataCAD v{}", env!("CARGO_PKG_VERSION")))
+                            .strong()
+                            .size(18.0)
+                            .color(pal.accent),
+                    );
                     ui.label("2D Pattern CAD & 3D Pneumatic Woven-Cloth Physics Simulator");
                     ui.add_space(4.0);
                     ui.label(
@@ -1445,6 +1490,15 @@ impl InflataCadApp {
                         ))
                         .small()
                         .color(pal.text_muted),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "Licensed under GNU AGPL v3.0 or later (AGPL-3.0-or-later).\n\
+                             This program comes with ABSOLUTELY NO WARRANTY; see LICENSE for details.",
+                        )
+                        .small()
+                        .color(pal.text_weak),
                     );
                 });
             self.about_window_open = open;
@@ -1624,37 +1678,37 @@ impl eframe::App for InflataCadApp {
                         self.last_hovered = HoveredRegion::SimPanel;
                     }
                 }
-                let central = egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let hl_idx = self
-                            .highlighted_seam_id
-                            .as_deref()
-                            .and_then(|sid| self.project.seams.iter().position(|s| s.id == sid));
-                        let source = match &self.solver {
-                            ActiveSolver::Gpu(g) => ViewportSolverRef::Gpu(g),
-                            ActiveSolver::Cpu(c) => ViewportSolverRef::Cpu(c),
-                        };
-                        let vp = render_viewport_3d(
-                            ui,
-                            &mut self.viewport_cache,
-                            self.mesh_gen,
-                            source,
-                            &mut self.project,
-                            &mut self.selection,
-                            &mut self.camera,
-                            &mut self.prefs.color_mode,
-                            &mut self.prefs.colormap,
-                            &mut self.prefs.show_wireframe,
-                            &mut self.prefs.show_seams,
-                            &mut self.prefs.xray_mode,
-                            &self.hidden_piece_ids,
-                            &self.hidden_chamber_ids,
-                            hl_idx,
-                            &telemetry,
-                        );
-                        frame_outcome.merge(vp);
-                    });
+                let central =
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let hl_idx = self.highlighted_seam_id.as_deref().and_then(|sid| {
+                                self.project.seams.iter().position(|s| s.id == sid)
+                            });
+                            let source = match &self.solver {
+                                ActiveSolver::Gpu(g) => ViewportSolverRef::Gpu(g),
+                                ActiveSolver::Cpu(c) => ViewportSolverRef::Cpu(c),
+                            };
+                            let vp = render_viewport_3d(
+                                ui,
+                                &mut self.viewport_cache,
+                                self.mesh_gen,
+                                source,
+                                &mut self.project,
+                                &mut self.selection,
+                                &mut self.camera,
+                                &mut self.prefs.color_mode,
+                                &mut self.prefs.colormap,
+                                &mut self.prefs.show_wireframe,
+                                &mut self.prefs.show_seams,
+                                &mut self.prefs.xray_mode,
+                                &self.hidden_piece_ids,
+                                &self.hidden_chamber_ids,
+                                hl_idx,
+                                &telemetry,
+                            );
+                            frame_outcome.merge(vp);
+                        });
                 toast_anchor = central.response.rect;
                 if central.response.hovered() {
                     self.last_hovered = HoveredRegion::Viewport3D;
@@ -1733,37 +1787,37 @@ impl eframe::App for InflataCadApp {
                     }
                 }
 
-                let central = egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let hl_idx = self
-                            .highlighted_seam_id
-                            .as_deref()
-                            .and_then(|sid| self.project.seams.iter().position(|s| s.id == sid));
-                        let source = match &self.solver {
-                            ActiveSolver::Gpu(g) => ViewportSolverRef::Gpu(g),
-                            ActiveSolver::Cpu(c) => ViewportSolverRef::Cpu(c),
-                        };
-                        let vp = render_viewport_3d(
-                            ui,
-                            &mut self.viewport_cache,
-                            self.mesh_gen,
-                            source,
-                            &mut self.project,
-                            &mut self.selection,
-                            &mut self.camera,
-                            &mut self.prefs.color_mode,
-                            &mut self.prefs.colormap,
-                            &mut self.prefs.show_wireframe,
-                            &mut self.prefs.show_seams,
-                            &mut self.prefs.xray_mode,
-                            &self.hidden_piece_ids,
-                            &self.hidden_chamber_ids,
-                            hl_idx,
-                            &telemetry,
-                        );
-                        frame_outcome.merge(vp);
-                    });
+                let central =
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let hl_idx = self.highlighted_seam_id.as_deref().and_then(|sid| {
+                                self.project.seams.iter().position(|s| s.id == sid)
+                            });
+                            let source = match &self.solver {
+                                ActiveSolver::Gpu(g) => ViewportSolverRef::Gpu(g),
+                                ActiveSolver::Cpu(c) => ViewportSolverRef::Cpu(c),
+                            };
+                            let vp = render_viewport_3d(
+                                ui,
+                                &mut self.viewport_cache,
+                                self.mesh_gen,
+                                source,
+                                &mut self.project,
+                                &mut self.selection,
+                                &mut self.camera,
+                                &mut self.prefs.color_mode,
+                                &mut self.prefs.colormap,
+                                &mut self.prefs.show_wireframe,
+                                &mut self.prefs.show_seams,
+                                &mut self.prefs.xray_mode,
+                                &self.hidden_piece_ids,
+                                &self.hidden_chamber_ids,
+                                hl_idx,
+                                &telemetry,
+                            );
+                            frame_outcome.merge(vp);
+                        });
                 toast_anchor = central.response.rect;
                 if central.response.hovered() {
                     self.last_hovered = HoveredRegion::Viewport3D;
@@ -1773,10 +1827,7 @@ impl eframe::App for InflataCadApp {
 
         // Apply keyboard valve directly if Sim panel wasn't rendered (e.g., Pattern mode)
         if let Some((cid, action)) = kbd_valve
-            && !frame_outcome
-                .valve_commands
-                .iter()
-                .any(|&(c, _)| c == cid)
+            && !frame_outcome.valve_commands.iter().any(|&(c, _)| c == cid)
         {
             frame_outcome.valve_commands.push((cid, action));
         }

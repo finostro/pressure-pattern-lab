@@ -100,11 +100,23 @@ pub fn render_toolbar(
                 if selection.len() >= 3 {
                     ui.separator();
                     if ui.button("Distribute Horizontally").clicked() {
-                        align_selected_pieces(project, selection, AlignOp::DistributeX, edit_ctx, out);
+                        align_selected_pieces(
+                            project,
+                            selection,
+                            AlignOp::DistributeX,
+                            edit_ctx,
+                            out,
+                        );
                         ui.close();
                     }
                     if ui.button("Distribute Vertically").clicked() {
-                        align_selected_pieces(project, selection, AlignOp::DistributeY, edit_ctx, out);
+                        align_selected_pieces(
+                            project,
+                            selection,
+                            AlignOp::DistributeY,
+                            edit_ctx,
+                            out,
+                        );
                         ui.close();
                     }
                 }
@@ -224,7 +236,9 @@ pub fn render_toolbar(
         ui.checkbox(&mut state.snap_to_center, "Centre snap")
             .on_hover_text("Snap to piece centre lines and edge midpoints (hold Shift to bypass)");
         ui.checkbox(&mut state.snap_to_vertices, "Vertices")
-            .on_hover_text("Snap to vertices and internal endpoints of all pieces (hold Shift to bypass)");
+            .on_hover_text(
+                "Snap to vertices and internal endpoints of all pieces (hold Shift to bypass)",
+            );
 
         ui.separator();
 

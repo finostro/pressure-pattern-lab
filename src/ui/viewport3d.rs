@@ -18,7 +18,9 @@ use crate::sim::mesher::{
 };
 use crate::sim::solver::BoundWeight;
 use crate::sim::{InflatableSolver, SimTelemetry};
-use crate::ui::colormap::{ColormapKind, RIP_RGB, heat_rgb, parse_hex_color32, parse_hex_rgb, scalar_to_rgb_with};
+use crate::ui::colormap::{
+    ColormapKind, RIP_RGB, heat_rgb, parse_hex_color32, parse_hex_rgb, scalar_to_rgb_with,
+};
 use crate::ui::outcome::{Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
@@ -216,8 +218,7 @@ impl OrbitCamera {
     pub fn pan_by_pixels(&mut self, dx_px: f32, dy_px: f32, viewport_height_px: f32) {
         self.anim = None;
         let (s, u, _f) = self.basis();
-        let world_per_px =
-            2.0 * self.distance * (FOV_Y * 0.5).tan() / viewport_height_px.max(1.0);
+        let world_per_px = 2.0 * self.distance * (FOV_Y * 0.5).tan() / viewport_height_px.max(1.0);
         self.target -= s * (dx_px * world_per_px);
         self.target += u * (dy_px * world_per_px);
     }
@@ -271,8 +272,8 @@ impl OrbitCamera {
         self.mesh_radius = radius;
         let fov_x = 2.0 * ((FOV_Y * 0.5).tan() * aspect.max(0.15)).atan();
         let min_fov = FOV_Y.min(fov_x);
-        let dist = (radius / (min_fov * 0.5).sin() * 1.15)
-            .clamp(self.min_distance(), self.max_distance());
+        let dist =
+            (radius / (min_fov * 0.5).sin() * 1.15).clamp(self.min_distance(), self.max_distance());
         if animate {
             self.animate_to(self.yaw, self.pitch, dist, target);
         } else {
@@ -871,57 +872,77 @@ impl WgpuViewportResources {
             array_stride: 2 * std::mem::size_of::<LineVertexGpu>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &[
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 24, shader_location: 2 },
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 36, shader_location: 3 },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 12,
+                    shader_location: 1,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 24,
+                    shader_location: 2,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 36,
+                    shader_location: 3,
+                },
             ],
         };
-        let make_wide_line_pipe = |label: &str, depth_write: bool, compare: wgpu::CompareFunction| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipe_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_wide_line"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wide_line_vbuf_layout.clone())],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_line"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend: Some(wgpu::BlendState::REPLACE),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: depth_format,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(compare),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: msaa_samples,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let make_wide_line_pipe =
+            |label: &str, depth_write: bool, compare: wgpu::CompareFunction| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&pipe_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_wide_line"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wide_line_vbuf_layout.clone())],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_line"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: target_format,
+                            blend: Some(wgpu::BlendState::REPLACE),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: depth_format,
+                        depth_write_enabled: Some(depth_write),
+                        depth_compare: Some(compare),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: msaa_samples,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
         let wide_line_depth_pipe =
             make_wide_line_pipe("wide_line_depth_pipe", true, wgpu::CompareFunction::Less);
-        let wide_line_overlay_pipe =
-            make_wide_line_pipe("wide_line_overlay_pipe", false, wgpu::CompareFunction::Always);
+        let wide_line_overlay_pipe = make_wide_line_pipe(
+            "wide_line_overlay_pipe",
+            false,
+            wgpu::CompareFunction::Always,
+        );
 
         let make_ubuf = |label: &str, bytes: &[u8]| -> (wgpu::Buffer, wgpu::BindGroup) {
             let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1085,17 +1106,18 @@ impl egui_wgpu::CallbackTrait for ViewportPaintCallback {
             return Vec::new();
         };
 
-        let make_cloth_u = |alpha: f32, wire_override: u32, wire_color: [f32; 4]| ClothUniformsGpu {
-            mvp: self.mvp,
-            preview_mat: self.preview_mat,
-            eye: self.eye,
-            alpha,
-            wire_color,
-            wire_override,
-            preview_v_start: self.preview_v_range.0,
-            preview_v_end: self.preview_v_range.1,
-            _pad0: 0,
-        };
+        let make_cloth_u =
+            |alpha: f32, wire_override: u32, wire_color: [f32; 4]| ClothUniformsGpu {
+                mvp: self.mvp,
+                preview_mat: self.preview_mat,
+                eye: self.eye,
+                alpha,
+                wire_color,
+                wire_override,
+                preview_v_start: self.preview_v_range.0,
+                preview_v_end: self.preview_v_range.1,
+                _pad0: 0,
+            };
         queue.write_buffer(
             &res.u_cloth_opaque,
             0,
@@ -1554,9 +1576,17 @@ fn build_grid_and_gizmo_lines(
             let scale = 0.55 + (ring as f32) * 0.22;
             let fade = contact_alpha * (1.0 - (ring as f32) * 0.28);
             let sc = if pal.dark {
-                [0.05 + 0.06 * (1.0 - fade), 0.07 + 0.08 * (1.0 - fade), 0.10 + 0.10 * (1.0 - fade)]
+                [
+                    0.05 + 0.06 * (1.0 - fade),
+                    0.07 + 0.08 * (1.0 - fade),
+                    0.10 + 0.10 * (1.0 - fade),
+                ]
             } else {
-                [0.52 + 0.28 * (1.0 - fade), 0.56 + 0.28 * (1.0 - fade), 0.64 + 0.24 * (1.0 - fade)]
+                [
+                    0.52 + 0.28 * (1.0 - fade),
+                    0.56 + 0.28 * (1.0 - fade),
+                    0.64 + 0.24 * (1.0 - fade),
+                ]
             };
             let sy = gy + 0.0005;
             for k in 0..segs {
@@ -2257,7 +2287,12 @@ fn raycast_pick_piece_hit(
     best_piece.map(|pid| (pid.to_string(), ray_origin + ray_dir * best_t))
 }
 
-fn paint_vertical_gradient(painter: &egui::Painter, rect: Rect, top_rgb: [f32; 3], bot_rgb: [f32; 3]) {
+fn paint_vertical_gradient(
+    painter: &egui::Painter,
+    rect: Rect,
+    top_rgb: [f32; 3],
+    bot_rgb: [f32; 3],
+) {
     let top = theme::rgb_f32_to_color32(top_rgb);
     let bot = theme::rgb_f32_to_color32(bot_rgb);
     let mut mesh = egui::Mesh::default();
@@ -2312,7 +2347,15 @@ pub fn render_viewport_3d(
     let (mvp, eye) = camera.view_proj(aspect);
     let inv_mvp = mvp.inverse();
 
-    let (mesh, pick_positions, mesh_aabb, floor_y, press_plate_y, bound_weights, weight_centroids_owned) = match source {
+    let (
+        mesh,
+        pick_positions,
+        mesh_aabb,
+        floor_y,
+        press_plate_y,
+        bound_weights,
+        weight_centroids_owned,
+    ) = match source {
         ViewportSolverRef::Gpu(g) => (
             &g.mesh,
             &g.mesh.init_positions,
@@ -2369,7 +2412,8 @@ pub fn render_viewport_3d(
         }
     });
     let press_origin = ui.input(|i| i.pointer.press_origin());
-    let is_over_ui = |p: Pos2| hud_excl.contains(p) || legend_excl.contains(p) || triad_excl.contains(p);
+    let is_over_ui =
+        |p: Pos2| hud_excl.contains(p) || legend_excl.contains(p) || triad_excl.contains(p);
     let pointer_over_hud = pointer_pos.is_some_and(is_over_ui);
     let press_over_hud = press_origin.or(pointer_pos).is_some_and(is_over_ui);
 
@@ -2429,7 +2473,11 @@ pub fn render_viewport_3d(
         .and_then(|pid| project.pieces.iter().position(|p| p.id == pid));
     let selected_pivot_m = selected_piece_idx.map(|idx| {
         let c = piece_init_centroid_cm(&project.pieces[idx], mesh);
-        Vec3::new((c[0] * 0.01) as f32, (c[1] * 0.01) as f32, (c[2] * 0.01) as f32)
+        Vec3::new(
+            (c[0] * 0.01) as f32,
+            (c[1] * 0.01) as f32,
+            (c[2] * 0.01) as f32,
+        )
     });
     let gizmo_scale = (camera.distance * 0.16).clamp(0.05, 0.55);
     let enabled_rot_axes = selected_piece_idx
@@ -2483,8 +2531,11 @@ pub fn render_viewport_3d(
         && cache.active_drag.is_none()
         && response.drag_started_by(egui::PointerButton::Primary)
         && !press_over_hud
-        && let (Some(ptr), Some(idx), Some(pivot)) =
-            (press_origin.or(pointer_pos), selected_piece_idx, selected_pivot_m)
+        && let (Some(ptr), Some(idx), Some(pivot)) = (
+            press_origin.or(pointer_pos),
+            selected_piece_idx,
+            selected_pivot_m,
+        )
         && let Some(handle) = hit_test_gizmo(
             ptr,
             pivot,
@@ -2542,7 +2593,8 @@ pub fn render_viewport_3d(
                 PoseGizmoMode::Move => {
                     let (ray_o, ray_d) = screen_to_world_ray(ptr, inv_mvp, rect);
                     if drag.handle == GizmoHandle::Center {
-                        if let Some(hit) = ray_plane_intersect(ray_o, ray_d, drag.pivot_m, -cam_fwd) {
+                        if let Some(hit) = ray_plane_intersect(ray_o, ray_d, drag.pivot_m, -cam_fwd)
+                        {
                             let mut delta_m = hit - drag.start_plane_hit;
                             if ctrl_snap {
                                 delta_m = Vec3::new(
@@ -2616,12 +2668,7 @@ pub fn render_viewport_3d(
                         drag.current_angle_rad = eff_rad as f32;
                         let mut hint = drag.start_hint.clone();
                         let piece_snap = project.pieces[idx].clone();
-                        rotate_init3d_hint(
-                            &piece_snap,
-                            &mut hint,
-                            drag.handle.dvec3(),
-                            eff_rad,
-                        );
+                        rotate_init3d_hint(&piece_snap, &mut hint, drag.handle.dvec3(), eff_rad);
                         project.pieces[idx].init3d = Some(hint);
                         drag.live_label = format!(
                             "Rot {}: {:+.1}°{}",
@@ -2682,7 +2729,9 @@ pub fn render_viewport_3d(
     // Orbit, fixed camera-basis Pan (B1), and Zoom-to-cursor + Trackpad pinch (V1)
     let is_panning = response.dragged_by(egui::PointerButton::Secondary)
         || response.dragged_by(egui::PointerButton::Middle);
-    if cache.active_drag.is_none() && !press_over_hud && response.dragged_by(egui::PointerButton::Primary)
+    if cache.active_drag.is_none()
+        && !press_over_hud
+        && response.dragged_by(egui::PointerButton::Primary)
     {
         let d = response.drag_delta();
         camera.anim = None;
@@ -2707,11 +2756,14 @@ pub fn render_viewport_3d(
             let old_d = camera.distance;
             let new_d = (old_d * factor).clamp(camera.min_distance(), camera.max_distance());
             if let Some(ptr) = pointer_pos {
-                let hit_pt = cached_hover_hit.as_ref().map(|(_, p)| *p).unwrap_or_else(|| {
-                    let (ray_o, ray_d) = screen_to_world_ray(ptr, inv_mvp, rect);
-                    ray_plane_intersect(ray_o, ray_d, camera.target, -cam_fwd)
-                        .unwrap_or(ray_o + ray_d * old_d)
-                });
+                let hit_pt = cached_hover_hit
+                    .as_ref()
+                    .map(|(_, p)| *p)
+                    .unwrap_or_else(|| {
+                        let (ray_o, ray_d) = screen_to_world_ray(ptr, inv_mvp, rect);
+                        ray_plane_intersect(ray_o, ray_d, camera.target, -cam_fwd)
+                            .unwrap_or(ray_o + ray_d * old_d)
+                    });
                 let k = 1.0 - new_d / old_d;
                 camera.target += (hit_pt - camera.target) * k;
             }
@@ -2864,12 +2916,17 @@ pub fn render_viewport_3d(
             .copied()
             .unwrap_or(bw.init_pos_m);
         let lift_cm = (c[1] - bw.init_pos_m[1]) * 100.0;
-        if let Some(sp) = project_world_to_screen(Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32), mvp, rect) {
+        if let Some(sp) =
+            project_world_to_screen(Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32), mvp, rect)
+        {
             let txt = format!("{:.1} kg · ΔY: {lift_cm:+.1} cm", bw.mass_kg);
             let galley = painter.layout_no_wrap(txt, theme::font_mono_small(), pal.weight);
             let bsize = galley.size() + EguiVec2::new(12.0, 6.0);
             let mut bpos = Pos2::new(
-                (sp.x + 12.0).clamp(rect.min.x + 8.0, (rect.max.x - bsize.x - 8.0).max(rect.min.x + 8.0)),
+                (sp.x + 12.0).clamp(
+                    rect.min.x + 8.0,
+                    (rect.max.x - bsize.x - 8.0).max(rect.min.x + 8.0),
+                ),
                 (sp.y - bsize.y * 0.5).clamp(
                     (hud_excl.max.y + 6.0).min(rect.max.y - bsize.y - 8.0),
                     (rect.max.y - bsize.y - 8.0).max(rect.min.y + 8.0),
@@ -2899,7 +2956,11 @@ pub fn render_viewport_3d(
     if cache.pose_edit_enabled
         && let (Some(idx), Some(pivot)) = (selected_piece_idx, selected_pivot_m)
     {
-        let active_h = cache.active_drag.as_ref().map(|d| d.handle).or(hovered_handle);
+        let active_h = cache
+            .active_drag
+            .as_ref()
+            .map(|d| d.handle)
+            .or(hovered_handle);
         let draw_pivot = cache
             .active_drag
             .as_ref()
@@ -2944,8 +3005,16 @@ pub fn render_viewport_3d(
                         }
                     }
                     let c_hl = active_h == Some(GizmoHandle::Center);
-                    painter.circle_filled(p0, if c_hl { 6.0 } else { 5.0 }, GizmoHandle::Center.color(pal, c_hl, false));
-                    painter.circle_stroke(p0, if c_hl { 6.0 } else { 5.0 }, Stroke::new(1.5, pal.vertex_stroke));
+                    painter.circle_filled(
+                        p0,
+                        if c_hl { 6.0 } else { 5.0 },
+                        GizmoHandle::Center.color(pal, c_hl, false),
+                    );
+                    painter.circle_stroke(
+                        p0,
+                        if c_hl { 6.0 } else { 5.0 },
+                        Stroke::new(1.5, pal.vertex_stroke),
+                    );
                 }
             }
             PoseGizmoMode::Rotate => {
@@ -2955,9 +3024,20 @@ pub fn render_viewport_3d(
                     let col = if enabled {
                         ax.color(pal, hl, false)
                     } else {
-                        Color32::from_rgba_unmultiplied(pal.text_weak.r(), pal.text_weak.g(), pal.text_weak.b(), 90)
+                        Color32::from_rgba_unmultiplied(
+                            pal.text_weak.r(),
+                            pal.text_weak.g(),
+                            pal.text_weak.b(),
+                            90,
+                        )
                     };
-                    let width = if hl { 3.2 } else if enabled { 2.0 } else { 1.2 };
+                    let width = if hl {
+                        3.2
+                    } else if enabled {
+                        2.0
+                    } else {
+                        1.2
+                    };
                     let pts = axis_ring_points(draw_pivot, ax, gizmo_scale * 0.85);
                     for k in 0..pts.len() {
                         if let (Some(sa), Some(sb)) = (
@@ -3000,7 +3080,12 @@ pub fn render_viewport_3d(
                         g.size() + EguiVec2::new(12.0, 6.0),
                     );
                     painter.rect_filled(tip_rect, 4.0, pal.vp_hud_bg);
-                    painter.rect_stroke(tip_rect, 4.0, Stroke::new(1.0, pal.vp_hud_border), egui::StrokeKind::Inside);
+                    painter.rect_stroke(
+                        tip_rect,
+                        4.0,
+                        Stroke::new(1.0, pal.vp_hud_border),
+                        egui::StrokeKind::Inside,
+                    );
                     painter.galley(tip_rect.min + EguiVec2::new(6.0, 3.0), g, pal.text_muted);
                 }
             }
@@ -3019,13 +3104,24 @@ pub fn render_viewport_3d(
             let bsize = galley.size() + EguiVec2::new(14.0, 6.0);
             let badge = Rect::from_min_size(
                 Pos2::new(
-                    (p0.x - bsize.x * 0.5).clamp(rect.min.x + 8.0, (rect.max.x - bsize.x - 8.0).max(rect.min.x + 8.0)),
-                    (p0.y - 38.0).clamp(hud_excl.max.y + 6.0, (rect.max.y - 30.0).max(rect.min.y + 8.0)),
+                    (p0.x - bsize.x * 0.5).clamp(
+                        rect.min.x + 8.0,
+                        (rect.max.x - bsize.x - 8.0).max(rect.min.x + 8.0),
+                    ),
+                    (p0.y - 38.0).clamp(
+                        hud_excl.max.y + 6.0,
+                        (rect.max.y - 30.0).max(rect.min.y + 8.0),
+                    ),
                 ),
                 bsize,
             );
             painter.rect_filled(badge, 4.0, pal.vp_hud_bg);
-            painter.rect_stroke(badge, 4.0, Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                badge,
+                4.0,
+                Stroke::new(1.0, pal.accent),
+                egui::StrokeKind::Inside,
+            );
             painter.galley(badge.min + EguiVec2::new(7.0, 3.0), galley, pal.accent);
 
             if cache.active_drag.is_none()
@@ -3054,11 +3150,23 @@ pub fn render_viewport_3d(
                             let mut apply = false;
                             ui.horizontal(|ui| {
                                 ui.label("ΔX");
-                                let rx = ui.add(egui::DragValue::new(&mut cache.numeric_pose_delta_cm[0]).speed(0.5).suffix(" cm"));
+                                let rx = ui.add(
+                                    egui::DragValue::new(&mut cache.numeric_pose_delta_cm[0])
+                                        .speed(0.5)
+                                        .suffix(" cm"),
+                                );
                                 ui.label("ΔY");
-                                let ry = ui.add(egui::DragValue::new(&mut cache.numeric_pose_delta_cm[1]).speed(0.5).suffix(" cm"));
+                                let ry = ui.add(
+                                    egui::DragValue::new(&mut cache.numeric_pose_delta_cm[1])
+                                        .speed(0.5)
+                                        .suffix(" cm"),
+                                );
                                 ui.label("ΔZ");
-                                let rz = ui.add(egui::DragValue::new(&mut cache.numeric_pose_delta_cm[2]).speed(0.5).suffix(" cm"));
+                                let rz = ui.add(
+                                    egui::DragValue::new(&mut cache.numeric_pose_delta_cm[2])
+                                        .speed(0.5)
+                                        .suffix(" cm"),
+                                );
                                 if (rx.lost_focus() || ry.lost_focus() || rz.lost_focus())
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                                 {
@@ -3067,8 +3175,13 @@ pub fn render_viewport_3d(
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Rot Y");
-                                let rr = ui.add(egui::DragValue::new(&mut cache.numeric_pose_rot_deg).speed(1.0).suffix("°"));
-                                if rr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                let rr = ui.add(
+                                    egui::DragValue::new(&mut cache.numeric_pose_rot_deg)
+                                        .speed(1.0)
+                                        .suffix("°"),
+                                );
+                                if rr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
                                     apply = true;
                                 }
                                 if ui.button("Apply").clicked() {
@@ -3080,7 +3193,8 @@ pub fn render_viewport_3d(
                             });
                             if apply {
                                 let pre = project.clone();
-                                let mut hint = infer_piece_init3d_hint(&project.pieces[idx], project, mesh);
+                                let mut hint =
+                                    infer_piece_init3d_hint(&project.pieces[idx], project, mesh);
                                 translate_init3d_hint(&mut hint, cache.numeric_pose_delta_cm);
                                 if cache.numeric_pose_rot_deg.abs() > 1e-4 {
                                     let p_snap = project.pieces[idx].clone();
@@ -3118,7 +3232,10 @@ pub fn render_viewport_3d(
     // 1. Top-left 3D Toolbar
     let toolbar_avail = Rect::from_min_max(
         rect.min + EguiVec2::new(10.0, 10.0),
-        Pos2::new((rect.max.x - 10.0).max(rect.min.x + 120.0), rect.max.y - 10.0),
+        Pos2::new(
+            (rect.max.x - 10.0).max(rect.min.x + 120.0),
+            rect.max.y - 10.0,
+        ),
     );
     let mut actual_hud_rect = fallback_hud;
     ui.scope_builder(egui::UiBuilder::new().max_rect(toolbar_avail), |ui| {
@@ -3252,7 +3369,12 @@ pub fn render_viewport_3d(
         };
         let pill = Rect::from_min_size(Pos2::new(rect.min.x + 12.0, pill_y), psize);
         painter.rect_filled(pill, 4.0, pal.vp_hud_bg);
-        painter.rect_stroke(pill, 4.0, Stroke::new(1.0, pal.weight), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            pill,
+            4.0,
+            Stroke::new(1.0, pal.weight),
+            egui::StrokeKind::Inside,
+        );
         painter.galley(pill.min + EguiVec2::new(7.0, 3.0), galley, pal.weight);
     }
 
@@ -3342,7 +3464,10 @@ fn render_legend(
         // Chamber mode swatch legend + orange Divider wall (V4)
         let mut leg_rect = Rect::NOTHING;
         let area_rect = Rect::from_min_max(
-            Pos2::new(rect.min.x + 12.0, (rect.max.y - 160.0).max(rect.min.y + 48.0)),
+            Pos2::new(
+                rect.min.x + 12.0,
+                (rect.max.y - 160.0).max(rect.min.y + 48.0),
+            ),
             Pos2::new(rect.min.x + 12.0 + max_w, rect.max.y - 12.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(area_rect), |ui| {
@@ -3354,23 +3479,42 @@ fn render_legend(
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                            ui.label(egui::RichText::new("Chambers").small().strong().color(pal.text_primary));
+                            ui.label(
+                                egui::RichText::new("Chambers")
+                                    .small()
+                                    .strong()
+                                    .color(pal.text_primary),
+                            );
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = EguiVec2::new(8.0, 3.0);
                                 for ch in &project.chambers {
                                     let col = parse_hex_color32(&ch.color, 255);
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
-                                        let (sr, _) = ui.allocate_exact_size(EguiVec2::splat(10.0), egui::Sense::hover());
+                                        let (sr, _) = ui.allocate_exact_size(
+                                            EguiVec2::splat(10.0),
+                                            egui::Sense::hover(),
+                                        );
                                         ui.painter().rect_filled(sr, 2.0, col);
-                                        ui.label(egui::RichText::new(&ch.name).small().color(pal.text_primary));
+                                        ui.label(
+                                            egui::RichText::new(&ch.name)
+                                                .small()
+                                                .color(pal.text_primary),
+                                        );
                                     });
                                 }
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    let (sr, _) = ui.allocate_exact_size(EguiVec2::splat(10.0), egui::Sense::hover());
+                                    let (sr, _) = ui.allocate_exact_size(
+                                        EguiVec2::splat(10.0),
+                                        egui::Sense::hover(),
+                                    );
                                     ui.painter().rect_filled(sr, 2.0, pal.divider_wall);
-                                    ui.label(egui::RichText::new("Divider").small().color(pal.text_muted));
+                                    ui.label(
+                                        egui::RichText::new("Divider")
+                                            .small()
+                                            .color(pal.text_muted),
+                                    );
                                 });
                             });
                         });
@@ -3403,7 +3547,10 @@ fn render_legend(
 
     let mut leg_rect = Rect::NOTHING;
     let area_rect = Rect::from_min_max(
-        Pos2::new(rect.min.x + 12.0, (rect.max.y - 210.0).max(rect.min.y + 48.0)),
+        Pos2::new(
+            rect.min.x + 12.0,
+            (rect.max.y - 210.0).max(rect.min.y + 48.0),
+        ),
         Pos2::new(rect.min.x + 12.0 + max_w, rect.max.y - 12.0),
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(area_rect), |ui| {
@@ -3663,9 +3810,27 @@ fn render_clickable_triad(
 
     let (s, u, _f) = camera.basis();
     let axes = [
-        (Vec3::X, "X", pal.axis_x, CameraPreset::Right, CameraPreset::Left),
-        (Vec3::Y, "Y", pal.axis_y, CameraPreset::Top, CameraPreset::Bottom),
-        (Vec3::Z, "Z", pal.axis_z, CameraPreset::Front, CameraPreset::Back),
+        (
+            Vec3::X,
+            "X",
+            pal.axis_x,
+            CameraPreset::Right,
+            CameraPreset::Left,
+        ),
+        (
+            Vec3::Y,
+            "Y",
+            pal.axis_y,
+            CameraPreset::Top,
+            CameraPreset::Bottom,
+        ),
+        (
+            Vec3::Z,
+            "Z",
+            pal.axis_z,
+            CameraPreset::Front,
+            CameraPreset::Back,
+        ),
     ];
     let r = 20.0_f32;
     for (axis, lbl, col, pos_preset, neg_preset) in axes {
@@ -3673,8 +3838,12 @@ fn render_clickable_triad(
         let sy = axis.dot(u);
         let tip = center + EguiVec2::new(sx * r, -sy * r);
         let lbl_pos = center + EguiVec2::new(sx * (r + 7.0), -sy * (r + 7.0));
-        let hovered = pointer_pos.is_some_and(|p| p.distance(tip) <= 10.0 || p.distance(lbl_pos) <= 10.0);
-        painter.line_segment([center, tip], Stroke::new(if hovered { 3.0 } else { 2.0 }, col));
+        let hovered =
+            pointer_pos.is_some_and(|p| p.distance(tip) <= 10.0 || p.distance(lbl_pos) <= 10.0);
+        painter.line_segment(
+            [center, tip],
+            Stroke::new(if hovered { 3.0 } else { 2.0 }, col),
+        );
         if hovered {
             painter.circle_filled(tip, 6.0, col);
         }
@@ -3702,11 +3871,19 @@ fn render_clickable_triad(
     let g = painter.layout_no_wrap(grid_txt, theme::font_mono_small(), pal.text_muted);
     let gsize = g.size() + EguiVec2::new(10.0, 4.0);
     let g_rect = Rect::from_min_size(
-        Pos2::new(triad_rect.min.x - gsize.x - 8.0, rect.max.y - gsize.y - 12.0),
+        Pos2::new(
+            triad_rect.min.x - gsize.x - 8.0,
+            rect.max.y - gsize.y - 12.0,
+        ),
         gsize,
     );
     painter.rect_filled(g_rect, 4.0, pal.vp_hud_bg);
-    painter.rect_stroke(g_rect, 4.0, Stroke::new(1.0, pal.vp_hud_border), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        g_rect,
+        4.0,
+        Stroke::new(1.0, pal.vp_hud_border),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(g_rect.min + EguiVec2::new(5.0, 2.0), g, pal.text_muted);
 
     Some(triad_rect.union(g_rect))

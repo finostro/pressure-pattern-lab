@@ -8,15 +8,15 @@ use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 
 use crate::model::types::*;
+use crate::sim::contact::{
+    CONTACT_COMPLIANCE, FlatSpatialHash, OGC_GAMMA, OGC_MAX_SUBSTEP_DT, capture_radius_m,
+    contact_cell_size_m, enforcement_thickness_m, untangle_initial_intersections,
+};
+use crate::sim::materials::{FailureAvgKernel, MaterialTable};
 use crate::sim::mesher::{SimMesh, build_sim_mesh};
 use crate::sim::pneumatics::{
     ChamberGasState, P_ATM_PA, ReservoirState, T_AIR_K, ValveAction, air_mass_from_pv,
 };
-use crate::sim::contact::{
-    CONTACT_COMPLIANCE, FlatSpatialHash, OGC_GAMMA, OGC_MAX_SUBSTEP_DT, capture_radius_m, contact_cell_size_m,
-    enforcement_thickness_m, untangle_initial_intersections,
-};
-use crate::sim::materials::{FailureAvgKernel, MaterialTable};
 use crate::sim::solver::{
     BoundWeight, ChamberVolumeInfo, STAB_BACKTRACK, STAB_COOLDOWN, STAB_DISP_CLAMP,
     STAB_SPEED_CLAMP, STAB_STARTUP, SimTelemetry, WeightTelemetry, isotropic_edge_stiffness,
@@ -984,13 +984,12 @@ impl GpuInflatableSolver {
             .iter()
             .any(|p| p.holes.as_ref().is_some_and(|h| !h.is_empty()));
         let step_close_m = (mesh.avg_edge_length_m * 0.9).clamp(0.008, 0.022);
-        let seam_close_steps: usize = if (has_holes && init_max_seam_gap > 0.03)
-            || init_max_seam_gap > 0.05
-        {
-            ((init_max_seam_gap / step_close_m).ceil() as usize).clamp(6, 24)
-        } else {
-            0
-        };
+        let seam_close_steps: usize =
+            if (has_holes && init_max_seam_gap > 0.03) || init_max_seam_gap > 0.05 {
+                ((init_max_seam_gap / step_close_m).ceil() as usize).clamp(6, 24)
+            } else {
+                0
+            };
 
         let init_intersection_count =
             crate::sim::solver::InflatableSolver::count_mesh_intersections_for_mesh_material(
@@ -1458,17 +1457,15 @@ impl GpuInflatableSolver {
             .cloth_edges
             .iter()
             .zip(&edge_k)
-            .map(|(ed, &k)| {
-                EdgeGpu {
-                    v0: ed.v0 as u32,
-                    v1: ed.v1 as u32,
-                    rest_len_m: ed.rest_len_m as f32,
-                    stiffness: k as f32,
-                    lambda: 0.0,
-                    comp_lambda: 0.0,
-                    tension_n_per_cm: 0.0,
-                    _pad: 0.0,
-                }
+            .map(|(ed, &k)| EdgeGpu {
+                v0: ed.v0 as u32,
+                v1: ed.v1 as u32,
+                rest_len_m: ed.rest_len_m as f32,
+                stiffness: k as f32,
+                lambda: 0.0,
+                comp_lambda: 0.0,
+                tension_n_per_cm: 0.0,
+                _pad: 0.0,
             })
             .collect();
 
@@ -1576,10 +1573,18 @@ impl GpuInflatableSolver {
             create_nonempty_buf(device, "side_mem_vt_buf", &side_mem_vt_init, rw_storage);
         let side_mem_ee_buf =
             create_nonempty_buf(device, "side_mem_ee_buf", &side_mem_ee_init, rw_storage);
-        let ckpt_side_mem_vt_buf =
-            create_nonempty_buf(device, "ckpt_side_mem_vt_buf", &side_mem_vt_init, ckpt_usage);
-        let ckpt_side_mem_ee_buf =
-            create_nonempty_buf(device, "ckpt_side_mem_ee_buf", &side_mem_ee_init, ckpt_usage);
+        let ckpt_side_mem_vt_buf = create_nonempty_buf(
+            device,
+            "ckpt_side_mem_vt_buf",
+            &side_mem_vt_init,
+            ckpt_usage,
+        );
+        let ckpt_side_mem_ee_buf = create_nonempty_buf(
+            device,
+            "ckpt_side_mem_ee_buf",
+            &side_mem_ee_init,
+            ckpt_usage,
+        );
         let ckpt_state_f32_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ckpt_state_f32_buf"),
             size: (STATE_F32_COUNT * 4) as u64,
@@ -1622,8 +1627,7 @@ impl GpuInflatableSolver {
         );
         let ckpt_stitches_buf =
             create_nonempty_buf(device, "ckpt_stitches_buf", &stitches_init, ckpt_usage);
-        let ckpt_edges_buf =
-            create_nonempty_buf(device, "ckpt_edges_buf", &edges_init, ckpt_usage);
+        let ckpt_edges_buf = create_nonempty_buf(device, "ckpt_edges_buf", &edges_init, ckpt_usage);
         let bends_buf = create_nonempty_buf(device, "bends_buf", &bends_init, ro_storage);
         let base_stab_buf =
             create_nonempty_buf(device, "base_stab_buf", &base_stab_init, ro_storage);
@@ -2152,21 +2156,22 @@ impl GpuInflatableSolver {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let make_bg_with = |label: &str, layout: &wgpu::BindGroupLayout, buffers: &[&wgpu::Buffer]| {
-            let entries: Vec<wgpu::BindGroupEntry<'_>> = buffers
-                .iter()
-                .enumerate()
-                .map(|(i, b)| wgpu::BindGroupEntry {
-                    binding: i as u32,
-                    resource: b.as_entire_binding(),
+        let make_bg_with =
+            |label: &str, layout: &wgpu::BindGroupLayout, buffers: &[&wgpu::Buffer]| {
+                let entries: Vec<wgpu::BindGroupEntry<'_>> = buffers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| wgpu::BindGroupEntry {
+                        binding: i as u32,
+                        resource: b.as_entire_binding(),
+                    })
+                    .collect();
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout,
+                    entries: &entries,
                 })
-                .collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &entries,
-            })
-        };
+            };
         let bg_ogc_ind = make_bg_with(
             "ogc_ind",
             &bgl_ogc,
@@ -2788,8 +2793,10 @@ impl GpuInflatableSolver {
             })
             .collect();
 
-        let ckpt_effective_pressures_pa: Vec<(i32, f64)> =
-            effective_pressures_pa.iter().map(|(&k, &v)| (k, v)).collect();
+        let ckpt_effective_pressures_pa: Vec<(i32, f64)> = effective_pressures_pa
+            .iter()
+            .map(|(&k, &v)| (k, v))
+            .collect();
         let ckpt_chamber_gas: Vec<(i32, ChamberGasState)> =
             chamber_gas.iter().map(|(&k, &v)| (k, v)).collect();
         let mut chamber_ids_scratch: Vec<i32> = target_pressures_pa.keys().copied().collect();
@@ -3211,10 +3218,13 @@ impl GpuInflatableSolver {
     }
 
     fn chamber_slot(&self, cid: i32) -> Option<usize> {
-        self.chamber_slot_map
-            .get(&cid)
-            .copied()
-            .and_then(|s| if (0..32).contains(&s) { Some(s as usize) } else { None })
+        self.chamber_slot_map.get(&cid).copied().and_then(|s| {
+            if (0..32).contains(&s) {
+                Some(s as usize)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn set_chamber_sealed(&mut self, cid: i32, sealed: bool) {
@@ -3296,7 +3306,8 @@ impl GpuInflatableSolver {
     pub fn update_live_parameters(&mut self, project: &InflatableProject) {
         let prev_grav = self.settings.gravity_enabled;
         let new_table = MaterialTable::build(project, &self.mesh);
-        let dyn_changed = self.settings.true_time_dynamics != project.sim_settings.true_time_dynamics
+        let dyn_changed = self.settings.true_time_dynamics
+            != project.sim_settings.true_time_dynamics
             || new_table
                 .vert_true_mass
                 .iter()
@@ -3431,10 +3442,7 @@ impl GpuInflatableSolver {
             gas.valve_tau_s = valve_tau_s;
             gas.regulated_flow_limited = reg_flow_lim;
             gas.reg_setpoint_pa = pa;
-            let prev_sp = self
-                .last_setpoint_pa
-                .insert(ch.id, pa)
-                .unwrap_or(pa);
+            let prev_sp = self.last_setpoint_pa.insert(ch.id, pa).unwrap_or(pa);
             if ch.sealed && !gas.sealed {
                 if vol_m3 > 1e-6 {
                     gas.air_mass_kg = air_mass_from_pv(cur_eff, vol_m3);
@@ -3459,10 +3467,7 @@ impl GpuInflatableSolver {
                     self.gas_sync_pending[s as usize] = true;
                 }
             } else if ch.sealed {
-                if gas.valve == ValveAction::Closed
-                    && (pa - prev_sp).abs() > 1.0
-                    && vol_m3 > 1e-6
-                {
+                if gas.valve == ValveAction::Closed && (pa - prev_sp).abs() > 1.0 && vol_m3 > 1e-6 {
                     gas.air_mass_kg = air_mass_from_pv(pa, vol_m3);
                     gas.temp_k = T_AIR_K;
                     gas.last_volume_m3 = vol_m3;
@@ -3619,8 +3624,7 @@ impl GpuInflatableSolver {
             let r_query = capture_radius_m(d_contact, avg_edge);
             let init_ogc_b = ((OGC_GAMMA * r_query).max(1e-5) as f32).to_bits();
             let ogc_reset = vec![init_ogc_b; n_v];
-            let ogc_byte_off =
-                ((HASH_HEADER_U32S + self.max_hash_entries as usize) * 4) as u64;
+            let ogc_byte_off = ((HASH_HEADER_U32S + self.max_hash_entries as usize) * 4) as u64;
             self.ctx.queue.write_buffer(
                 &self.hash_data_buf,
                 ogc_byte_off,
@@ -3628,12 +3632,12 @@ impl GpuInflatableSolver {
             );
         }
         {
-            let mut enc =
-                self.ctx
-                    .device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("inflatacad_reset_contact"),
-                    });
+            let mut enc = self
+                .ctx
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("inflatacad_reset_contact"),
+                });
             let v_bytes = (n_v.max(1) * 16) as u64;
             enc.copy_buffer_to_buffer(&self.pos_buf, 0, &self.contact_detect_pos_buf, 0, v_bytes);
             enc.clear_buffer(&self.side_mem_vt_buf, 0, None);
@@ -3797,7 +3801,10 @@ impl GpuInflatableSolver {
         self.refresh_render_buffers(RenderVisualParams::default());
     }
 
-    fn compute_base_overrides(&mut self, substeps: usize) -> (usize, usize, GpuStepOverrides, bool) {
+    fn compute_base_overrides(
+        &mut self,
+        substeps: usize,
+    ) -> (usize, usize, GpuStepOverrides, bool) {
         let base_substeps = if self.settings.true_time_dynamics {
             (substeps.max(1) * 2).min(96)
         } else {
@@ -3956,8 +3963,7 @@ impl GpuInflatableSolver {
                 .get(&v.chamber_id)
                 .copied()
                 .unwrap_or(0.0);
-            self.ckpt_volumes
-                .push((v.chamber_id, v.volume_liters, ep));
+            self.ckpt_volumes.push((v.chamber_id, v.volume_liters, ep));
         }
         self.ckpt_valid = true;
     }
@@ -4059,9 +4065,7 @@ impl GpuInflatableSolver {
         if self.last_non_finite || !self.last_max_strain.is_finite() {
             return true;
         }
-        if self.last_max_strain > 85.0
-            && self.last_max_strain > self.ckpt_max_strain * 2.0 + 30.0
-        {
+        if self.last_max_strain > 85.0 && self.last_max_strain > self.ckpt_max_strain * 2.0 + 30.0 {
             return true;
         }
         let contact_allowed_now = self.settings.contact_enabled
@@ -4069,9 +4073,7 @@ impl GpuInflatableSolver {
                 || self.step_count >= self.settings.settle_steps);
         if self.intersection_backtracking_enabled && contact_allowed_now {
             if severe_only {
-                if self.last_intersection_count
-                    >= self.ckpt_intersection_count.saturating_add(16)
-                {
+                if self.last_intersection_count >= self.ckpt_intersection_count.saturating_add(16) {
                     return true;
                 }
             } else {
@@ -4100,13 +4102,11 @@ impl GpuInflatableSolver {
                 .ckpt_volumes
                 .iter()
                 .find(|&&(id, _, _)| id == vol.chamber_id)
+                && v_before > 0.10
+                && p_after >= p_before * 0.90
+                && vol.volume_liters < v_before * 0.88
             {
-                if v_before > 0.10
-                    && p_after >= p_before * 0.90
-                    && vol.volume_liters < v_before * 0.88
-                {
-                    return true;
-                }
+                return true;
             }
         }
         false
@@ -4135,15 +4135,13 @@ impl GpuInflatableSolver {
         } else {
             24.0
         };
-        let fine_inertia_restore = if (substeps as f64) > cfl_base
-            && avg_edge < 0.025
-            && ov.seam_gap_scale >= 0.99
-        {
-            let linear_headroom = (substeps as f64) / cfl_base;
-            (0.025 / avg_edge).min(2.5).min(linear_headroom)
-        } else {
-            1.0
-        };
+        let fine_inertia_restore =
+            if (substeps as f64) > cfl_base && avg_edge < 0.025 && ov.seam_gap_scale >= 0.99 {
+                let linear_headroom = (substeps as f64) / cfl_base;
+                (0.025 / avg_edge).min(2.5).min(linear_headroom)
+            } else {
+                1.0
+            };
         let inv_mass_scale = fine_inertia_restore / (max_p / 20_000.0).max(1.0);
         self.last_inv_mass_scale.set(inv_mass_scale);
         let d_contact = enforcement_thickness_m(&self.material, avg_edge);
@@ -4296,8 +4294,12 @@ impl GpuInflatableSolver {
             inv_mass_scale: inv_mass_scale as f32,
             inv_e_warp: (1.0 / (e_warp * dt_sq)) as f32,
             inv_e_weft: (1.0 / (e_weft * dt_sq)) as f32,
-            inv_e_warp_comp: (1.0 / (e_warp * crate::sim::solver::newton_ipc::elements::COMP_RATIO * dt_sq)) as f32,
-            inv_e_weft_comp: (1.0 / (e_weft * crate::sim::solver::newton_ipc::elements::COMP_RATIO * dt_sq)) as f32,
+            inv_e_warp_comp: (1.0
+                / (e_warp * crate::sim::solver::newton_ipc::elements::COMP_RATIO * dt_sq))
+                as f32,
+            inv_e_weft_comp: (1.0
+                / (e_weft * crate::sim::solver::newton_ipc::elements::COMP_RATIO * dt_sq))
+                as f32,
             inv_g_bias: (1.0 / (g_bias * dt_sq)) as f32,
             inv_g_lock: (1.0 / (g_lock * dt_sq)) as f32,
             sin_lock: sin_lock as f32,
@@ -4348,7 +4350,8 @@ impl GpuInflatableSolver {
         // (GPU owns evolving air_mass_kg / temp_k / last_vol_m3 across async pipelined frames!).
         let res_pa = self.reservoir.pressure_pa;
         let p_res_abs_pa = (P_ATM_PA + res_pa).max(P_ATM_PA * 0.05);
-        let p_cap_pa = (self.settings.reservoir_pressure_kpa.clamp(-95.0, 2000.0) * 1000.0).max(350_000.0);
+        let p_cap_pa =
+            (self.settings.reservoir_pressure_kpa.clamp(-95.0, 2000.0) * 1000.0).max(350_000.0);
         let mut gas_ctrl_arr = [GasCtrlGpu {
             p_regulated_pa: 0.0,
             init_air_mass_kg: 0.0,
@@ -4404,13 +4407,12 @@ impl GpuInflatableSolver {
                     gas.reg_setpoint_pa = tgt;
                     let mut force_init = self.gas_sync_pending[cslot];
                     if !gas.mass_initialized && vol_slot < 32 {
-                        let init_p = if gas.regulated_flow_limited && !gas.sealed {
-                            cur_eff
-                        } else if cur_eff.abs() > 1.0 {
-                            cur_eff
-                        } else {
-                            tgt
-                        };
+                        let init_p =
+                            if (gas.regulated_flow_limited && !gas.sealed) || cur_eff.abs() > 1.0 {
+                                cur_eff
+                            } else {
+                                tgt
+                            };
                         gas.air_mass_kg = air_mass_from_pv(init_p, v_eff);
                         gas.temp_k = T_AIR_K;
                         gas.last_volume_m3 = v_eff;
@@ -4544,11 +4546,7 @@ impl GpuInflatableSolver {
                 || (self.seam_close_steps == 0
                     && self.init_max_seam_gap > d_contact_c * 2.0
                     && self.step_count == 1));
-        if (contact_allowed && !self.contact_was_allowed) || post_seam_zip_init {
-            encoder.clear_buffer(&self.side_mem_vt_buf, 0, None);
-            encoder.clear_buffer(&self.side_mem_ee_buf, 0, None);
-            encoder.clear_buffer(&self.hash_data_buf, (49_217 * 4) as u64, Some(12));
-        } else if !contact_allowed && self.contact_was_allowed {
+        if (contact_allowed != self.contact_was_allowed) || post_seam_zip_init {
             encoder.clear_buffer(&self.side_mem_vt_buf, 0, None);
             encoder.clear_buffer(&self.side_mem_ee_buf, 0, None);
             encoder.clear_buffer(&self.hash_data_buf, (49_217 * 4) as u64, Some(12));
@@ -4563,7 +4561,8 @@ impl GpuInflatableSolver {
         let res_contact_boost = (0.025 / avg_edge_c).clamp(1.0, 2.0);
         let bt_contact_boost = if ov.seam_gap_scale < 0.99 { 2.0 } else { 1.0 };
         let base_contacts = if use_ogc { 6.0 } else { 9.0 };
-        let target_contacts = (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
+        let target_contacts =
+            (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
         let active_contact_stride = (substeps / target_contacts.max(6)).max(1);
         let contact_stride = if self.ogc_saturated_last_frame {
             (active_contact_stride / 2).max(1)
@@ -5110,12 +5109,8 @@ impl GpuInflatableSolver {
 
     /// Refresh zero-copy render VBOs & seam lines without advancing physics (e.g. while paused).
     pub fn refresh_render_buffers(&mut self, visual: RenderVisualParams) {
-        let uniforms = self.build_uniforms(
-            1.0 / (60.0 * 18.0),
-            18,
-            visual,
-            GpuStepOverrides::default(),
-        );
+        let uniforms =
+            self.build_uniforms(1.0 / (60.0 * 18.0), 18, visual, GpuStepOverrides::default());
         self.ctx
             .queue
             .write_buffer(&self.sim_uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -5292,12 +5287,11 @@ impl GpuInflatableSolver {
                             }
                             if dm_frame_gpu.is_finite() && frame_dt > 1e-9 {
                                 g.last_flow_kg_s = dm_frame_gpu / frame_dt;
-                                if g.valve == ValveAction::Inflate {
-                                    total_res_draw_kg += dm_frame_gpu;
-                                } else if g.regulated_flow_limited
-                                    && !g.sealed
-                                    && g.valve == ValveAction::Closed
-                                    && dm_frame_gpu > 0.0
+                                if g.valve == ValveAction::Inflate
+                                    || (g.regulated_flow_limited
+                                        && !g.sealed
+                                        && g.valve == ValveAction::Closed
+                                        && dm_frame_gpu > 0.0)
                                 {
                                     total_res_draw_kg += dm_frame_gpu;
                                 }
@@ -5383,8 +5377,7 @@ impl GpuInflatableSolver {
         // During critical startup frames, active backtrack escalation, or when both async
         // readback slots are already in flight (heavy high-res mesh), wait for telemetry
         // before advancing so GPU work never piles up unverified ahead of backtracking.
-        let both_slots_busy =
-            self.readback_slots[0].in_flight && self.readback_slots[1].in_flight;
+        let both_slots_busy = self.readback_slots[0].in_flight && self.readback_slots[1].in_flight;
         if both_slots_busy
             || (self.adaptive_backtracking_enabled
                 && self.ckpt_pending_verify
@@ -5400,7 +5393,8 @@ impl GpuInflatableSolver {
         let cur = self.readback_cursor;
         let harvested = self.harvest_ready_slots_in_order();
 
-        let (base_substeps, mut sub_eff, mut ov, in_cooldown) = self.compute_base_overrides(substeps);
+        let (base_substeps, mut sub_eff, mut ov, in_cooldown) =
+            self.compute_base_overrides(substeps);
         let mut iter_eff = iterations.max(1);
 
         self.maybe_untangle_on_contact_init();
@@ -5544,12 +5538,13 @@ impl GpuInflatableSolver {
             if !restore_ckpt {
                 solver.maybe_untangle_on_contact_init();
             }
-            let mut encoder = solver
-                .ctx
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("inflatacad_gpu_step_sync"),
-                });
+            let mut encoder =
+                solver
+                    .ctx
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("inflatacad_gpu_step_sync"),
+                    });
             if restore_ckpt {
                 solver.record_restore_vram_checkpoint(&mut encoder);
             } else if save_ckpt {
@@ -5598,7 +5593,9 @@ impl GpuInflatableSolver {
                     }
                 });
             while !solver.readback_slots[0].f32_ready.load(Ordering::Acquire)
-                || !solver.readback_slots[0].atomic_ready.load(Ordering::Acquire)
+                || !solver.readback_slots[0]
+                    .atomic_ready
+                    .load(Ordering::Acquire)
             {
                 let _ = solver.ctx.device.poll(wgpu::PollType::wait_indefinitely());
             }
@@ -5618,8 +5615,7 @@ impl GpuInflatableSolver {
             if s.last_non_finite {
                 1e9
             } else {
-                (s.last_intersection_count as f64)
-                    + (s.last_max_strain - 25.0).max(0.0) * 0.05
+                (s.last_intersection_count as f64) + (s.last_max_strain - 25.0).max(0.0) * 0.05
             }
         };
         let severe_only = in_cooldown && self.recovery_cooldown_steps > 3;
@@ -5709,7 +5705,11 @@ impl GpuInflatableSolver {
         let q = &self.ctx.queue;
         q.write_buffer(&self.pos_buf, 0, bytemuck::cast_slice(&pos_data));
         q.write_buffer(&self.prev_pos_buf, 0, bytemuck::cast_slice(&prev_data));
-        q.write_buffer(&self.contact_detect_pos_buf, 0, bytemuck::cast_slice(&pos_data));
+        q.write_buffer(
+            &self.contact_detect_pos_buf,
+            0,
+            bytemuck::cast_slice(&pos_data),
+        );
     }
 
     pub fn readback_vert_contact_forces(&self) -> Vec<[f64; 3]> {

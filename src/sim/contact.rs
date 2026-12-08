@@ -798,7 +798,9 @@ impl<V: Copy + Default> FlatU64Map<V> {
     }
 
     pub fn ensure_capacity_for(&mut self, expected_items: usize) {
-        let needed = (expected_items.saturating_mul(4)).next_power_of_two().max(1024);
+        let needed = (expected_items.saturating_mul(4))
+            .next_power_of_two()
+            .max(1024);
         if needed > self.keys.len() {
             let shift = 64 - needed.trailing_zeros();
             self.keys.clear();
@@ -878,8 +880,16 @@ impl ContactSideMemory {
 
 #[derive(Clone, Copy)]
 pub enum ContactKind {
-    Vt { v: usize, tri: usize, side: i8 },
-    Ee { ea: usize, eb: usize, prev_sn: [f32; 3] },
+    Vt {
+        v: usize,
+        tri: usize,
+        side: i8,
+    },
+    Ee {
+        ea: usize,
+        eb: usize,
+        prev_sn: [f32; 3],
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -1133,7 +1143,11 @@ pub fn detect_candidates_and_ogc_bounds(
                             };
 
                             let dist = dist_sq.sqrt();
-                            let bound_dist = if is_hinge { dist } else { dist.max(d_contact * 0.25) };
+                            let bound_dist = if is_hinge {
+                                dist
+                            } else {
+                                dist.max(d_contact * 0.25)
+                            };
                             local.push(RawVtCand {
                                 v,
                                 tri: t,
@@ -1302,7 +1316,11 @@ pub fn detect_candidates_and_ogc_bounds(
                                     (d, [sn64[0] as f32, sn64[1] as f32, sn64[2] as f32], true)
                                 };
 
-                            let bound_dist = if is_hinge { dist } else { dist.max(d_contact * 0.25) };
+                            let bound_dist = if is_hinge {
+                                dist
+                            } else {
+                                dist.max(d_contact * 0.25)
+                            };
                             local.push(RawEeCand {
                                 ea,
                                 eb,
@@ -1478,6 +1496,7 @@ pub fn refresh_substep_constraints(
 
 /// Majorized XPBD Signorini inequality projection (`C = n·(x_v - x_tri) - d >= 0`, `λ_n >= 0`)
 /// executed inside every Gauss–Seidel iteration. Exact momentum conservation and exact `λ_n`.
+#[allow(clippy::too_many_arguments)]
 pub fn project_contacts_xpbd(
     pos: &mut [f64],
     inv_mass: &[f64],
@@ -1535,7 +1554,8 @@ pub fn project_contacts_xpbd(
             let im1 = inv_mass[c.v1] * inv_mass_scale;
             let im2 = inv_mass[c.v2] * inv_mass_scale;
             let im3 = inv_mass[c.v3] * inv_mass_scale;
-            let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+            let w_sum =
+                c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
             if w_sum < 1e-14 {
                 continue;
             }
@@ -1587,6 +1607,7 @@ pub fn project_contacts_xpbd(
 
 /// Applies XPBD Coulomb tangential friction (`|Δx_t| <= μ · λ_n · W_c`) strictly once per substep
 /// after the last constraint iteration from accumulated `λ_n`.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_substep_contact_friction(
     pos: &mut [f64],
     prev_pos: &[f64],
@@ -1717,12 +1738,11 @@ pub fn clamp_ogc_displacement(pos: &mut [f64], detect_pos: &[f64], ogc_bounds: &
         hit.load(std::sync::atomic::Ordering::Relaxed)
     } else {
         let mut hit = false;
-        for i in 0..n_v {
+        for (i, &bv) in ogc_bounds.iter().enumerate() {
             let i3 = i * 3;
             let dx = pos[i3] - detect_pos[i3];
             let dy = pos[i3 + 1] - detect_pos[i3 + 1];
             let dz = pos[i3 + 2] - detect_pos[i3 + 2];
-            let bv = ogc_bounds[i];
             let len_sq = dx * dx + dy * dy + dz * dz;
             if len_sq > bv * bv {
                 let s = bv / len_sq.sqrt();
@@ -1752,12 +1772,11 @@ pub fn check_ogc_saturation(pos: &[f64], detect_pos: &[f64], ogc_bounds: &[f64])
                 dx * dx + dy * dy + dz * dz >= SAT_SQ * bv * bv
             })
     } else {
-        for i in 0..n_v {
+        for (i, &bv) in ogc_bounds.iter().enumerate() {
             let i3 = i * 3;
             let dx = pos[i3] - detect_pos[i3];
             let dy = pos[i3 + 1] - detect_pos[i3 + 1];
             let dz = pos[i3 + 2] - detect_pos[i3 + 2];
-            let bv = ogc_bounds[i];
             if dx * dx + dy * dy + dz * dz >= SAT_SQ * bv * bv {
                 return true;
             }

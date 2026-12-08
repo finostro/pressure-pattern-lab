@@ -279,7 +279,13 @@ pub fn find_seam_bridge_partner(
                 + (if diff_piece { 20 } else { 0 })
                 + (if same_chamber { 10 } else { 0 });
             if best.as_ref().is_none_or(|b| score > b.0) {
-                best = Some((score, seam.id.clone(), seam.name.clone(), ma.clone(), mb.clone()));
+                best = Some((
+                    score,
+                    seam.id.clone(),
+                    seam.name.clone(),
+                    ma.clone(),
+                    mb.clone(),
+                ));
             }
         }
     }
@@ -637,7 +643,10 @@ fn apply_seam_bridge_plan(
 
     // 1. Add U-shaped 3-segment internal sew outlines on Host A and Host B
     let il_a_id = {
-        let pa = project.pieces.iter_mut().find(|p| p.id == plan.piece_a_id)?;
+        let pa = project
+            .pieces
+            .iter_mut()
+            .find(|p| p.id == plan.piece_a_id)?;
         add_internal_sew_line_ex(
             pa,
             format!("{patch_name} Outline"),
@@ -647,7 +656,10 @@ fn apply_seam_bridge_plan(
         )
     };
     let il_b_id = {
-        let pb = project.pieces.iter_mut().find(|p| p.id == plan.piece_b_id)?;
+        let pb = project
+            .pieces
+            .iter_mut()
+            .find(|p| p.id == plan.piece_b_id)?;
         add_internal_sew_line_ex(
             pb,
             format!("{patch_name} Outline"),
@@ -668,12 +680,42 @@ fn apply_seam_bridge_plan(
         offset_x: 0.0,
         offset_y: 0.0,
         vertices: vec![
-            PatternVertex { id: gen_id("v"), x: 0.0, y: 0.0, is_anchor: true },
-            PatternVertex { id: gen_id("v"), x: 0.0, y: -ha, is_anchor: true },
-            PatternVertex { id: gen_id("v"), x: w, y: -ha, is_anchor: true },
-            PatternVertex { id: gen_id("v"), x: w, y: 0.0, is_anchor: true },
-            PatternVertex { id: gen_id("v"), x: w, y: hb, is_anchor: true },
-            PatternVertex { id: gen_id("v"), x: 0.0, y: hb, is_anchor: true },
+            PatternVertex {
+                id: gen_id("v"),
+                x: 0.0,
+                y: 0.0,
+                is_anchor: true,
+            },
+            PatternVertex {
+                id: gen_id("v"),
+                x: 0.0,
+                y: -ha,
+                is_anchor: true,
+            },
+            PatternVertex {
+                id: gen_id("v"),
+                x: w,
+                y: -ha,
+                is_anchor: true,
+            },
+            PatternVertex {
+                id: gen_id("v"),
+                x: w,
+                y: 0.0,
+                is_anchor: true,
+            },
+            PatternVertex {
+                id: gen_id("v"),
+                x: w,
+                y: hb,
+                is_anchor: true,
+            },
+            PatternVertex {
+                id: gen_id("v"),
+                x: 0.0,
+                y: hb,
+                is_anchor: true,
+            },
         ],
         holes: None,
         internal_lines: Vec::new(),
@@ -807,7 +849,12 @@ fn apply_interior_plan(
         .pieces
         .iter()
         .find(|p| p.id == plan.piece_id)
-        .map(|p| Vec2::new(p.offset_x + plan.center_local.x, p.offset_y + plan.center_local.y))
+        .map(|p| {
+            Vec2::new(
+                p.offset_x + plan.center_local.x,
+                p.offset_y + plan.center_local.y,
+            )
+        })
         .unwrap_or(Vec2::new(0.0, 0.0));
     let (ox, oy) = find_non_overlapping_offset(project, &patch_piece, near_world);
     patch_piece.offset_x = ox;
@@ -1123,7 +1170,12 @@ fn reconcile_patch_seams(
         .seams
         .retain(|s| !s.members.iter().any(|m| m.piece_id == patch_id));
     for (tag, m0, m1) in desired {
-        push_two_way_seam(project, format!("{patch_name} ({tag})"), m0.clone(), m1.clone());
+        push_two_way_seam(
+            project,
+            format!("{patch_name} ({tag})"),
+            m0.clone(),
+            m1.clone(),
+        );
     }
 }
 
@@ -1277,7 +1329,13 @@ fn sync_interior_from_host(
         ));
     }
 
-    reconcile_patch_seams(project, patch_id, &patch_name, &desired_seams, need_seam_rebuild);
+    reconcile_patch_seams(
+        project,
+        patch_id,
+        &patch_name,
+        &desired_seams,
+        need_seam_rebuild,
+    );
 }
 
 /// Sync an `Interior` linked patch's host cloth outline when the user edits the patch piece itself.
@@ -1345,8 +1403,14 @@ fn remap_bridge_interior_points(
     if old_w < 1e-5 || new_w < 1e-5 || pts.len() < 3 {
         return;
     }
-    let old_e = Vec2::new((old_end.x - old_start.x) / old_w, (old_end.y - old_start.y) / old_w);
-    let new_e = Vec2::new((new_end.x - new_start.x) / new_w, (new_end.y - new_start.y) / new_w);
+    let old_e = Vec2::new(
+        (old_end.x - old_start.x) / old_w,
+        (old_end.y - old_start.y) / old_w,
+    );
+    let new_e = Vec2::new(
+        (new_end.x - new_start.x) / new_w,
+        (new_end.y - new_start.y) / new_w,
+    );
     let n = pts.len();
     for p in pts.iter_mut().take(n - 1).skip(1) {
         let rx = p.x - old_start.x;
@@ -1483,7 +1547,10 @@ fn sync_seam_bridge_from_hosts(
     let old_na = inward_normal_for_piece(
         &project.pieces[idx_a],
         old_a0,
-        Vec2::new(0.5 * (old_a0.x + old_a_end.x), 0.5 * (old_a0.y + old_a_end.y)),
+        Vec2::new(
+            0.5 * (old_a0.x + old_a_end.x),
+            0.5 * (old_a0.y + old_a_end.y),
+        ),
         old_a_end,
     );
     let new_na = inward_normal_for_piece(&project.pieces[idx_a], new_a0, new_a_mid, new_a_end);
@@ -1491,7 +1558,10 @@ fn sync_seam_bridge_from_hosts(
     let old_nb = inward_normal_for_piece(
         &project.pieces[idx_b],
         old_b0,
-        Vec2::new(0.5 * (old_b0.x + old_b_end.x), 0.5 * (old_b0.y + old_b_end.y)),
+        Vec2::new(
+            0.5 * (old_b0.x + old_b_end.x),
+            0.5 * (old_b0.y + old_b_end.y),
+        ),
         old_b_end,
     );
     let new_nb = inward_normal_for_piece(&project.pieces[idx_b], new_b0, new_b_mid, new_b_end);
@@ -1540,8 +1610,14 @@ fn sync_seam_bridge_from_hosts(
     let w_a = new_a0.dist(new_a_end).max(1e-5);
     let w_b = new_b0.dist(new_b_end).max(1e-5);
     let w_avg = 0.5 * (w_a + w_b);
-    let ea = Vec2::new((new_a_end.x - new_a0.x) / w_a, (new_a_end.y - new_a0.y) / w_a);
-    let eb = Vec2::new((new_b_end.x - new_b0.x) / w_b, (new_b_end.y - new_b0.y) / w_b);
+    let ea = Vec2::new(
+        (new_a_end.x - new_a0.x) / w_a,
+        (new_a_end.y - new_a0.y) / w_a,
+    );
+    let eb = Vec2::new(
+        (new_b_end.x - new_b0.x) / w_b,
+        (new_b_end.y - new_b0.y) / w_b,
+    );
     let scale_u_a = w_avg / w_a;
     let scale_u_b = w_avg / w_b;
 
@@ -1742,7 +1818,13 @@ fn sync_seam_bridge_from_hosts(
         ));
     }
 
-    reconcile_patch_seams(project, patch_id, &patch_name, &desired_seams, need_seam_rebuild);
+    reconcile_patch_seams(
+        project,
+        patch_id,
+        &patch_name,
+        &desired_seams,
+        need_seam_rebuild,
+    );
 }
 
 /// Reverse sync: when the user directly edits/resizes the `SeamBridge` patch piece itself,

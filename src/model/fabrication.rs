@@ -145,6 +145,12 @@ fn outer_anchor_indices(piece: &PatternPiece) -> Vec<usize> {
     anchors
 }
 
+type SplicedBoundaries = (
+    Vec<PatternVertex>,
+    HashMap<usize, usize>,
+    HashMap<usize, usize>,
+);
+
 /// Splices the outer boundaries of `keep` and `absorb` (already transformed by `tr`)
 /// along `keep_side` and `absorb_side`.
 ///
@@ -155,7 +161,7 @@ fn splice_outer_boundaries(
     absorb: &PatternPiece,
     absorb_side_idx: usize,
     tr: Rigid2D,
-) -> Option<(Vec<PatternVertex>, HashMap<usize, usize>, HashMap<usize, usize>)> {
+) -> Option<SplicedBoundaries> {
     let ka_list = outer_anchor_indices(keep);
     let kb_list = outer_anchor_indices(absorb);
     let ka = ka_list.len();
@@ -357,9 +363,14 @@ pub fn check_seam_joinability(
     }
 
     // Build candidate merged polygon and verify zero 2D self-overlap.
-    let (merged_verts, _, _) =
-        splice_outer_boundaries(keep, keep_side.side_index, absorb, absorb_side.side_index, tr)
-            .ok_or_else(|| "Failed to splice outer boundaries".to_string())?;
+    let (merged_verts, _, _) = splice_outer_boundaries(
+        keep,
+        keep_side.side_index,
+        absorb,
+        absorb_side.side_index,
+        tr,
+    )
+    .ok_or_else(|| "Failed to splice outer boundaries".to_string())?;
     let mpts: Vec<Vec2> = merged_verts.iter().map(|v| Vec2::new(v.x, v.y)).collect();
     let merged_signed_area = polygon_signed_area(&mpts);
     let expected_area = get_piece_area(keep) + get_piece_area(absorb);
@@ -396,10 +407,10 @@ pub fn check_seam_joinability(
     }
 
     // Also guard against one piece's centroid falling inside the other.
-    let ab_cx: f64 = absorb_outer_pts.iter().map(|p| p.x).sum::<f64>()
-        / (absorb_outer_pts.len().max(1) as f64);
-    let ab_cy: f64 = absorb_outer_pts.iter().map(|p| p.y).sum::<f64>()
-        / (absorb_outer_pts.len().max(1) as f64);
+    let ab_cx: f64 =
+        absorb_outer_pts.iter().map(|p| p.x).sum::<f64>() / (absorb_outer_pts.len().max(1) as f64);
+    let ab_cy: f64 =
+        absorb_outer_pts.iter().map(|p| p.y).sum::<f64>() / (absorb_outer_pts.len().max(1) as f64);
     if is_point_in_polygon(Vec2::new(ab_cx, ab_cy), &keep_outer_pts) {
         return Err("Joined pieces overlap in 2D".into());
     }
@@ -614,12 +625,12 @@ fn coalesce_collinear_self_seams(project: &mut InflatableProject, piece_id: &str
         project.seams.remove(drop_seam_idx);
         for seam in &mut project.seams {
             for m in &mut seam.members {
-                if m.piece_id == piece_id && m.kind == SeamMemberKind::Boundary {
-                    if let Some(old_s) = m.side_index {
-                        if let Some(&ns) = side_remap.get(&old_s) {
-                            m.side_index = Some(ns);
-                        }
-                    }
+                if m.piece_id == piece_id
+                    && m.kind == SeamMemberKind::Boundary
+                    && let Some(old_s) = m.side_index
+                    && let Some(&ns) = side_remap.get(&old_s)
+                {
+                    m.side_index = Some(ns);
                 }
             }
         }
@@ -627,7 +638,10 @@ fn coalesce_collinear_self_seams(project: &mut InflatableProject, piece_id: &str
 }
 
 /// Joins the two pieces connected by `seam_id` in-place on `project`.
-pub fn join_seam_in_place(project: &mut InflatableProject, seam_id: &str) -> Result<String, String> {
+pub fn join_seam_in_place(
+    project: &mut InflatableProject,
+    seam_id: &str,
+) -> Result<String, String> {
     let seam_idx = project
         .seams
         .iter()
@@ -753,10 +767,10 @@ pub fn join_seam_in_place(project: &mut InflatableProject, seam_id: &str) -> Res
         if let Some(&ns) = absorb_side_map.get(&old_s) {
             if let Some(&val) = absorb_piece.side_seam_allowance_cm.get(&old_s) {
                 merged_allow.insert(ns, val);
-            } else if let Some(ab_def) = absorb_piece.seam_allowance_cm {
-                if (ab_def - keep_def_allow).abs() > 1e-4 {
-                    merged_allow.insert(ns, ab_def);
-                }
+            } else if let Some(ab_def) = absorb_piece.seam_allowance_cm
+                && (ab_def - keep_def_allow).abs() > 1e-4
+            {
+                merged_allow.insert(ns, ab_def);
             }
         }
     }
@@ -826,26 +840,26 @@ pub fn join_seam_in_place(project: &mut InflatableProject, seam_id: &str) -> Res
     for seam in &mut project.seams {
         for m in &mut seam.members {
             if m.piece_id == keep_id && m.kind == SeamMemberKind::Boundary {
-                if let Some(old_s) = m.side_index {
-                    if let Some(&ns) = keep_side_map.get(&old_s) {
-                        m.side_index = Some(ns);
-                    }
+                if let Some(old_s) = m.side_index
+                    && let Some(&ns) = keep_side_map.get(&old_s)
+                {
+                    m.side_index = Some(ns);
                 }
             } else if m.piece_id == absorb_id {
                 m.piece_id = keep_id.clone();
                 match m.kind {
                     SeamMemberKind::Boundary => {
-                        if let Some(old_s) = m.side_index {
-                            if let Some(&ns) = absorb_side_map.get(&old_s) {
-                                m.side_index = Some(ns);
-                            }
+                        if let Some(old_s) = m.side_index
+                            && let Some(&ns) = absorb_side_map.get(&old_s)
+                        {
+                            m.side_index = Some(ns);
                         }
                     }
                     SeamMemberKind::Internal => {
-                        if let Some(old_lid) = &m.internal_line_id {
-                            if let Some(new_lid) = iline_id_remap.get(old_lid) {
-                                m.internal_line_id = Some(new_lid.clone());
-                            }
+                        if let Some(old_lid) = &m.internal_line_id
+                            && let Some(new_lid) = iline_id_remap.get(old_lid)
+                        {
+                            m.internal_line_id = Some(new_lid.clone());
                         }
                     }
                 }
@@ -860,7 +874,10 @@ pub fn join_seam_in_place(project: &mut InflatableProject, seam_id: &str) -> Res
 }
 
 /// Nudges any pieces whose 1:1 cut outlines overlap after joining so exported plots never collide.
-fn resolve_cut_overlaps_after_join(project: &mut InflatableProject, joined_piece_ids: &HashSet<String>) {
+fn resolve_cut_overlaps_after_join(
+    project: &mut InflatableProject,
+    joined_piece_ids: &HashSet<String>,
+) {
     if project.pieces.len() < 2 {
         return;
     }
@@ -986,10 +1003,10 @@ pub fn auto_detect_joinable_seams(project: &InflatableProject) -> Vec<String> {
         let Some(si) = working.seams.iter().position(|s| s.id == sid) else {
             continue;
         };
-        if check_seam_joinability(&working, si).is_ok() {
-            if join_seam_in_place(&mut working, &sid).is_ok() {
-                detected.push(sid);
-            }
+        if check_seam_joinability(&working, si).is_ok()
+            && join_seam_in_place(&mut working, &sid).is_ok()
+        {
+            detected.push(sid);
         }
     }
 

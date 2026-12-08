@@ -333,7 +333,10 @@ fn export_prepared_project_to_svg(project: &InflatableProject) -> String {
     //    stitch-direction arrows, and in-piece seam IDs)
     let polyline_mid_tangent = |pts: &[Vec2], reverse: bool| -> (Vec2, Vec2) {
         if pts.len() < 2 {
-            return (pts.first().copied().unwrap_or(Vec2::new(0.0, 0.0)), Vec2::new(1.0, 0.0));
+            return (
+                pts.first().copied().unwrap_or(Vec2::new(0.0, 0.0)),
+                Vec2::new(1.0, 0.0),
+            );
         }
         let total = polyline_length(pts);
         let half = total * 0.5;
@@ -383,7 +386,13 @@ fn export_prepared_project_to_svg(project: &InflatableProject) -> String {
             let Some(piece) = project.pieces.iter().find(|p| p.id == m.piece_id) else {
                 continue;
             };
-            let (pts, normal, length_cm, is_full_loop, is_hole): (Vec<Vec2>, Vec2, f64, bool, bool) = match m.kind {
+            let (pts, normal, length_cm, is_full_loop, is_hole): (
+                Vec<Vec2>,
+                Vec2,
+                f64,
+                bool,
+                bool,
+            ) = match m.kind {
                 SeamMemberKind::Boundary => {
                     let Some(side_idx) = m.side_index else {
                         continue;
@@ -394,7 +403,13 @@ fn export_prepared_project_to_svg(project: &InflatableProject) -> String {
                     else {
                         continue;
                     };
-                    (side.points, side.normal, side.length_cm, side.is_full_loop, side.hole_id.is_some())
+                    (
+                        side.points,
+                        side.normal,
+                        side.length_cm,
+                        side.is_full_loop,
+                        side.hole_id.is_some(),
+                    )
                 }
                 SeamMemberKind::Internal => {
                     let Some(lid) = m.internal_line_id.as_ref() else {
@@ -407,7 +422,13 @@ fn export_prepared_project_to_svg(project: &InflatableProject) -> String {
                     let Some(seg) = segs.get(m.side_index.unwrap_or(0)) else {
                         continue;
                     };
-                    (seg.points.clone(), Vec2::new(0.0, 1.0), seg.length_cm, false, false)
+                    (
+                        seg.points.clone(),
+                        Vec2::new(0.0, 1.0),
+                        seg.length_cm,
+                        false,
+                        false,
+                    )
                 }
             };
             if pts.len() < 2 {

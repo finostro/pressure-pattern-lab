@@ -138,6 +138,11 @@ impl UiPrefs {
                     .join("prefs.json"),
             );
         }
+        if let Ok(appdata) = std::env::var("APPDATA")
+            && !appdata.is_empty()
+        {
+            return Some(PathBuf::from(appdata).join("inflatacad").join("prefs.json"));
+        }
         None
     }
 
@@ -149,6 +154,9 @@ impl UiPrefs {
             return Self::default();
         };
         let mut prefs: Self = serde_json::from_str(&raw).unwrap_or_default();
+        if !prefs.solver_method.is_available() {
+            prefs.solver_method = SolverMethod::Xpbd;
+        }
         prefs.prune_missing_recent();
         prefs
     }

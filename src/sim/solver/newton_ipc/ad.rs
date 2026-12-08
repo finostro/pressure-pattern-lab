@@ -12,7 +12,11 @@ pub struct HD<const N: usize> {
 
 impl<const N: usize> HD<N> {
     pub fn cst(v: f64) -> Self {
-        Self { v, g: [0.0; N], h: [[0.0; N]; N] }
+        Self {
+            v,
+            g: [0.0; N],
+            h: [[0.0; N]; N],
+        }
     }
 
     pub fn var(v: f64, i: usize) -> Self {

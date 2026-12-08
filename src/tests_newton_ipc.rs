@@ -16,11 +16,18 @@ use crate::sim::{InflatableSolver, SolverMethod};
 
 fn rel_err(a: &[f64], b: &[f64]) -> f64 {
     let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs())).max(1e-300);
-    a.iter().zip(b).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs())) / scale
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+        / scale
 }
 
 /// Returns (gradient error, Hessian error) of `f` against central differences.
-fn fd_check<const N: usize>(x0: [f64; N], h: f64, f: impl Fn(&[f64; N]) -> (f64, [f64; N], [[f64; N]; N])) -> (f64, f64) {
+fn fd_check<const N: usize>(
+    x0: [f64; N],
+    h: f64,
+    f: impl Fn(&[f64; N]) -> (f64, [f64; N], [[f64; N]; N]),
+) -> (f64, f64) {
     let (_, g, hm) = f(&x0);
     let mut g_fd = [0.0; N];
     let mut h_fd = vec![0.0; N * N];
@@ -75,7 +82,16 @@ fn woven(r: [[f64; 2]; 3]) -> WovenTriData {
 }
 
 fn test_mat() -> MemMat {
-    MemMat { e_u: 8.0e4, e_v: 1.0e5, crimp_u: 0.012, crimp_v: 0.008, toe: 0.3, g: 1.4e4, g_lock: 6.5e4, sin_lock: 0.57 }
+    MemMat {
+        e_u: 8.0e4,
+        e_v: 1.0e5,
+        crimp_u: 0.012,
+        crimp_v: 0.008,
+        toe: 0.3,
+        g: 1.4e4,
+        g_lock: 6.5e4,
+        sin_lock: 0.57,
+    }
 }
 
 // ---------- M0: element derivative checks ----------
@@ -86,20 +102,37 @@ fn newton_fd_membrane_all_branches() {
     let wt = woven(rest);
     let m = test_mat();
     // (eps_u, eps_v, shear): tension past crimp, toe, compression, past shear lock.
-    for (su, sv, sh) in [(0.03, 0.02, 0.1), (0.004, 0.003, 0.05), (-0.02, -0.01, 0.2), (0.02, -0.03, 0.8)] {
+    for (su, sv, sh) in [
+        (0.03, 0.02, 0.1),
+        (0.004, 0.003, 0.05),
+        (-0.02, -0.01, 0.2),
+        (0.02, -0.03, 0.8),
+    ] {
         let mut x0 = [0.0; 9];
         for i in 0..3 {
-            let p = [rest[i][0] * (1.0 + su) + sh * rest[i][1], rest[i][1] * (1.0 + sv), 0.0];
+            let p = [
+                rest[i][0] * (1.0 + su) + sh * rest[i][1],
+                rest[i][1] * (1.0 + sv),
+                0.0,
+            ];
             let q = rot(p);
             x0[i * 3..i * 3 + 3].copy_from_slice(&[q[0] + 0.1, q[1] - 0.2, q[2] + 0.05]);
         }
-        let (eg, eh) = fd_check(x0, 1e-7, |x| elements::membrane(&flat::<3, 9>(x), &wt, &m, true, false));
+        let (eg, eh) = fd_check(x0, 1e-7, |x| {
+            elements::membrane(&flat::<3, 9>(x), &wt, &m, true, false)
+        });
         println!("membrane su={su} sv={sv} sh={sh}: grad err {eg:.2e}, hess err {eh:.2e}");
-        assert!(eg < 1e-6 && eh < 1e-6, "membrane FD mismatch: {eg:.2e} {eh:.2e}");
+        assert!(
+            eg < 1e-6 && eh < 1e-6,
+            "membrane FD mismatch: {eg:.2e} {eh:.2e}"
+        );
         let (_, _, hp) = elements::membrane(&flat::<3, 9>(&x0), &wt, &m, true, true);
         let (w, _) = dense::sym_eigen(&hp);
         let scale = w.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
-        assert!(w.iter().all(|&l| l > -1e-9 * scale), "projected membrane Hessian not PSD: {w:?}");
+        assert!(
+            w.iter().all(|&l| l > -1e-9 * scale),
+            "projected membrane Hessian not PSD: {w:?}"
+        );
     }
 }
 
@@ -112,22 +145,39 @@ fn newton_fd_edge_spring() {
         x0[..3].copy_from_slice(&a);
         x0[3..].copy_from_slice(&b);
         let (eg, eh) = fd_check(x0, 1e-7, |x| {
-            elements::edge_spring([x[0], x[1], x[2]], [x[3], x[4], x[5]], 0.02, 5e4, true, false)
+            elements::edge_spring(
+                [x[0], x[1], x[2]],
+                [x[3], x[4], x[5]],
+                0.02,
+                5e4,
+                true,
+                false,
+            )
         });
-        assert!(eg < 1e-6 && eh < 1e-6, "edge FD mismatch: {eg:.2e} {eh:.2e}");
+        assert!(
+            eg < 1e-6 && eh < 1e-6,
+            "edge FD mismatch: {eg:.2e} {eh:.2e}"
+        );
     }
 }
 
 #[test]
 fn newton_fd_hinge() {
-    let pts = [[0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.012, 0.02, 0.004], [0.017, -0.022, 0.009]];
+    let pts = [
+        [0.0, 0.0, 0.0],
+        [0.03, 0.0, 0.0],
+        [0.012, 0.02, 0.004],
+        [0.017, -0.022, 0.009],
+    ];
     let mut x0 = [0.0; 12];
     for k in 0..4 {
         x0[k * 3..k * 3 + 3].copy_from_slice(&rot(pts[k]));
     }
     let th = elements::dihedral::<f64>(pts[0], pts[1], pts[2], pts[3]);
     assert!(th.abs() > 0.1);
-    let (eg, _) = fd_check(x0, 1e-7, |x| elements::hinge(&flat::<4, 12>(x), 0.15, 3e-3, true));
+    let (eg, _) = fd_check(x0, 1e-7, |x| {
+        elements::hinge(&flat::<4, 12>(x), 0.15, 3e-3, true)
+    });
     // Gauss–Newton Hessian: k ∇θ ∇θᵀ.
     let (_, gt) = elements::dihedral_grad(&flat::<4, 12>(&x0));
     let (_, _, h) = elements::hinge(&flat::<4, 12>(&x0), 0.15, 3e-3, true);
@@ -139,15 +189,27 @@ fn newton_fd_hinge() {
 
 #[test]
 fn newton_dihedral_grad_matches_ad() {
-    use crate::sim::solver::newton_ipc::ad::lift;
     use crate::sim::solver::newton_ipc::ad::HD;
-    for (k, o1) in [[0.3, -0.4, 0.5], [0.2, 0.7, -0.3], [-0.5, -0.2, -0.6]].into_iter().enumerate() {
-        let x = [rot([0.0, 0.0, 0.0]), rot([1.0, 0.1, 0.0]), rot([0.4, 0.8, 0.1]), rot(o1)];
+    use crate::sim::solver::newton_ipc::ad::lift;
+    for (k, o1) in [[0.3, -0.4, 0.5], [0.2, 0.7, -0.3], [-0.5, -0.2, -0.6]]
+        .into_iter()
+        .enumerate()
+    {
+        let x = [
+            rot([0.0, 0.0, 0.0]),
+            rot([1.0, 0.1, 0.0]),
+            rot([0.4, 0.8, 0.1]),
+            rot(o1),
+        ];
         let p = lift::<12, 4>(x);
         let th = elements::dihedral::<HD<12>>(p[0], p[1], p[2], p[3]);
         let (a, g) = elements::dihedral_grad(&x);
         assert!((a - th.v).abs() < 1e-12, "case {k}: angle {a} vs {}", th.v);
-        assert!(rel_err(&g, &th.g) < 1e-10, "case {k}: grad {g:?} vs {:?}", th.g);
+        assert!(
+            rel_err(&g, &th.g) < 1e-10,
+            "case {k}: grad {g:?} vs {:?}",
+            th.g
+        );
     }
 }
 
@@ -160,11 +222,18 @@ fn newton_fd_pressure_tet() {
         let (v, g) = elements::tet_volume(c, &p);
         (v, g, elements::tet_volume_hess(c, &p, 1.0, false))
     });
-    assert!(eg < 1e-6 && eh < 1e-6, "tet volume FD mismatch: {eg:.2e} {eh:.2e}");
+    assert!(
+        eg < 1e-6 && eh < 1e-6,
+        "tet volume FD mismatch: {eg:.2e} {eh:.2e}"
+    );
 }
 
 fn pair_prims(x: &[f64; 12]) -> Prims {
-    let l = |a: usize, b: usize| (0..3).map(|k| (x[a * 3 + k] - x[b * 3 + k]).powi(2)).sum::<f64>();
+    let l = |a: usize, b: usize| {
+        (0..3)
+            .map(|k| (x[a * 3 + k] - x[b * 3 + k]).powi(2))
+            .sum::<f64>()
+    };
     Prims {
         tris: vec![[1, 2, 3]],
         edges: vec![[0, 1], [2, 3]],
@@ -190,19 +259,59 @@ fn newton_fd_ipc_barrier_pairs() {
         for k in 0..3 {
             x0[3 + k * 3..6 + k * 3].copy_from_slice(&rot(tri[k]));
         }
-        let ty = contact::pt_type(flat::<4, 12>(&x0)[0], flat::<4, 12>(&x0)[1], flat::<4, 12>(&x0)[2], flat::<4, 12>(&x0)[3]);
+        let ty = contact::pt_type(
+            flat::<4, 12>(&x0)[0],
+            flat::<4, 12>(&x0)[1],
+            flat::<4, 12>(&x0)[2],
+            flat::<4, 12>(&x0)[3],
+        );
         let prims = pair_prims(&x0);
         let (eg, eh) = fd_check(x0, 1e-9, |x| {
             contact::pair_eval(&prims, x, Pair::PT(0, 0), sh, false).unwrap()
         });
         println!("barrier {name} ({ty:?}): grad err {eg:.2e}, hess err {eh:.2e}");
-        assert!(eg < 1e-6 && eh < 1e-5, "{name} barrier FD mismatch: {eg:.2e} {eh:.2e}");
+        assert!(
+            eg < 1e-6 && eh < 1e-5,
+            "{name} barrier FD mismatch: {eg:.2e} {eh:.2e}"
+        );
     }
     let ee_cases = [
-        ("EE", [[0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.012, -0.01, 0.0015], [0.016, 0.02, 0.0018]]),
-        ("EE-PE", [[0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.031, -0.01, 0.0012], [0.032, 0.02, 0.0013]]),
-        ("EE-PP", [[0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.031, 0.001, 0.0012], [0.05, 0.02, 0.0013]]),
-        ("EE-mollified", [[0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.005, 0.0004, 0.0016], [0.035, 0.0005, 0.00162]]),
+        (
+            "EE",
+            [
+                [0.0, 0.0, 0.0],
+                [0.03, 0.0, 0.0],
+                [0.012, -0.01, 0.0015],
+                [0.016, 0.02, 0.0018],
+            ],
+        ),
+        (
+            "EE-PE",
+            [
+                [0.0, 0.0, 0.0],
+                [0.03, 0.0, 0.0],
+                [0.031, -0.01, 0.0012],
+                [0.032, 0.02, 0.0013],
+            ],
+        ),
+        (
+            "EE-PP",
+            [
+                [0.0, 0.0, 0.0],
+                [0.03, 0.0, 0.0],
+                [0.031, 0.001, 0.0012],
+                [0.05, 0.02, 0.0013],
+            ],
+        ),
+        (
+            "EE-mollified",
+            [
+                [0.0, 0.0, 0.0],
+                [0.03, 0.0, 0.0],
+                [0.005, 0.0004, 0.0016],
+                [0.035, 0.0005, 0.00162],
+            ],
+        ),
     ];
     for (name, pts) in ee_cases {
         let mut x0 = [0.0; 12];
@@ -216,21 +325,34 @@ fn newton_fd_ipc_barrier_pairs() {
             contact::pair_eval(&prims, x, Pair::EE(0, 1), sh, false).unwrap()
         });
         println!("barrier {name} ({ty:?}): grad err {eg:.2e}, hess err {eh:.2e}");
-        assert!(eg < 1e-6 && eh < 1e-5, "{name} barrier FD mismatch: {eg:.2e} {eh:.2e}");
+        assert!(
+            eg < 1e-6 && eh < 1e-5,
+            "{name} barrier FD mismatch: {eg:.2e} {eh:.2e}"
+        );
     }
 }
 
 #[test]
 fn newton_accd_is_conservative() {
     // Point falling through a triangle: impact at t = 0.5.
-    let x = [[0.01, 0.01, 0.01], [0.0, 0.0, 0.0], [0.03, 0.0, 0.0], [0.0, 0.03, 0.0]];
+    let x = [
+        [0.01, 0.01, 0.01],
+        [0.0, 0.0, 0.0],
+        [0.03, 0.0, 0.0],
+        [0.0, 0.03, 0.0],
+    ];
     let dx = [[0.0, 0.0, -0.02], [0.0; 3], [0.0; 3], [0.0; 3]];
     let t = contact::accd(x, dx, true);
     assert!(t > 0.3 && t < 0.5, "ACCD toi {t}");
     let miss = [[0.0, 0.0, 0.01], [0.0; 3], [0.0; 3], [0.0; 3]];
     assert_eq!(contact::accd(x, miss, true), 1.0);
     // Crossing edges.
-    let e = [[0.0, 0.0, 0.01], [0.03, 0.0, 0.01], [0.015, -0.01, 0.0], [0.015, 0.01, 0.0]];
+    let e = [
+        [0.0, 0.0, 0.01],
+        [0.03, 0.0, 0.01],
+        [0.015, -0.01, 0.0],
+        [0.015, 0.01, 0.0],
+    ];
     let de = [[0.0, 0.0, -0.04], [0.0, 0.0, -0.04], [0.0; 3], [0.0; 3]];
     let t = contact::accd(e, de, false);
     assert!(t > 0.15 && t < 0.25, "ACCD EE toi {t}");
@@ -247,19 +369,29 @@ fn newton_linsolve_woodbury_matches_dense() {
     let mut dense_m = vec![vec![0.0; 12]; 12];
     let mut seed = 7u64;
     let mut rnd = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((seed >> 11) as f64 / (1u64 << 53) as f64) - 0.5
     };
-    for (k, &(r, c)) in pat.blocks.clone().iter().enumerate() {
-        for i in 0..3 {
-            for j in 0..3 {
-                let v = if r == c { if i == j { 4.0 } else if j < i { 0.3 * rnd() } else { 0.0 } } else { 0.5 * rnd() };
-                vals[k][i][j] = v;
+    for (blk, &(r, c)) in vals.iter_mut().zip(pat.blocks.iter()) {
+        for (i, row) in blk.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = if r == c {
+                    if i == j {
+                        4.0
+                    } else if j < i {
+                        0.3 * rnd()
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.5 * rnd()
+                };
             }
         }
-        for i in 0..3 {
-            for j in 0..3 {
-                let v = vals[k][i][j];
+        for (i, row) in blk.iter().enumerate() {
+            for (j, &v) in row.iter().enumerate() {
                 let (ri, cj) = (r as usize * 3 + i, c as usize * 3 + j);
                 if r == c {
                     if j <= i {
@@ -273,13 +405,11 @@ fn newton_linsolve_woodbury_matches_dense() {
             }
         }
     }
-    for (k, &(r, c)) in pat.blocks.iter().enumerate() {
+    for (blk, &(r, c)) in vals.iter_mut().zip(pat.blocks.iter()) {
         if r == c {
-            for i in 0..3 {
-                for j in (i + 1)..3 {
-                    vals[k][i][j] = vals[k][j][i];
-                }
-            }
+            blk[0][1] = blk[1][0];
+            blk[0][2] = blk[2][0];
+            blk[1][2] = blk[2][1];
         }
     }
     let u: Vec<f64> = (0..12).map(|_| rnd()).collect();
@@ -292,7 +422,9 @@ fn newton_linsolve_woodbury_matches_dense() {
     let b: Vec<f64> = (0..12).map(|_| rnd()).collect();
     let f = pat.factorize(&vals, &[0.0; 12]).unwrap();
     let x = f.solve(&b, &[(w, u)]);
-    let r: Vec<f64> = (0..12).map(|i| (0..12).map(|j| dense_m[i][j] * x[j]).sum::<f64>() - b[i]).collect();
+    let r: Vec<f64> = (0..12)
+        .map(|i| (0..12).map(|j| dense_m[i][j] * x[j]).sum::<f64>() - b[i])
+        .collect();
     assert!(r.iter().all(|v| v.abs() < 1e-10), "Woodbury residual {r:?}");
 }
 
@@ -302,9 +434,15 @@ fn newton_junction_split_shares_panel_load() {
     let t = junction_split(&[[3.0, 0.0, 0.0], [-3.0, 0.0, 0.0]], &[(0, 1, 1.0)]);
     assert!((t[0][0] - 3.0).abs() < 1e-6);
     // 3-way T-junction (all pairs, stiffness 1/(k−1)): panel 0 pulls F, panels 1 and 2 pull −F/2 each.
-    let t = junction_split(&[[2.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]], &[(0, 1, 0.5), (0, 2, 0.5), (1, 2, 0.5)]);
+    let t = junction_split(
+        &[[2.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]],
+        &[(0, 1, 0.5), (0, 2, 0.5), (1, 2, 0.5)],
+    );
     let m: Vec<f64> = t.iter().map(|v| dense::norm(*v)).collect();
-    assert!((m[0] - 1.0).abs() < 1e-6 && (m[1] - 1.0).abs() < 1e-6 && m[2] < 1e-6, "{m:?}");
+    assert!(
+        (m[0] - 1.0).abs() < 1e-6 && (m[1] - 1.0).abs() < 1e-6 && m[2] < 1e-6,
+        "{m:?}"
+    );
     // Net imbalance (support reaction) is removed before splitting.
     let t = junction_split(&[[5.0, 0.0, 0.0], [1.0, 0.0, 0.0]], &[(0, 1, 1.0)]);
     assert!((t[0][0] - 2.0).abs() < 1e-6);
@@ -316,7 +454,16 @@ fn barlow_cylinder(p_kpa: f64, res_cm: f64) -> InflatableProject {
     let r_cm = 15.0_f64;
     let circ_cm = 2.0 * std::f64::consts::PI * r_cm;
     let len_cm = 60.0_f64;
-    let mut tube = create_rectangle_piece(Some("cyl_tube"), "Cylinder Wall", circ_cm, len_cm, 0.0, 0.0, Some(1), None);
+    let mut tube = create_rectangle_piece(
+        Some("cyl_tube"),
+        "Cylinder Wall",
+        circ_cm,
+        len_cm,
+        0.0,
+        0.0,
+        Some(1),
+        None,
+    );
     tube.init3d = Some(Init3DHint::Cylinder {
         radius_cm: r_cm,
         origin_cm: [0.0, -len_cm * 0.5, 0.0],
@@ -324,14 +471,32 @@ fn barlow_cylinder(p_kpa: f64, res_cm: f64) -> InflatableProject {
         y_sign: 1,
         normal_outward: true,
     });
-    let mut top = create_circle_piece(Some("cyl_top"), "Top Cap", r_cm, 32, 110.0, 40.0, Some(1), None);
+    let mut top = create_circle_piece(
+        Some("cyl_top"),
+        "Top Cap",
+        r_cm,
+        32,
+        110.0,
+        40.0,
+        Some(1),
+        None,
+    );
     top.init3d = Some(Init3DHint::Plane {
         origin_cm: [0.0, len_cm * 0.5, 0.0],
         axis_x: [0.0, 0.0, 1.0],
         axis_y: [1.0, 0.0, 0.0],
         flip_normal: false,
     });
-    let mut bot = create_circle_piece(Some("cyl_bot"), "Bottom Cap", r_cm, 32, 110.0, 0.0, Some(1), None);
+    let mut bot = create_circle_piece(
+        Some("cyl_bot"),
+        "Bottom Cap",
+        r_cm,
+        32,
+        110.0,
+        0.0,
+        Some(1),
+        None,
+    );
     bot.init3d = Some(Init3DHint::Plane {
         origin_cm: [0.0, -len_cm * 0.5, 0.0],
         axis_x: [0.0, 0.0, 1.0],
@@ -355,9 +520,24 @@ fn barlow_cylinder(p_kpa: f64, res_cm: f64) -> InflatableProject {
         construction: SeamConstruction::Auto,
     };
     let seams = vec![
-        seam("s_long", 0, member("cyl_tube", 1, false), member("cyl_tube", 3, true)),
-        seam("s_top", 1, member("cyl_tube", 2, false), member("cyl_top", 0, true)),
-        seam("s_bot", 2, member("cyl_tube", 0, false), member("cyl_bot", 0, true)),
+        seam(
+            "s_long",
+            0,
+            member("cyl_tube", 1, false),
+            member("cyl_tube", 3, true),
+        ),
+        seam(
+            "s_top",
+            1,
+            member("cyl_tube", 2, false),
+            member("cyl_top", 0, true),
+        ),
+        seam(
+            "s_bot",
+            2,
+            member("cyl_tube", 0, false),
+            member("cyl_bot", 0, true),
+        ),
     ];
     let mut mat = fabric_presets()[0].clone();
     mat.tensile_stiffness_n_per_mm = 100.0;
@@ -422,15 +602,23 @@ fn newton_fd_global_gradient_with_sealed_gas_and_gravity() {
     proj.chambers[0].sealed = true;
     let mut s = newton_solver(&proj);
     s.set_chamber_sealed(1, true);
-    s.set_newton_ipc_options(NewtonOptions { continuation: false, ..Default::default() });
+    s.set_newton_ipc_options(NewtonOptions {
+        continuation: false,
+        ..Default::default()
+    });
     let st = s.newton_ipc_state().unwrap();
     let mut ld = s.newton_ipc_loads().unwrap();
-    assert!(matches!(ld.chamber[0], crate::sim::solver::newton_ipc::model::ChLoad::Sealed(_)));
+    assert!(matches!(
+        ld.chamber[0],
+        crate::sim::solver::newton_ipc::model::ChLoad::Sealed(_)
+    ));
     let m = &st.model;
     let mut x = st.x.clone();
     let mut seed = 3u64;
     for v in x.iter_mut() {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         *v += 1e-3 * (((seed >> 11) as f64 / (1u64 << 53) as f64) - 0.5);
     }
     for (i, ch) in m.chambers.iter().enumerate() {
@@ -458,7 +646,13 @@ fn newton_fd_global_gradient_with_sealed_gas_and_gravity() {
 
 /// Inverts the yarn law `n = φ'(ε)` for tension `n` (N/m).
 fn yarn_strain(n: f64, e: f64, crimp: f64, toe: f64) -> f64 {
-    if toe < 1.0 && n < toe * e * crimp { n / (toe * e) } else if toe < 1.0 { n / e + crimp * (1.0 - toe) } else { n / e }
+    if toe < 1.0 && n < toe * e * crimp {
+        n / (toe * e)
+    } else if toe < 1.0 {
+        n / e + crimp * (1.0 - toe)
+    } else {
+        n / e
+    }
 }
 
 struct BarlowResult {
@@ -497,7 +691,11 @@ fn measure_barlow(s: &InflatableSolver) -> BarlowResult {
     }
     cx /= mid.len() as f64;
     cz /= mid.len() as f64;
-    let r_m = mid.iter().map(|&(x, z)| (x - cx).hypot(z - cz)).sum::<f64>() / mid.len() as f64;
+    let r_m = mid
+        .iter()
+        .map(|&(x, z)| (x - cx).hypot(z - cz))
+        .sum::<f64>()
+        / mid.len() as f64;
     let dy = yt / nt as f64 - yb / nb as f64;
     let dv = vt / nt as f64 - vb / nb as f64;
     let (mut n_sum, mut eu, mut ev, mut n_cnt) = (0.0, 0.0, 0.0, 0);
@@ -551,8 +749,18 @@ fn newton_barlow_cylinder_hoop_axial_and_seam_within_1pct() {
     // resultant per rest axial length is p·r·(1+ε_axial), and vice versa.
     let (mut eps_h, mut eps_a) = (0.0, 0.0);
     for _ in 0..50 {
-        eps_h = yarn_strain(p_pa * r.r_m * (1.0 + eps_a), m.e_weft, m.weft_crimp, m.toe_ratio);
-        eps_a = yarn_strain(0.5 * p_pa * r.r_m * (1.0 + eps_h), m.e_warp, m.warp_crimp, m.toe_ratio);
+        eps_h = yarn_strain(
+            p_pa * r.r_m * (1.0 + eps_a),
+            m.e_weft,
+            m.weft_crimp,
+            m.toe_ratio,
+        );
+        eps_a = yarn_strain(
+            0.5 * p_pa * r.r_m * (1.0 + eps_h),
+            m.e_warp,
+            m.warp_crimp,
+            m.toe_ratio,
+        );
     }
     let n_h = p_pa * r.r_m * (1.0 + eps_a) / 100.0;
     println!(
@@ -585,15 +793,24 @@ fn newton_debug_barlow_strains() {
     let mut s = newton_solver(&proj);
     solve(&mut s, 120.0, "Barlow-debug");
     let tube = s.mesh.piece_ranges[0].clone();
-    let m = MemMat::from_params(&crate::sim::materials::MatParams::from_material(&proj.material));
+    let m = MemMat::from_params(&crate::sim::materials::MatParams::from_material(
+        &proj.material,
+    ));
     println!("mat {m:?}");
-    let (mut eu, mut ev, mut cs, mut nu, mut nv, mut ns, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut eu, mut ev, mut cs, mut nu, mut nv, mut ns, mut c) =
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for t in tube.tri_start..tube.tri_end {
         let wt = s.mesh.woven_tris[t];
         if (s.mesh.rest_uv[wt.i0 * 2 + 1] - 0.30).abs() >= 0.10 {
             continue;
         }
-        let p = |i: usize| [s.positions[i * 3], s.positions[i * 3 + 1], s.positions[i * 3 + 2]];
+        let p = |i: usize| {
+            [
+                s.positions[i * 3],
+                s.positions[i * 3 + 1],
+                s.positions[i * 3 + 2],
+            ]
+        };
         let x = [p(wt.i0), p(wt.i1), p(wt.i2)];
         let a = [wt.a0, wt.a1, wt.a2];
         let b = [wt.b0, wt.b1, wt.b2];
@@ -698,7 +915,12 @@ fn newton_niiyama_pouch_contraction_within_3pct() {
     let proj = niiyama_pouch(2.5);
     let mut s = newton_solver(&proj);
     solve(&mut s, 120.0, "Niiyama");
-    let (mut min_y, mut max_y, mut min_z, mut max_z) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_y, mut max_y, mut min_z, mut max_z) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
     for i in 0..s.mesh.num_vertices {
         if s.positions[i * 3].abs() < 0.04 {
             min_y = min_y.min(s.positions[i * 3 + 1]);
@@ -710,8 +932,14 @@ fn newton_niiyama_pouch_contraction_within_3pct() {
     let h_cm = (max_y - min_y) * 100.0;
     let contraction = (1.0 - (max_z - min_z) * 100.0 / l0_cm) * 100.0;
     let exact = (1.0 - 2.0 / std::f64::consts::PI) * 100.0;
-    println!("[Newton Niiyama] H={h_cm:.2} cm (2D {:.2}) | contraction={contraction:.2}% (2D limit {exact:.2}%)", 2.0 / std::f64::consts::PI * l0_cm);
-    assert!((contraction - exact).abs() < 3.0, "pouch contraction {contraction:.2}% vs {exact:.2}%");
+    println!(
+        "[Newton Niiyama] H={h_cm:.2} cm (2D {:.2}) | contraction={contraction:.2}% (2D limit {exact:.2}%)",
+        2.0 / std::f64::consts::PI * l0_cm
+    );
+    assert!(
+        (contraction - exact).abs() < 3.0,
+        "pouch contraction {contraction:.2}% vs {exact:.2}%"
+    );
 }
 
 #[test]
@@ -719,7 +947,10 @@ fn newton_niiyama_pouch_contraction_within_3pct() {
 fn newton_debug_pouch_no_continuation() {
     let proj = niiyama_pouch(2.5);
     let mut s = newton_solver(&proj);
-    s.set_newton_ipc_options(NewtonOptions { continuation: false, ..Default::default() });
+    s.set_newton_ipc_options(NewtonOptions {
+        continuation: false,
+        ..Default::default()
+    });
     solve(&mut s, 120.0, "Niiyama-direct");
 }
 
@@ -730,10 +961,16 @@ fn newton_debug_pouch_seams() {
     let s = InflatableSolver::new(&proj);
     let mut gap = 0.0_f64;
     for st in &s.mesh.seam_stitches {
-        let d: f64 = (0..3).map(|k| (s.positions[st.v_a * 3 + k] - s.positions[st.v_b * 3 + k]).powi(2)).sum::<f64>().sqrt();
+        let d: f64 = (0..3)
+            .map(|k| (s.positions[st.v_a * 3 + k] - s.positions[st.v_b * 3 + k]).powi(2))
+            .sum::<f64>()
+            .sqrt();
         gap = gap.max(d);
     }
-    println!("max stitch gap {gap:.4} m, stitches {}", s.mesh.seam_stitches.len());
+    println!(
+        "max stitch gap {gap:.4} m, stitches {}",
+        s.mesh.seam_stitches.len()
+    );
 }
 
 fn tube_json(res_cm: f64) -> InflatableProject {
@@ -746,22 +983,21 @@ fn tube_json(res_cm: f64) -> InflatableProject {
 #[test]
 #[ignore]
 fn newton_debug_tube_json() {
-    for res in [2.5] {
-        let proj = tube_json(res);
-        let mut s = newton_solver(&proj);
-        solve(&mut s, 300.0, &format!("tube.json {res}cm"));
-        let tel = s.get_telemetry();
-        println!(
-            "V={:.4} L | cloth max {:.2} N/cm SF {:.2} | seam max {:.2} N/cm SF {:.2} | strain max {:.2}% | verts {}",
-            tel.volumes[0].volume_liters,
-            tel.max_cloth_tension_n_per_cm,
-            tel.cloth_safety_factor,
-            tel.max_seam_tension_n_per_cm,
-            tel.seam_safety_factor,
-            tel.max_cloth_strain_pct,
-            tel.vertex_count
-        );
-    }
+    let res = 2.5;
+    let proj = tube_json(res);
+    let mut s = newton_solver(&proj);
+    solve(&mut s, 300.0, &format!("tube.json {res}cm"));
+    let tel = s.get_telemetry();
+    println!(
+        "V={:.4} L | cloth max {:.2} N/cm SF {:.2} | seam max {:.2} N/cm SF {:.2} | strain max {:.2}% | verts {}",
+        tel.volumes[0].volume_liters,
+        tel.max_cloth_tension_n_per_cm,
+        tel.cloth_safety_factor,
+        tel.max_seam_tension_n_per_cm,
+        tel.seam_safety_factor,
+        tel.max_cloth_strain_pct,
+        tel.vertex_count
+    );
 }
 
 fn chamber_volume_m3(s: &InflatableSolver) -> f64 {
@@ -784,8 +1020,14 @@ fn newton_press_plate_force_balance_and_boyle() {
     solve(&mut s, 120.0, "plate 50 N regulated");
     let f0 = s.last_plate_force_n;
     let h0 = (s.press_plate_y - s.floor_y) * 100.0;
-    println!("[Newton plate] 50 N: F_contact={f0:.3} N, gap={h0:.2} cm, A={:.1} cm²", s.last_plate_contact_area_m2 * 1e4);
-    assert!((f0 - 50.0).abs() / 50.0 < 0.005, "plate force balance {f0:.3} N vs 50 N");
+    println!(
+        "[Newton plate] 50 N: F_contact={f0:.3} N, gap={h0:.2} cm, A={:.1} cm²",
+        s.last_plate_contact_area_m2 * 1e4
+    );
+    assert!(
+        (f0 - 50.0).abs() / 50.0 < 0.005,
+        "plate force balance {f0:.3} N vs 50 N"
+    );
 
     let v0 = chamber_volume_m3(&s);
     let p0 = s.effective_pressures_pa[&1];
@@ -807,21 +1049,34 @@ fn newton_press_plate_force_balance_and_boyle() {
         v1 * 1e3,
         boyle
     );
-    assert!((f1 - 200.0).abs() / 200.0 < 0.005, "plate force balance {f1:.3} N vs 200 N");
+    assert!(
+        (f1 - 200.0).abs() / 200.0 < 0.005,
+        "plate force balance {f1:.3} N vs 200 N"
+    );
     assert!(p1 > p0 && v1 < v0, "sealed cushion must compress");
     assert!(boyle.abs() < 1e-3, "Boyle's law pV error {boyle:.2e}");
 }
 
 /// Analytic capped-cylinder volume: Barlow cylinder (nominal-tension fixed point on the rest pattern)
 /// plus the measured cap domes, which have no closed form for the orthotropic woven law.
-fn tube_analytic_volume(s: &InflatableSolver, proj: &InflatableProject, r0: f64, l0: f64) -> (f64, f64) {
+fn tube_analytic_volume(
+    s: &InflatableSolver,
+    proj: &InflatableProject,
+    r0: f64,
+    l0: f64,
+) -> (f64, f64) {
     let m = crate::sim::materials::MatParams::from_material(&proj.material);
     let p = proj.chambers[0].pressure_kpa * 1e3;
     let (mut eh, mut ea) = (0.0, 0.0);
     for _ in 0..60 {
         let r = r0 * (1.0 + eh);
         eh = yarn_strain(p * r * (1.0 + ea), m.e_weft, m.weft_crimp, m.toe_ratio);
-        ea = yarn_strain(0.5 * p * r * (1.0 + eh), m.e_warp, m.warp_crimp, m.toe_ratio);
+        ea = yarn_strain(
+            0.5 * p * r * (1.0 + eh),
+            m.e_warp,
+            m.warp_crimp,
+            m.toe_ratio,
+        );
     }
     let (r, l) = (r0 * (1.0 + eh), l0 * (1.0 + ea));
     let pos = &s.positions;
@@ -842,7 +1097,11 @@ fn tube_analytic_volume(s: &InflatableSolver, proj: &InflatableProject, r0: f64,
         c = dense::scale(c, 1.0 / ring.len() as f64);
         let mut v = 0.0;
         for t in range.tri_start..range.tri_end {
-            let tri = [p3(s.mesh.triangles[t * 3]), p3(s.mesh.triangles[t * 3 + 1]), p3(s.mesh.triangles[t * 3 + 2])];
+            let tri = [
+                p3(s.mesh.triangles[t * 3]),
+                p3(s.mesh.triangles[t * 3 + 1]),
+                p3(s.mesh.triangles[t * 3 + 2]),
+            ];
             v += elements::tet_volume(c, &tri).0;
         }
         caps += v.abs();
@@ -878,7 +1137,11 @@ fn newton_capped_cylinder_section_and_volume() {
         caps * 1e3,
         (v / va - 1.0) * 100.0
     );
-    assert!(area_err.abs() < 0.005, "mid-section area error {:.3}%", area_err * 100.0);
+    assert!(
+        area_err.abs() < 0.005,
+        "mid-section area error {:.3}%",
+        area_err * 100.0
+    );
 }
 
 #[test]
@@ -890,23 +1153,47 @@ fn newton_debug_tube_volume_convergence() {
         let mut s = newton_solver(&proj);
         solve(&mut s, 600.0, &format!("tube {res}"));
         let v = chamber_volume_m3(&s);
-        let (va, _) = tube_analytic_volume(&s, &proj, 0.412 / (2.0 * std::f64::consts::PI), 0.5235);
+        let tube_len_m = 52.35_f64 / 100.0;
+        let (va, _) =
+            tube_analytic_volume(&s, &proj, 0.412 / (2.0 * std::f64::consts::PI), tube_len_m);
         // Mid-height radius profile of the tube piece (rest v = 0.26 m is the middle).
         let r0 = &s.mesh.piece_ranges[0];
         let (mut ys, mut pts) = (Vec::new(), Vec::new());
         for i in r0.vert_start..r0.vert_end {
             ys.push(s.positions[i * 3 + 1]);
-            pts.push((s.mesh.rest_uv[i * 2 + 1], [s.positions[i * 3], s.positions[i * 3 + 2]]));
+            pts.push((
+                s.mesh.rest_uv[i * 2 + 1],
+                [s.positions[i * 3], s.positions[i * 3 + 2]],
+            ));
         }
         let mut prof = String::new();
         for frac in [0.02, 0.1, 0.25, 0.5] {
-            let vv = 0.5235 * frac;
-            let sel: Vec<[f64; 2]> = pts.iter().filter(|(v, _)| (v - vv).abs() < res * 0.006).map(|p| p.1).collect();
-            let c = sel.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / sel.len() as f64, a[1] + p[1] / sel.len() as f64]);
-            let r = sel.iter().map(|p| (p[0] - c[0]).hypot(p[1] - c[1])).sum::<f64>() / sel.len() as f64;
+            let vv = tube_len_m * frac;
+            let sel: Vec<[f64; 2]> = pts
+                .iter()
+                .filter(|(v, _)| (v - vv).abs() < res * 0.006)
+                .map(|p| p.1)
+                .collect();
+            let c = sel.iter().fold([0.0, 0.0], |a, p| {
+                [
+                    a[0] + p[0] / sel.len() as f64,
+                    a[1] + p[1] / sel.len() as f64,
+                ]
+            });
+            let r = sel
+                .iter()
+                .map(|p| (p[0] - c[0]).hypot(p[1] - c[1]))
+                .sum::<f64>()
+                / sel.len() as f64;
             prof += &format!(" r({frac})={:.3}", r * 100.0);
         }
-        println!("res {res}: V {:.4} vs {:.4} ({:+.3}%) |{prof} cm | verts {}", v * 1e3, va * 1e3, (v / va - 1.0) * 100.0, s.mesh.num_vertices);
+        println!(
+            "res {res}: V {:.4} vs {:.4} ({:+.3}%) |{prof} cm | verts {}",
+            v * 1e3,
+            va * 1e3,
+            (v / va - 1.0) * 100.0,
+            s.mesh.num_vertices
+        );
     }
 }
 
@@ -918,13 +1205,29 @@ fn newton_debug_tube_length() {
     let mut s = newton_solver(&proj);
     solve(&mut s, 600.0, "tube len");
     let m = crate::sim::materials::MatParams::from_material(&proj.material);
-    println!("mat e_warp {} e_weft {} crimp {} {} toe {}", m.e_warp, m.e_weft, m.warp_crimp, m.weft_crimp, m.toe_ratio);
+    println!(
+        "mat e_warp {} e_weft {} crimp {} {} toe {}",
+        m.e_warp, m.e_weft, m.warp_crimp, m.weft_crimp, m.toe_ratio
+    );
     let mut cen = Vec::new();
     for range in &s.mesh.piece_ranges[1..] {
-        let ring: Vec<usize> = s.mesh.seam_stitches.iter().flat_map(|st| [st.v_a, st.v_b]).filter(|&v| v >= range.vert_start && v < range.vert_end).collect();
+        let ring: Vec<usize> = s
+            .mesh
+            .seam_stitches
+            .iter()
+            .flat_map(|st| [st.v_a, st.v_b])
+            .filter(|&v| v >= range.vert_start && v < range.vert_end)
+            .collect();
         let mut c = [0.0; 3];
         for &v in &ring {
-            c = dense::add(c, [s.positions[v * 3], s.positions[v * 3 + 1], s.positions[v * 3 + 2]]);
+            c = dense::add(
+                c,
+                [
+                    s.positions[v * 3],
+                    s.positions[v * 3 + 1],
+                    s.positions[v * 3 + 2],
+                ],
+            );
         }
         cen.push(dense::scale(c, 1.0 / ring.len() as f64));
     }
@@ -935,7 +1238,12 @@ fn newton_debug_tube_length() {
         vmin = vmin.min(s.mesh.rest_uv[i * 2 + 1]);
         vmax = vmax.max(s.mesh.rest_uv[i * 2 + 1]);
     }
-    println!("ring distance {:.4} m, rest v span {:.4} m → axial strain {:.3}%", l, vmax - vmin, (l / (vmax - vmin) - 1.0) * 100.0);
+    println!(
+        "ring distance {:.4} m, rest v span {:.4} m → axial strain {:.3}%",
+        l,
+        vmax - vmin,
+        (l / (vmax - vmin) - 1.0) * 100.0
+    );
 }
 
 #[test]
@@ -950,7 +1258,13 @@ fn newton_debug_tube_strain_profile() {
     let mut acc = vec![(0.0, 0.0, 0.0, 0.0); nb];
     for t in r0.tri_start..r0.tri_end {
         let wt = s.mesh.woven_tris[t];
-        let p = |i: usize| [s.positions[i * 3], s.positions[i * 3 + 1], s.positions[i * 3 + 2]];
+        let p = |i: usize| {
+            [
+                s.positions[i * 3],
+                s.positions[i * 3 + 1],
+                s.positions[i * 3 + 2],
+            ]
+        };
         let x = [p(wt.i0), p(wt.i1), p(wt.i2)];
         let (a, b) = ([wt.a0, wt.a1, wt.a2], [wt.b0, wt.b1, wt.b2]);
         let (mut wu, mut wv) = ([0.0; 3], [0.0; 3]);
@@ -960,22 +1274,35 @@ fn newton_debug_tube_strain_profile() {
                 wv[k] += b[i] * x[i][k];
             }
         }
-        let v = (s.mesh.rest_uv[wt.i0 * 2 + 1] + s.mesh.rest_uv[wt.i1 * 2 + 1] + s.mesh.rest_uv[wt.i2 * 2 + 1]) / 3.0;
-        let k = ((v / 0.5235) * nb as f64).clamp(0.0, nb as f64 - 1.0) as usize;
+        let v = (s.mesh.rest_uv[wt.i0 * 2 + 1]
+            + s.mesh.rest_uv[wt.i1 * 2 + 1]
+            + s.mesh.rest_uv[wt.i2 * 2 + 1])
+            / 3.0;
+        let k = ((v / (52.35 / 100.0)) * nb as f64).clamp(0.0, nb as f64 - 1.0) as usize;
         acc[k].0 += dense::norm(wu) - 1.0;
         acc[k].1 += dense::norm(wv) - 1.0;
         acc[k].2 += dense::dot(wu, wv);
         acc[k].3 += 1.0;
     }
     for (k, a) in acc.iter().enumerate() {
-        println!("bin {k:2}: eps_u {:.3}% eps_v {:.3}% cs {:.4}", a.0 / a.3 * 100.0, a.1 / a.3 * 100.0, a.2 / a.3);
+        println!(
+            "bin {k:2}: eps_u {:.3}% eps_v {:.3}% cs {:.4}",
+            a.0 / a.3 * 100.0,
+            a.1 / a.3 * 100.0,
+            a.2 / a.3
+        );
     }
 }
 
 // ---------- M3: bending and gravity ----------
 
 fn cantilever_ring(s: &InflatableSolver) -> Vec<usize> {
-    let cap = s.mesh.piece_ranges.iter().find(|r| r.piece_id == "cant_tip_cap").unwrap();
+    let cap = s
+        .mesh
+        .piece_ranges
+        .iter()
+        .find(|r| r.piece_id == "cant_tip_cap")
+        .unwrap();
     s.mesh
         .seam_stitches
         .iter()
@@ -996,7 +1323,7 @@ fn newton_cantilever_vs_fichter_and_gravity_sag() {
     p.sim_settings.contact_enabled = false;
     p.sim_settings.mesh_resolution_cm = 1.0;
     p.weights[0].enabled = false;
-    let (r, l, p_pa) = (0.0657_f64, 0.5235_f64, 20_000.0_f64);
+    let (r, l, p_pa) = (0.0657_f64, 52.35_f64 / 100.0, 20_000.0_f64);
     let m = crate::sim::materials::MatParams::from_material(&p.material);
     let ei = std::f64::consts::PI * r.powi(3) * m.e_warp;
     let ga = std::f64::consts::PI * r * m.g_bias + std::f64::consts::PI * p_pa * r * r;
@@ -1019,40 +1346,75 @@ fn newton_cantilever_vs_fichter_and_gravity_sag() {
     solve(&mut s, 120.0, "cantilever gravity");
     let dg = (y0 - mean_y(&s, &ring)) * 100.0;
     let tube = &s.mesh.piece_ranges[0];
-    let cap = s.mesh.piece_ranges.iter().find(|r| r.piece_id == "cant_tip_cap").unwrap();
-    let m_tube: f64 = (tube.vert_start..tube.vert_end).map(|v| s.true_mass[v]).sum();
+    let cap = s
+        .mesh
+        .piece_ranges
+        .iter()
+        .find(|r| r.piece_id == "cant_tip_cap")
+        .unwrap();
+    let m_tube: f64 = (tube.vert_start..tube.vert_end)
+        .map(|v| s.true_mass[v])
+        .sum();
     let m_cap: f64 = (cap.vert_start..cap.vert_end).map(|v| s.true_mass[v]).sum();
     let w = m_tube * 9.81 / l;
     let fc = m_cap * 9.81;
-    let tg = (w * l.powi(4) / (8.0 * ei) + w * l * l / (2.0 * ga) + fc * (l.powi(3) / (3.0 * ei) + l / ga)) * 100.0;
+    let tg = (w * l.powi(4) / (8.0 * ei)
+        + w * l * l / (2.0 * ga)
+        + fc * (l.powi(3) / (3.0 * ei) + l / ga))
+        * 100.0;
     println!(
         "[Newton cantilever] 1 kg: {d1:.4} cm vs Fichter {t1:.4} cm ({:+.1}%) | gravity sag {dg:.4} cm vs {tg:.4} cm ({:+.1}%)",
         (d1 / t1 - 1.0) * 100.0,
         (dg / tg - 1.0) * 100.0
     );
-    assert!((d1 / t1 - 1.0).abs() < 0.12, "1 kg deflection {d1:.4} cm vs Fichter {t1:.4} cm");
-    assert!((dg / tg - 1.0).abs() < 0.12, "gravity sag {dg:.4} cm vs {tg:.4} cm");
+    assert!(
+        (d1 / t1 - 1.0).abs() < 0.12,
+        "1 kg deflection {d1:.4} cm vs Fichter {t1:.4} cm"
+    );
+    assert!(
+        (dg / tg - 1.0).abs() < 0.12,
+        "gravity sag {dg:.4} cm vs {tg:.4} cm"
+    );
 }
 
 #[test]
 #[ignore]
 fn newton_debug_cantilever_convergence() {
-    for (res, bias, ef) in [(1.4, None, 1.0), (1.4, Some(0.6), 1.0), (1.4, Some(0.6), 4.0), (1.4, None, 4.0)] {
+    for (res, bias, ef) in [
+        (1.4, None, 1.0),
+        (1.4, Some(0.6), 1.0),
+        (1.4, Some(0.6), 4.0),
+        (1.4, None, 4.0),
+    ] {
         let mut p = create_horizontal_cantilever_tube_preset();
         p.material.bias_shear_ratio = bias.or(p.material.bias_shear_ratio);
         p.material.tensile_stiffness_n_per_mm *= ef;
         p.sim_settings.contact_enabled = false;
         p.sim_settings.mesh_resolution_cm = res;
         p.weights[0].enabled = false;
-        let (r, l, p_pa) = (0.0657_f64, 0.5235_f64, 20_000.0_f64);
+        let (r, l, p_pa) = (0.0657_f64, 52.35_f64 / 100.0, 20_000.0_f64);
         let m = crate::sim::materials::MatParams::from_material(&p.material);
         let ei = std::f64::consts::PI * r.powi(3) * m.e_warp;
         let ga = std::f64::consts::PI * r * m.g_bias + std::f64::consts::PI * p_pa * r * r;
         let f = 9.81;
         let mut s = newton_solver(&p);
-        let cap = s.mesh.piece_ranges.iter().find(|r| r.piece_id == "cant_tip_cap").unwrap().clone();
-        let ring: Vec<usize> = s.mesh.seam_stitches.iter().flat_map(|st| [st.v_a, st.v_b]).filter(|&v| v >= cap.vert_start && v < cap.vert_end).collect();
-        let tip_y = |s: &InflatableSolver| ring.iter().map(|&i| s.positions[i * 3 + 1]).sum::<f64>() / ring.len() as f64;
+        let cap = s
+            .mesh
+            .piece_ranges
+            .iter()
+            .find(|r| r.piece_id == "cant_tip_cap")
+            .unwrap()
+            .clone();
+        let ring: Vec<usize> = s
+            .mesh
+            .seam_stitches
+            .iter()
+            .flat_map(|st| [st.v_a, st.v_b])
+            .filter(|&v| v >= cap.vert_start && v < cap.vert_end)
+            .collect();
+        let tip_y = |s: &InflatableSolver| {
+            ring.iter().map(|&i| s.positions[i * 3 + 1]).sum::<f64>() / ring.len() as f64
+        };
         solve(&mut s, 300.0, "c0");
         let y0 = tip_y(&s);
         p.weights[0].enabled = true;
@@ -1094,8 +1456,13 @@ fn ring_radius(s: &InflatableSolver, piece: usize, v: f64, tol: f64) -> f64 {
         .map(|i| [s.positions[i * 3], s.positions[i * 3 + 2]])
         .collect();
     let n = sel.len() as f64;
-    let c = sel.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
-    sel.iter().map(|p| (p[0] - c[0]).hypot(p[1] - c[1])).sum::<f64>() / n
+    let c = sel
+        .iter()
+        .fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+    sel.iter()
+        .map(|p| (p[0] - c[0]).hypot(p[1] - c[1]))
+        .sum::<f64>()
+        / n
 }
 
 /// Bladder (R=15 cm, 20 kPa) inside an open, unpressurized sleeve (R=15.25 cm, 40 cm long).
@@ -1108,8 +1475,16 @@ fn newton_concentric_tubes_contact_split() {
     let mut proj = barlow_cylinder(20.0, 1.5);
     proj.sim_settings.contact_enabled = true;
     let (r_in, r_sl, len_sl) = (0.15_f64, 0.1525_f64, 0.40_f64);
-    let mut sleeve =
-        create_rectangle_piece(Some("sleeve"), "Sleeve", 2.0 * std::f64::consts::PI * r_sl * 100.0, len_sl * 100.0, 0.0, 70.0, None, None);
+    let mut sleeve = create_rectangle_piece(
+        Some("sleeve"),
+        "Sleeve",
+        2.0 * std::f64::consts::PI * r_sl * 100.0,
+        len_sl * 100.0,
+        0.0,
+        70.0,
+        None,
+        None,
+    );
     sleeve.init3d = Some(Init3DHint::Cylinder {
         radius_cm: r_sl * 100.0,
         origin_cm: [0.0, -len_sl * 50.0, 0.0],
@@ -1138,7 +1513,12 @@ fn newton_concentric_tubes_contact_split() {
     let p = 2e4;
     let resid = |r: f64| {
         let eh = r / r_in - 1.0;
-        let ea = yarn_strain(0.5 * p * r * (1.0 + eh), m.e_warp, m.warp_crimp, m.toe_ratio);
+        let ea = yarn_strain(
+            0.5 * p * r * (1.0 + eh),
+            m.e_warp,
+            m.warp_crimp,
+            m.toe_ratio,
+        );
         let n_in = yarn_tension(eh, m.e_weft, m.weft_crimp, m.toe_ratio);
         let n_sl = yarn_tension((r + gap) / r_sl - 1.0, m.e_weft, m.weft_crimp, m.toe_ratio);
         (p * r * (1.0 + ea) - n_in - n_sl * (1.0 + ea), n_sl)
@@ -1146,7 +1526,11 @@ fn newton_concentric_tubes_contact_split() {
     let (mut lo, mut hi) = (r_in, r_in * 1.2);
     for _ in 0..100 {
         let mid = 0.5 * (lo + hi);
-        if resid(mid).0 > 0.0 { lo = mid } else { hi = mid }
+        if resid(mid).0 > 0.0 {
+            lo = mid
+        } else {
+            hi = mid
+        }
     }
     let ra = 0.5 * (lo + hi);
     let q_a = resid(ra).1 / (ra + gap);
@@ -1164,9 +1548,15 @@ fn newton_concentric_tubes_contact_split() {
         (q_m / q_a - 1.0) * 100.0
     );
     assert_eq!(crossings, 0, "concentric tubes must not intersect");
-    assert!(tel.min_distance_m > 0.0 && gap < tel.dhat_m, "gap {gap:.2e} must lie inside (0, d̂)");
+    assert!(
+        tel.min_distance_m > 0.0 && gap < tel.dhat_m,
+        "gap {gap:.2e} must lie inside (0, d̂)"
+    );
     assert!((ri / ra - 1.0).abs() < 0.005, "bladder radius vs analytic");
-    assert!((q_m / q_a - 1.0).abs() < 0.10, "contact pressure {q_m:.0} Pa vs analytic {q_a:.0} Pa");
+    assert!(
+        (q_m / q_a - 1.0).abs() < 0.10,
+        "contact pressure {q_m:.0} Pa vs analytic {q_a:.0} Pa"
+    );
 }
 
 #[test]
@@ -1199,18 +1589,24 @@ fn newton_debug_knee_initial_crossings() {
     let st = s.newton_ipc_state().unwrap();
     let (x, vn) = (st.x.clone(), st.model.vert_node.clone());
     let excl = st.model.prims.as_ref().map_or(0, |p| p.banned.len());
-    for v in 0..s.mesh.num_vertices {
-        let n = vn[v] as usize;
+    for (v, &node) in vn.iter().enumerate().take(s.mesh.num_vertices) {
+        let n = node as usize;
         s.positions[v * 3..v * 3 + 3].copy_from_slice(&x[n * 3..n * 3 + 3]);
     }
-    println!("merged crossings {} | banned {excl}", s.count_mesh_intersections_fast());
+    println!(
+        "merged crossings {} | banned {excl}",
+        s.count_mesh_intersections_fast()
+    );
     let mut prev = 0;
     for k in 1..=40 {
         let ok = s.newton_ipc_solve(0.05 * k as f64 - 0.05 * (k - 1) as f64);
         let c = s.count_mesh_intersections_fast();
         let tel = s.newton_ipc_telemetry().unwrap();
         if c != prev {
-            println!("chunk {k}: it={} s={:.2} crossings {c}", tel.iterations, tel.load_factor);
+            println!(
+                "chunk {k}: it={} s={:.2} crossings {c}",
+                tel.iterations, tel.load_factor
+            );
             prev = c;
         }
         if ok {
@@ -1221,13 +1617,19 @@ fn newton_debug_knee_initial_crossings() {
 
 #[test]
 fn newton_lifting_arm_50cm_converges_without_crossings() {
-    let proj = crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0);
+    let proj =
+        crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0);
     let mut s = newton_solver(&proj);
     let c0 = s.count_mesh_intersections_fast();
     solve(&mut s, 600.0, "lifting arm 50 cm");
     let tel = s.newton_ipc_telemetry().unwrap();
     let c1 = s.count_mesh_intersections_fast();
-    println!("[Newton arm50] verts={} crossings {c0}→{c1} | active={} min_d={:.3} mm", s.mesh.num_vertices, tel.active_barriers, tel.min_distance_m * 1e3);
+    println!(
+        "[Newton arm50] verts={} crossings {c0}→{c1} | active={} min_d={:.3} mm",
+        s.mesh.num_vertices,
+        tel.active_barriers,
+        tel.min_distance_m * 1e3
+    );
     assert_eq!(c1, 0, "lifting arm must end crossing-free");
 }
 
@@ -1236,14 +1638,19 @@ fn newton_lifting_arm_50cm_converges_without_crossings() {
 #[test]
 #[ignore]
 fn newton_m5_tube_json_mesh_convergence_table() {
-    println!("| h (cm) | verts | iters | solve (s) | V (L) | cloth (N/cm) | seam (N/cm) | peak node cloth | peak node seam | SF overall | SF peak node |");
+    println!(
+        "| h (cm) | verts | iters | solve (s) | V (L) | cloth (N/cm) | seam (N/cm) | peak node cloth | peak node seam | SF overall | SF peak node |"
+    );
     println!("|---|---|---|---|---|---|---|---|---|---|---|");
     for res in [2.5, 2.0, 1.5, 1.0, 0.7, 0.5] {
         let mut proj = tube_json(res);
         proj.sim_settings.stabilize_base = false;
         let mut s = newton_solver(&proj);
         let t0 = std::time::Instant::now();
-        assert!(s.newton_ipc_solve(900.0), "tube.json {res} cm did not converge");
+        assert!(
+            s.newton_ipc_solve(900.0),
+            "tube.json {res} cm did not converge"
+        );
         let dt = t0.elapsed().as_secs_f64();
         let n = s.newton_ipc_telemetry().unwrap();
         let t = s.get_telemetry();
@@ -1288,14 +1695,21 @@ fn seam_report(s: &InflatableSolver, label: &str) {
         t.failure_mode,
         t.max_seam_tension_n_per_cm,
         t.peak_nodal_seam_tension_n_per_cm,
-        t.volumes.iter().map(|v| (v.pressure_kpa * 10.0).round() / 10.0).collect::<Vec<_>>()
+        t.volumes
+            .iter()
+            .map(|v| (v.pressure_kpa * 10.0).round() / 10.0)
+            .collect::<Vec<_>>()
     );
     for &i in idx.iter().take(4) {
         let ss = &s.mesh.seam_stitches[i];
         println!(
             "    stitch {i}: {:.1} N/cm seam '{}' base={} y={:.3}",
             st[i],
-            s.mesh.seam_names.get(ss.seam_idx).cloned().unwrap_or_default(),
+            s.mesh
+                .seam_names
+                .get(ss.seam_idx)
+                .cloned()
+                .unwrap_or_default(),
             near_base(ss.v_a) || near_base(ss.v_b),
             s.positions[ss.v_a * 3 + 1]
         );
@@ -1305,9 +1719,19 @@ fn seam_report(s: &InflatableSolver, label: &str) {
 #[test]
 #[ignore]
 fn newton_debug_lifting_arm_base_seams() {
-    for f in ["samples/lifting_arm_50cm_modelA_22deg.json", "samples/lifting_arm_120cm.json"] {
-        let proj = crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap()).unwrap();
-        println!("== {f}: base verts {}", InflatableSolver::new(&proj).mesh.base_stabilize_vertices.len());
+    for f in [
+        "samples/lifting_arm_50cm_modelA_22deg.json",
+        "samples/lifting_arm_120cm.json",
+    ] {
+        let proj = crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap())
+            .unwrap();
+        println!(
+            "== {f}: base verts {}",
+            InflatableSolver::new(&proj)
+                .mesh
+                .base_stabilize_vertices
+                .len()
+        );
         let mut x = InflatableSolver::new(&proj);
         for _ in 0..300 {
             x.step(1.0 / 60.0, 36, 2);
@@ -1322,22 +1746,41 @@ fn newton_debug_lifting_arm_base_seams() {
 #[test]
 #[ignore]
 fn newton_debug_lifting_arm_peak_location() {
-    for f in ["samples/lifting_arm_50cm_modelA_22deg.json", "samples/lifting_arm_120cm.json"] {
-        let proj = crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap()).unwrap();
+    for f in [
+        "samples/lifting_arm_50cm_modelA_22deg.json",
+        "samples/lifting_arm_120cm.json",
+    ] {
+        let proj = crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap())
+            .unwrap();
         let mut s = newton_solver(&proj);
         assert!(s.newton_ipc_solve(300.0));
-        let p = |v: usize| [s.positions[v * 3], s.positions[v * 3 + 1], s.positions[v * 3 + 2]];
+        let p = |v: usize| {
+            [
+                s.positions[v * 3],
+                s.positions[v * 3 + 1],
+                s.positions[v * 3 + 2],
+            ]
+        };
         let base = &s.mesh.base_stabilize_vertices;
         let bx = base.iter().map(|&v| p(v)[0]);
-        let (bmin, bmax) = (bx.clone().fold(f64::INFINITY, f64::min), bx.fold(f64::NEG_INFINITY, f64::max));
-        let base_pieces: HashSet<String> = base.iter().map(|&v| proj.pieces[s.mesh.vert_piece_idx[v]].name.clone()).collect();
+        let (bmin, bmax) = (
+            bx.clone().fold(f64::INFINITY, f64::min),
+            bx.fold(f64::NEG_INFINITY, f64::max),
+        );
+        let base_pieces: HashSet<String> = base
+            .iter()
+            .map(|&v| proj.pieces[s.mesh.vert_piece_idx[v]].name.clone())
+            .collect();
         println!("== {f}: base x [{bmin:.3}, {bmax:.3}] pieces {base_pieces:?}");
         let st = &s.stitch_tension_n_per_cm;
         let mut idx: Vec<usize> = (0..st.len()).collect();
         idx.sort_by(|&a, &b| st[b].total_cmp(&st[a]));
         for &i in idx.iter().take(6) {
             let ss = &s.mesh.seam_stitches[i];
-            let dmin = base.iter().map(|&v| dense::norm(dense::sub(p(v), p(ss.v_a)))).fold(f64::INFINITY, f64::min);
+            let dmin = base
+                .iter()
+                .map(|&v| dense::norm(dense::sub(p(v), p(ss.v_a))))
+                .fold(f64::INFINITY, f64::min);
             println!(
                 "  {:.1} N/cm '{}' at {:?} | {:.1} cm from base | pieces '{}' / '{}'",
                 st[i],
@@ -1349,8 +1792,20 @@ fn newton_debug_lifting_arm_peak_location() {
             );
         }
         let t = s.get_telemetry();
-        println!("  chambers {:?}", proj.chambers.iter().map(|c| (c.name.clone(), c.pressure_kpa, c.sealed)).collect::<Vec<_>>());
-        println!("  vols {:?}", t.volumes.iter().map(|v| (v.chamber_id, v.pressure_kpa, v.volume_liters)).collect::<Vec<_>>());
+        println!(
+            "  chambers {:?}",
+            proj.chambers
+                .iter()
+                .map(|c| (c.name.clone(), c.pressure_kpa, c.sealed))
+                .collect::<Vec<_>>()
+        );
+        println!(
+            "  vols {:?}",
+            t.volumes
+                .iter()
+                .map(|v| (v.chamber_id, v.pressure_kpa, v.volume_liters))
+                .collect::<Vec<_>>()
+        );
     }
 }
 
@@ -1359,24 +1814,49 @@ fn newton_debug_lifting_arm_peak_location() {
 fn newton_debug_lifting_arm_junction_convergence() {
     let f = "samples/lifting_arm_50cm_modelA_22deg.json";
     for res in [1.6, 1.2, 0.9, 0.7] {
-        let mut proj = crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap()).unwrap();
+        let mut proj =
+            crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap())
+                .unwrap();
         proj.sim_settings.mesh_resolution_cm = res;
         let mut s = newton_solver(&proj);
         let ok = s.newton_ipc_solve(600.0);
-        let p = |v: usize| [s.positions[v * 3], s.positions[v * 3 + 1], s.positions[v * 3 + 2]];
+        let p = |v: usize| {
+            [
+                s.positions[v * 3],
+                s.positions[v * 3 + 1],
+                s.positions[v * 3 + 2],
+            ]
+        };
         let st = &s.stitch_tension_n_per_cm;
-        let imax = (0..st.len()).max_by(|&a, &b| st[a].total_cmp(&st[b])).unwrap();
+        let imax = (0..st.len())
+            .max_by(|&a, &b| st[a].total_cmp(&st[b]))
+            .unwrap();
         let pj = p(s.mesh.seam_stitches[imax].v_a);
         let mut band = [0.0f64; 4];
         for (i, ss) in s.mesh.seam_stitches.iter().enumerate() {
             let d = dense::norm(dense::sub(p(ss.v_a), pj));
-            let k = if d < 0.01 { 0 } else if d < 0.03 { 1 } else if d < 0.06 { 2 } else { 3 };
+            let k = if d < 0.01 {
+                0
+            } else if d < 0.03 {
+                1
+            } else if d < 0.06 {
+                2
+            } else {
+                3
+            };
             band[k] = band[k].max(st[i]);
         }
         let t = s.get_telemetry();
         println!(
             "res {res} ({} verts, conv={ok}): peak {:.1} | design {:.1} | max seam tension by distance from junction: <1cm {:.1}, 1-3cm {:.1}, 3-6cm {:.1}, >6cm {:.1} N/cm | SF {:.2}",
-            s.mesh.num_vertices, st[imax], t.max_seam_tension_n_per_cm, band[0], band[1], band[2], band[3], t.overall_safety_factor
+            s.mesh.num_vertices,
+            st[imax],
+            t.max_seam_tension_n_per_cm,
+            band[0],
+            band[1],
+            band[2],
+            band[3],
+            t.overall_safety_factor
         );
     }
 }
@@ -1386,7 +1866,10 @@ fn newton_debug_lifting_arm_junction_convergence() {
 fn newton_debug_iteration_profile() {
     let cases: Vec<(&str, InflatableProject)> = vec![
         ("knee", create_knee_actuator_preset()),
-        ("arm50", crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0)),
+        (
+            "arm50",
+            crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0),
+        ),
     ];
     for (name, proj) in cases {
         let mut s = newton_solver(&proj);
@@ -1404,7 +1887,11 @@ fn newton_debug_iteration_profile() {
                 last = (t.iterations / 10, t.load_factor);
             }
             if ok || t0.elapsed().as_secs() > 120 {
-                println!("== {name}: converged={ok} iters={} in {:.1}s", t.iterations, t0.elapsed().as_secs_f64());
+                println!(
+                    "== {name}: converged={ok} iters={} in {:.1}s",
+                    t.iterations,
+                    t0.elapsed().as_secs_f64()
+                );
                 break;
             }
         }
@@ -1419,7 +1906,10 @@ fn bench_cases() -> Vec<(&'static str, InflatableProject)> {
     tube.sim_settings.stabilize_base = false;
     vec![
         ("knee", create_knee_actuator_preset()),
-        ("arm50", crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0)),
+        (
+            "arm50",
+            crate::model::presets::create_lifting_arm_50cm_with_params(7.5, 22.0, 19.0, 20.0, 48.0),
+        ),
         ("pouch", niiyama_pouch(2.5)),
         ("tube1.5", tube),
         ("barlow", barlow_cylinder(20.0, 3.5)),
@@ -1431,7 +1921,13 @@ fn bench_cases() -> Vec<(&'static str, InflatableProject)> {
 fn newton_debug_options_sweep() {
     let cfgs: Vec<(&str, NewtonOptions)> = vec![
         ("default", NewtonOptions::default()),
-        ("ramped", NewtonOptions { continuation: true, ..Default::default() }),
+        (
+            "ramped",
+            NewtonOptions {
+                continuation: true,
+                ..Default::default()
+            },
+        ),
     ];
     for (name, proj) in bench_cases() {
         let mut line = format!("{name:8}");
@@ -1441,7 +1937,17 @@ fn newton_debug_options_sweep() {
             let t0 = std::time::Instant::now();
             let ok = s.newton_ipc_solve(120.0);
             let c = s.count_mesh_intersections_fast();
-            line += &format!(" | {cn}: {} it {:.1}s{}{}", s.newton_ipc_telemetry().unwrap().iterations, t0.elapsed().as_secs_f64(), if ok { "" } else { " FAIL" }, if c > 0 { format!(" X{c}") } else { String::new() });
+            line += &format!(
+                " | {cn}: {} it {:.1}s{}{}",
+                s.newton_ipc_telemetry().unwrap().iterations,
+                t0.elapsed().as_secs_f64(),
+                if ok { "" } else { " FAIL" },
+                if c > 0 {
+                    format!(" X{c}")
+                } else {
+                    String::new()
+                }
+            );
         }
         println!("{line}");
     }
@@ -1488,7 +1994,13 @@ fn newton_debug_phase_timing() {
         });
         let prims = m.prims.as_ref().unwrap();
         let t_bp = time(&mut || {
-            contact::broad_phase(prims, &st.x, None, st.dhat, (m.avg_edge * 1.5).max(st.dhat * 4.0));
+            contact::broad_phase(
+                prims,
+                &st.x,
+                None,
+                st.dhat,
+                (m.avg_edge * 1.5).max(st.dhat * 4.0),
+            );
         });
         println!(
             "res {res}: {} nodes, {} blocks, L nnz {} | assemble+H {t_asm:.1} ms, grad {t_g:.1}, energy {t_e:.1}, factorize {t_fac:.1}, solve {t_sol:.1}, broad phase {t_bp:.1}",
@@ -1508,36 +2020,99 @@ fn newton_debug_element_timing() {
     s.set_newton_ipc_options(NewtonOptions::default());
     let st = s.newton_ipc_state().unwrap();
     let (m, x) = (&st.model, &st.x);
-    let p3 = |n: u32| [x[n as usize * 3], x[n as usize * 3 + 1], x[n as usize * 3 + 2]];
+    let p3 = |n: u32| {
+        [
+            x[n as usize * 3],
+            x[n as usize * 3 + 1],
+            x[n as usize * 3 + 2],
+        ]
+    };
     let time = |label: &str, f: &dyn Fn() -> f64| {
         let t0 = std::time::Instant::now();
         let mut acc = 0.0;
         for _ in 0..3 {
             acc += f();
         }
-        println!("{label:28} {:7.2} ms ({acc:.1e})", t0.elapsed().as_secs_f64() / 3.0 * 1e3);
+        println!(
+            "{label:28} {:7.2} ms ({acc:.1e})",
+            t0.elapsed().as_secs_f64() / 3.0 * 1e3
+        );
     };
-    println!("{} tris, {} edges, {} hinges", m.tris.len(), m.edges.len(), m.hinges.len());
+    println!(
+        "{} tris, {} edges, {} hinges",
+        m.tris.len(),
+        m.edges.len(),
+        m.hinges.len()
+    );
     for (wh, pj) in [(false, false), (true, false), (true, true)] {
         time(&format!("membrane h={wh} p={pj}"), &|| {
-            m.tris.iter().map(|t| elements::membrane(&[p3(t.n[0]), p3(t.n[1]), p3(t.n[2])], &t.wt, &m.mats[t.mat as usize], wh, pj).0).sum()
+            m.tris
+                .iter()
+                .map(|t| {
+                    elements::membrane(
+                        &[p3(t.n[0]), p3(t.n[1]), p3(t.n[2])],
+                        &t.wt,
+                        &m.mats[t.mat as usize],
+                        wh,
+                        pj,
+                    )
+                    .0
+                })
+                .sum()
         });
-        time(&format!("edges h={wh}"), &|| m.edges.iter().map(|e| elements::edge_spring(p3(e.n[0]), p3(e.n[1]), e.rest, e.k, wh, pj).0).sum());
+        time(&format!("edges h={wh}"), &|| {
+            m.edges
+                .iter()
+                .map(|e| elements::edge_spring(p3(e.n[0]), p3(e.n[1]), e.rest, e.k, wh, pj).0)
+                .sum()
+        });
         time(&format!("hinges h={wh} p={pj}"), &|| {
-            m.hinges.iter().map(|h| elements::hinge(&[p3(h.n[0]), p3(h.n[1]), p3(h.n[2]), p3(h.n[3])], h.rest, h.k, wh).0).sum()
+            m.hinges
+                .iter()
+                .map(|h| {
+                    elements::hinge(
+                        &[p3(h.n[0]), p3(h.n[1]), p3(h.n[2]), p3(h.n[3])],
+                        h.rest,
+                        h.k,
+                        wh,
+                    )
+                    .0
+                })
+                .sum()
         });
     }
-    time("hinge energy only", &|| m.hinges.iter().map(|h| elements::hinge_energy(&[p3(h.n[0]), p3(h.n[1]), p3(h.n[2]), p3(h.n[3])], h.rest, h.k)).sum());
+    time("hinge energy only", &|| {
+        m.hinges
+            .iter()
+            .map(|h| {
+                elements::hinge_energy(
+                    &[p3(h.n[0]), p3(h.n[1]), p3(h.n[2]), p3(h.n[3])],
+                    h.rest,
+                    h.k,
+                )
+            })
+            .sum()
+    });
     let ld = s.newton_ipc_loads().unwrap();
     let mut pat = BlockPattern::new(m.n_free);
     m.extend_pattern(&mut pat, &[], &[]);
-    time("assemble grad (par)", &|| m.assemble(x, &ld, &[], &pat, false, false).e);
-    time("assemble H (par)", &|| m.assemble(x, &ld, &[], &pat, true, false).e);
+    time("assemble grad (par)", &|| {
+        m.assemble(x, &ld, &[], &pat, false, false).e
+    });
+    time("assemble H (par)", &|| {
+        m.assemble(x, &ld, &[], &pat, true, false).e
+    });
 }
 
 fn max_init_seam_gap_cm(proj: &InflatableProject, seam: &str) -> f64 {
     let m = InflatableSolver::new(proj).mesh;
-    let p = |v: usize| [m.init_positions[v * 3], m.init_positions[v * 3 + 1], m.init_positions[v * 3 + 2]];
+    let p = |v: usize| {
+        [
+            m.init_positions[v * 3],
+            m.init_positions[v * 3 + 1],
+            m.init_positions[v * 3 + 2],
+        ]
+    };
     m.seam_stitches
         .iter()
         .filter(|st| m.seam_names[st.seam_idx] == seam)
@@ -1547,7 +2122,9 @@ fn max_init_seam_gap_cm(proj: &InflatableProject, seam: &str) -> f64 {
 
 #[test]
 fn uniform_piece_scale_keeps_3d_seams_closed() {
-    let load = |f: &str| crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap()).unwrap();
+    let load = |f: &str| {
+        crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap()).unwrap()
+    };
     let mut proj = load("samples/lifting_arm_50cm_modelB_10deg.json");
     for p in &mut proj.pieces {
         *p = crate::model::geometry::scale_piece_uniform(p, 1.2);
@@ -1562,4 +2139,3 @@ fn uniform_piece_scale_keeps_3d_seams_closed() {
         assert!(g < 0.3, "modelA {seam}: init gap {g:.2} cm");
     }
 }
-

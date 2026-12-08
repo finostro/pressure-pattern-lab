@@ -942,9 +942,21 @@ fn piece_avg_normal_near(
         let v0 = global_triangles[t * 3];
         let v1 = global_triangles[t * 3 + 1];
         let v2 = global_triangles[t * 3 + 2];
-        let p0 = DVec3::new(positions[v0 * 3], positions[v0 * 3 + 1], positions[v0 * 3 + 2]);
-        let p1 = DVec3::new(positions[v1 * 3], positions[v1 * 3 + 1], positions[v1 * 3 + 2]);
-        let p2 = DVec3::new(positions[v2 * 3], positions[v2 * 3 + 1], positions[v2 * 3 + 2]);
+        let p0 = DVec3::new(
+            positions[v0 * 3],
+            positions[v0 * 3 + 1],
+            positions[v0 * 3 + 2],
+        );
+        let p1 = DVec3::new(
+            positions[v1 * 3],
+            positions[v1 * 3 + 1],
+            positions[v1 * 3 + 2],
+        );
+        let p2 = DVec3::new(
+            positions[v2 * 3],
+            positions[v2 * 3 + 1],
+            positions[v2 * 3 + 2],
+        );
         let n = (p1 - p0).cross(p2 - p0);
         all_n += n;
         if let Some(sv) = seam_verts
@@ -962,7 +974,11 @@ fn piece_avg_normal_near(
     }
 }
 
-fn piece_centroid_3d(piece_idx: usize, piece_ranges: &[PieceMeshRange], positions: &[f64]) -> DVec3 {
+fn piece_centroid_3d(
+    piece_idx: usize,
+    piece_ranges: &[PieceMeshRange],
+    positions: &[f64],
+) -> DVec3 {
     let r = &piece_ranges[piece_idx];
     let count = r.vert_end.saturating_sub(r.vert_start);
     if count == 0 {
@@ -970,7 +986,11 @@ fn piece_centroid_3d(piece_idx: usize, piece_ranges: &[PieceMeshRange], position
     }
     let mut sum = DVec3::ZERO;
     for vi in r.vert_start..r.vert_end {
-        sum += DVec3::new(positions[vi * 3], positions[vi * 3 + 1], positions[vi * 3 + 2]);
+        sum += DVec3::new(
+            positions[vi * 3],
+            positions[vi * 3 + 1],
+            positions[vi * 3 + 2],
+        );
     }
     sum / (count as f64)
 }
@@ -997,11 +1017,11 @@ fn apply_hinge_fold_transform(
     let mut best_d2 = -1.0_f64;
     let mut best_i = 0usize;
     let mut best_j = 1usize;
-    for i in 0..seam_pairs.len() {
-        let da = seam_pairs[i].1 * 3;
+    for (i, &(_, dst_a)) in seam_pairs.iter().enumerate() {
+        let da = dst_a * 3;
         let pa = DVec3::new(positions[da], positions[da + 1], positions[da + 2]);
-        for j in (i + 1)..seam_pairs.len() {
-            let db = seam_pairs[j].1 * 3;
+        for (j, &(_, dst_b)) in seam_pairs.iter().enumerate().skip(i + 1) {
+            let db = dst_b * 3;
             let pb = DVec3::new(positions[db], positions[db + 1], positions[db + 2]);
             let d2 = (pb - pa).length_squared();
             if d2 > best_d2 {
@@ -1041,8 +1061,16 @@ fn apply_hinge_fold_transform(
     let mut dst_seam_set = HashSet::with_capacity(seam_pairs.len());
     let mut src_seam_set = HashSet::with_capacity(seam_pairs.len());
     for &(sv, dv) in seam_pairs {
-        m_s += DVec3::new(positions[sv * 3], positions[sv * 3 + 1], positions[sv * 3 + 2]);
-        m_d += DVec3::new(positions[dv * 3], positions[dv * 3 + 1], positions[dv * 3 + 2]);
+        m_s += DVec3::new(
+            positions[sv * 3],
+            positions[sv * 3 + 1],
+            positions[sv * 3 + 2],
+        );
+        m_d += DVec3::new(
+            positions[dv * 3],
+            positions[dv * 3 + 1],
+            positions[dv * 3 + 2],
+        );
         src_seam_set.insert(sv);
         dst_seam_set.insert(dv);
     }
@@ -1059,7 +1087,11 @@ fn apply_hinge_fold_transform(
     );
     let mut n_d = n_d_raw - t_d * n_d_raw.dot(t_d);
     if n_d.length_squared() < 1e-10 {
-        let fb = if t_d.z.abs() < 0.9 { DVec3::Z } else { DVec3::Y };
+        let fb = if t_d.z.abs() < 0.9 {
+            DVec3::Z
+        } else {
+            DVec3::Y
+        };
         n_d = (fb - t_d * fb.dot(t_d)).normalize();
     } else {
         n_d = n_d.normalize();
@@ -1080,7 +1112,11 @@ fn apply_hinge_fold_transform(
     let u_s = if u_s_raw.length_squared() > 1e-10 {
         u_s_raw.normalize()
     } else {
-        let fb = if t_s.y.abs() < 0.9 { DVec3::Y } else { DVec3::X };
+        let fb = if t_s.y.abs() < 0.9 {
+            DVec3::Y
+        } else {
+            DVec3::X
+        };
         (fb - t_s * fb.dot(t_s)).normalize()
     };
     let w_s = t_s.cross(u_s).normalize();
@@ -1089,11 +1125,16 @@ fn apply_hinge_fold_transform(
     let u_target = (-phi.cos() * u_d - phi.sin() * n_d).normalize();
     let w_target = t_d.cross(u_target).normalize();
 
-    let rot = DMat3::from_cols(t_d, u_target, w_target) * DMat3::from_cols(t_s, u_s, w_s).transpose();
+    let rot =
+        DMat3::from_cols(t_d, u_target, w_target) * DMat3::from_cols(t_s, u_s, w_s).transpose();
 
     let r = &piece_ranges[p];
     for vi in r.vert_start..r.vert_end {
-        let v = DVec3::new(positions[vi * 3], positions[vi * 3 + 1], positions[vi * 3 + 2]);
+        let v = DVec3::new(
+            positions[vi * 3],
+            positions[vi * 3 + 1],
+            positions[vi * 3 + 2],
+        );
         let nv = rot * (v - m_s) + m_d;
         positions[vi * 3] = nv.x;
         positions[vi * 3 + 1] = nv.y;
@@ -1105,7 +1146,11 @@ fn apply_hinge_fold_transform(
     if angle_deg.abs() > 165.0 {
         let mut max_perp = 0.0_f64;
         for vi in r.vert_start..r.vert_end {
-            let v = DVec3::new(positions[vi * 3], positions[vi * 3 + 1], positions[vi * 3 + 2]);
+            let v = DVec3::new(
+                positions[vi * 3],
+                positions[vi * 3 + 1],
+                positions[vi * 3 + 2],
+            );
             let perp = (v - m_d).dot(u_target).abs();
             max_perp = max_perp.max(perp);
         }
@@ -1115,7 +1160,11 @@ fn apply_hinge_fold_transform(
                 if src_seam_set.contains(&vi) {
                     continue;
                 }
-                let v = DVec3::new(positions[vi * 3], positions[vi * 3 + 1], positions[vi * 3 + 2]);
+                let v = DVec3::new(
+                    positions[vi * 3],
+                    positions[vi * 3 + 1],
+                    positions[vi * 3 + 2],
+                );
                 let frac = ((v - m_d).dot(u_target).abs() / max_perp).clamp(0.0, 1.0);
                 let off = -n_d * (bulge * frac);
                 positions[vi * 3] += off.x;
@@ -1281,17 +1330,18 @@ fn detect_and_wrap_multipanel_tube_rings(
             continue;
         }
         // Try starting a cycle from each outgoing edge of `start`
-        let mut found_cycle: Option<(bool, Vec<(usize, usize, usize, usize)>)> = None;
+        type RingStep = (usize, usize, usize, usize);
+        type RingDfsState = (usize, usize, Option<bool>, Vec<RingStep>);
+        let mut found_cycle: Option<(bool, Vec<RingStep>)> = None;
         'outer: for &first_e in &adj[start] {
             // DFS state: current piece, entry side, path of (piece, in_side, out_side, out_seam)
             // First step leaves `start` via `first_e.from_side`
-            let mut stack: Vec<(usize, usize, Option<bool>, Vec<(usize, usize, usize, usize)>)> =
-                vec![(
-                    first_e.to_piece,
-                    first_e.to_side,
-                    None,
-                    vec![(start, usize::MAX, first_e.from_side, first_e.seam_idx)],
-                )];
+            let mut stack: Vec<RingDfsState> = vec![(
+                first_e.to_piece,
+                first_e.to_side,
+                None,
+                vec![(start, usize::MAX, first_e.from_side, first_e.seam_idx)],
+            )];
             while let Some((cur, cur_in_side, axis_opt, path)) = stack.pop() {
                 if path.len() > 10 {
                     continue;
@@ -1332,7 +1382,12 @@ fn detect_and_wrap_multipanel_tube_rings(
                     }
                     let mut next_path = path.clone();
                     next_path.push((cur, cur_in_side, next_e.from_side, next_e.seam_idx));
-                    stack.push((next_e.to_piece, next_e.to_side, Some(panel_horiz), next_path));
+                    stack.push((
+                        next_e.to_piece,
+                        next_e.to_side,
+                        Some(panel_horiz),
+                        next_path,
+                    ));
                 }
             }
         }
@@ -1354,7 +1409,10 @@ fn detect_and_wrap_multipanel_tube_rings(
 
         for &(pi, in_s, out_s, _) in &cycle {
             let sa = all_sides[pi].iter().find(|s| s.side_index == in_s).unwrap();
-            let sb = all_sides[pi].iter().find(|s| s.side_index == out_s).unwrap();
+            let sb = all_sides[pi]
+                .iter()
+                .find(|s| s.side_index == out_s)
+                .unwrap();
             let (c_in, c_out) = if horiz_span {
                 (sa.midpoint.x, sb.midpoint.x)
             } else {
@@ -1667,56 +1725,57 @@ fn align_seam_connected_pieces(
                     }
 
                     // Disambiguate end-to-end curved cylinders that Kabsch could telescope 180° inside host
-                    if eff_hints[p].hint.is_some() && seam_groups.len() == 1 {
-                        if let Some((&(_, host_p), pairs)) = seam_groups.iter().next() {
-                            if eff_hints[host_p].hint.is_some() && pairs.len() >= 3 {
-                                let inv_k = 1.0 / (pairs.len() as f64);
-                                let mut m_d = DVec3::ZERO;
-                                for &(_, dv) in pairs {
-                                    m_d += DVec3::new(
-                                        positions[dv * 3],
-                                        positions[dv * 3 + 1],
-                                        positions[dv * 3 + 2],
+                    if eff_hints[p].hint.is_some()
+                        && seam_groups.len() == 1
+                        && let Some((&(_, host_p), pairs)) = seam_groups.iter().next()
+                        && eff_hints[host_p].hint.is_some()
+                        && pairs.len() >= 3
+                    {
+                        let inv_k = 1.0 / (pairs.len() as f64);
+                        let mut m_d = DVec3::ZERO;
+                        for &(_, dv) in pairs {
+                            m_d += DVec3::new(
+                                positions[dv * 3],
+                                positions[dv * 3 + 1],
+                                positions[dv * 3 + 2],
+                            );
+                        }
+                        m_d *= inv_k;
+                        let c_host = piece_centroid_3d(host_p, piece_ranges, positions);
+                        let c_self = piece_centroid_3d(p, piece_ranges, positions);
+                        if (c_self - m_d).dot(c_host - m_d) > 1e-4 {
+                            // Find rim normal via cross product of two rim chords
+                            let p0 = DVec3::new(
+                                positions[pairs[0].1 * 3],
+                                positions[pairs[0].1 * 3 + 1],
+                                positions[pairs[0].1 * 3 + 2],
+                            );
+                            let p1 = DVec3::new(
+                                positions[pairs[pairs.len() / 3].1 * 3],
+                                positions[pairs[pairs.len() / 3].1 * 3 + 1],
+                                positions[pairs[pairs.len() / 3].1 * 3 + 2],
+                            );
+                            let p2 = DVec3::new(
+                                positions[pairs[(2 * pairs.len()) / 3].1 * 3],
+                                positions[pairs[(2 * pairs.len()) / 3].1 * 3 + 1],
+                                positions[pairs[(2 * pairs.len()) / 3].1 * 3 + 2],
+                            );
+                            let rim_n = (p1 - p0).cross(p2 - p0);
+                            if rim_n.length_squared() > 1e-10 {
+                                let rn = rim_n.normalize();
+                                // Reflect across the rim plane and reverse winding so cylinder extends outward
+                                for vi in r.vert_start..r.vert_end {
+                                    let v = DVec3::new(
+                                        positions[vi * 3],
+                                        positions[vi * 3 + 1],
+                                        positions[vi * 3 + 2],
                                     );
+                                    let nv = v - 2.0 * (v - m_d).dot(rn) * rn;
+                                    positions[vi * 3] = nv.x;
+                                    positions[vi * 3 + 1] = nv.y;
+                                    positions[vi * 3 + 2] = nv.z;
                                 }
-                                m_d *= inv_k;
-                                let c_host = piece_centroid_3d(host_p, piece_ranges, positions);
-                                let c_self = piece_centroid_3d(p, piece_ranges, positions);
-                                if (c_self - m_d).dot(c_host - m_d) > 1e-4 {
-                                    // Find rim normal via cross product of two rim chords
-                                    let p0 = DVec3::new(
-                                        positions[pairs[0].1 * 3],
-                                        positions[pairs[0].1 * 3 + 1],
-                                        positions[pairs[0].1 * 3 + 2],
-                                    );
-                                    let p1 = DVec3::new(
-                                        positions[pairs[pairs.len() / 3].1 * 3],
-                                        positions[pairs[pairs.len() / 3].1 * 3 + 1],
-                                        positions[pairs[pairs.len() / 3].1 * 3 + 2],
-                                    );
-                                    let p2 = DVec3::new(
-                                        positions[pairs[(2 * pairs.len()) / 3].1 * 3],
-                                        positions[pairs[(2 * pairs.len()) / 3].1 * 3 + 1],
-                                        positions[pairs[(2 * pairs.len()) / 3].1 * 3 + 2],
-                                    );
-                                    let rim_n = (p1 - p0).cross(p2 - p0);
-                                    if rim_n.length_squared() > 1e-10 {
-                                        let rn = rim_n.normalize();
-                                        // Reflect across the rim plane and reverse winding so cylinder extends outward
-                                        for vi in r.vert_start..r.vert_end {
-                                            let v = DVec3::new(
-                                                positions[vi * 3],
-                                                positions[vi * 3 + 1],
-                                                positions[vi * 3 + 2],
-                                            );
-                                            let nv = v - 2.0 * (v - m_d).dot(rn) * rn;
-                                            positions[vi * 3] = nv.x;
-                                            positions[vi * 3 + 1] = nv.y;
-                                            positions[vi * 3 + 2] = nv.z;
-                                        }
-                                        flip_piece_winding(p, piece_ranges, global_triangles, tri_inv_dm);
-                                    }
-                                }
+                                flip_piece_winding(p, piece_ranges, global_triangles, tri_inv_dm);
                             }
                         }
                     }
@@ -1752,8 +1811,8 @@ fn align_seam_connected_pieces(
                             }
                             if max_plane_dist < 0.005 {
                                 let p_piece = &project.pieces[piece_ranges[p].piece_idx];
-                                let is_reinf = p_piece.chamber_in.is_none()
-                                    && p_piece.chamber_out.is_none();
+                                let is_reinf =
+                                    p_piece.chamber_in.is_none() && p_piece.chamber_out.is_none();
                                 if is_reinf {
                                     // Unpressurized reinforcement patch on a flat host: offset cleanly
                                     // to the exterior (+1.5 mm along host outward normal) without puffing.
@@ -1771,71 +1830,89 @@ fn align_seam_connected_pieces(
                                         None,
                                     );
                                     if n_p.dot(n_host) < 0.0 {
-                                        flip_piece_winding(p, piece_ranges, global_triangles, tri_inv_dm);
+                                        flip_piece_winding(
+                                            p,
+                                            piece_ranges,
+                                            global_triangles,
+                                            tri_inv_dm,
+                                        );
                                     }
                                 } else {
-                                let seam_src: HashSet<usize> =
-                                    stitch_pairs.iter().map(|&(sv, _, _)| sv).collect();
-                                let seam_dst: HashSet<usize> =
-                                    stitch_pairs.iter().map(|&(_, dv, _)| dv).collect();
-                                let span = (max_xy - min_xy).length().max(0.05);
-                                let bulge = (span * 0.04).clamp(0.006, 0.020);
-                                let apply_bulge = |piece_i: usize,
-                                                   seam_set: &HashSet<usize>,
-                                                   dir: DVec3,
-                                                   pos: &mut [f64]| {
-                                    let pr = &piece_ranges[piece_i];
-                                    let seam_pts: Vec<DVec3> = seam_set
-                                        .iter()
-                                        .map(|&vi| {
-                                            DVec3::new(pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2])
-                                        })
-                                        .collect();
-                                    if seam_pts.is_empty() {
-                                        return;
-                                    }
-                                    let mut max_d = 0.0_f64;
-                                    let mut dists = Vec::with_capacity(pr.vert_end - pr.vert_start);
-                                    for vi in pr.vert_start..pr.vert_end {
-                                        if seam_set.contains(&vi) {
-                                            dists.push(0.0);
-                                            continue;
-                                        }
-                                        let v = DVec3::new(
-                                            pos[vi * 3],
-                                            pos[vi * 3 + 1],
-                                            pos[vi * 3 + 2],
+                                    let seam_src: HashSet<usize> =
+                                        stitch_pairs.iter().map(|&(sv, _, _)| sv).collect();
+                                    let seam_dst: HashSet<usize> =
+                                        stitch_pairs.iter().map(|&(_, dv, _)| dv).collect();
+                                    let span = (max_xy - min_xy).length().max(0.05);
+                                    let bulge = (span * 0.04).clamp(0.006, 0.020);
+                                    let apply_bulge =
+                                        |piece_i: usize,
+                                         seam_set: &HashSet<usize>,
+                                         dir: DVec3,
+                                         pos: &mut [f64]| {
+                                            let pr = &piece_ranges[piece_i];
+                                            let seam_pts: Vec<DVec3> = seam_set
+                                                .iter()
+                                                .map(|&vi| {
+                                                    DVec3::new(
+                                                        pos[vi * 3],
+                                                        pos[vi * 3 + 1],
+                                                        pos[vi * 3 + 2],
+                                                    )
+                                                })
+                                                .collect();
+                                            if seam_pts.is_empty() {
+                                                return;
+                                            }
+                                            let mut max_d = 0.0_f64;
+                                            let mut dists =
+                                                Vec::with_capacity(pr.vert_end - pr.vert_start);
+                                            for vi in pr.vert_start..pr.vert_end {
+                                                if seam_set.contains(&vi) {
+                                                    dists.push(0.0);
+                                                    continue;
+                                                }
+                                                let v = DVec3::new(
+                                                    pos[vi * 3],
+                                                    pos[vi * 3 + 1],
+                                                    pos[vi * 3 + 2],
+                                                );
+                                                let mut dmin = f64::INFINITY;
+                                                for &sp in &seam_pts {
+                                                    dmin = dmin.min((v - sp).length());
+                                                }
+                                                max_d = max_d.max(dmin);
+                                                dists.push(dmin);
+                                            }
+                                            if max_d > 1e-4 {
+                                                for (k, vi) in
+                                                    (pr.vert_start..pr.vert_end).enumerate()
+                                                {
+                                                    let f = (dists[k] / max_d).clamp(0.0, 1.0);
+                                                    let off = dir * (bulge * f);
+                                                    pos[vi * 3] += off.x;
+                                                    pos[vi * 3 + 1] += off.y;
+                                                    pos[vi * 3 + 2] += off.z;
+                                                }
+                                            }
+                                        };
+                                    apply_bulge(host_p, &seam_dst, n_host, positions);
+                                    apply_bulge(p, &seam_src, -n_host, positions);
+                                    // Ensure opposing outward normals for the two pouch layers
+                                    let n_p = piece_avg_normal_near(
+                                        p,
+                                        piece_ranges,
+                                        positions,
+                                        global_triangles,
+                                        None,
+                                    );
+                                    if n_p.dot(n_host) > 0.0 {
+                                        flip_piece_winding(
+                                            p,
+                                            piece_ranges,
+                                            global_triangles,
+                                            tri_inv_dm,
                                         );
-                                        let mut dmin = f64::INFINITY;
-                                        for &sp in &seam_pts {
-                                            dmin = dmin.min((v - sp).length());
-                                        }
-                                        max_d = max_d.max(dmin);
-                                        dists.push(dmin);
                                     }
-                                    if max_d > 1e-4 {
-                                        for (k, vi) in (pr.vert_start..pr.vert_end).enumerate() {
-                                            let f = (dists[k] / max_d).clamp(0.0, 1.0);
-                                            let off = dir * (bulge * f);
-                                            pos[vi * 3] += off.x;
-                                            pos[vi * 3 + 1] += off.y;
-                                            pos[vi * 3 + 2] += off.z;
-                                        }
-                                    }
-                                };
-                                apply_bulge(host_p, &seam_dst, n_host, positions);
-                                apply_bulge(p, &seam_src, -n_host, positions);
-                                // Ensure opposing outward normals for the two pouch layers
-                                let n_p = piece_avg_normal_near(
-                                    p,
-                                    piece_ranges,
-                                    positions,
-                                    global_triangles,
-                                    None,
-                                );
-                                if n_p.dot(n_host) > 0.0 {
-                                    flip_piece_winding(p, piece_ranges, global_triangles, tri_inv_dm);
-                                }
                                 }
                             }
                         }
@@ -2061,7 +2138,13 @@ fn fit_parametric_circle(piece: &PatternPiece) -> Option<(Vec2, f64, bool)> {
     Some((Vec2::new(cx, cy), r_sum / (n as f64), area > 0.0))
 }
 
-fn sample_circle_side(side: &BoundarySide, segs: usize, center: Vec2, r: f64, is_ccw: bool) -> Vec<Vec2> {
+fn sample_circle_side(
+    side: &BoundarySide,
+    segs: usize,
+    center: Vec2,
+    r: f64,
+    is_ccw: bool,
+) -> Vec<Vec2> {
     let p0 = side.points[0];
     let p1 = *side.points.last().unwrap_or(&p0);
     let a0 = (p0.y - center.y).atan2(p0.x - center.x);
@@ -2447,8 +2530,8 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
     // Preserving triangle 0's directed half-edge `(dir_e0, dir_e1)` guarantees both normals
     // `n1 = (p_e1 - p_e0) × (p_opp0 - p_e0)` and `n2 = (p_opp1 - p_e0) × (p_e1 - p_e0)` point to
     // the same side of the cloth, giving exact zero rest dihedral angle on flat panels.
-    let mut edge_map: HashMap<(usize, usize), (usize, usize, usize, usize, f64, Option<(usize, f64)>)> =
-        HashMap::new();
+    type EdgeEntry = (usize, usize, usize, usize, f64, Option<(usize, f64)>);
+    let mut edge_map: HashMap<(usize, usize), EdgeEntry> = HashMap::new();
 
     for t in 0..num_triangles {
         let i0 = global_triangles[t * 3];
@@ -2604,7 +2687,12 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
             }
             let (is_outer, has_hint) = pieces_by_id
                 .get(m.piece_id.as_str())
-                .map(|p| (p.chamber_in.is_none() || p.chamber_out.is_none(), p.init3d.is_some()))
+                .map(|p| {
+                    (
+                        p.chamber_in.is_none() || p.chamber_out.is_none(),
+                        p.init3d.is_some(),
+                    )
+                })
                 .unwrap_or((true, false));
             member_lists.push(vlist);
             member_is_boundary.push(m.kind == SeamMemberKind::Boundary);
@@ -2632,8 +2720,8 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
         // every pair of walls (1-hop, zero hub bias at low substeps).
         let n_members = member_lists.len();
         let stiffness_scale = 1.0 / ((n_members - 1).max(1) as f64);
-        let mut member_stitch_idx: Vec<Vec<usize>> =
-            vec![Vec::with_capacity(min_v); n_members];
+        let mut member_stitch_idx: Vec<Vec<usize>> = vec![Vec::with_capacity(min_v); n_members];
+        #[allow(clippy::needless_range_loop)]
         for k in 0..min_v {
             let mut first_for_member = vec![usize::MAX; n_members];
             for a in 0..n_members {
@@ -2867,8 +2955,7 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
                 let area_sum = area_a + area_b;
                 if rest_len_m > 1e-7 && area_sum > 1e-10 {
                     // Seamless C1 cloth flexural continuity across closed smooth shell seams
-                    let geom_weight =
-                        (3.0 * rest_len_m * rest_len_m / area_sum).clamp(0.5, 12.0);
+                    let geom_weight = (3.0 * rest_len_m * rest_len_m / area_sum).clamp(0.5, 12.0);
                     seam_candidates.push(BendingPair {
                         e0,
                         e1,
@@ -3495,9 +3582,7 @@ fn assign_enclosed_chamber_regions(
         let mut enclosed_loops: Vec<(i32, Vec<Vec2>)> = Vec::new();
         let mut fallback_by_cid: HashMap<i32, (bool, Vec<Vec<Vec2>>)> = HashMap::new();
         for ((cid, _other_pid), (has_internal, polylines)) in piece_polylines {
-            if has_internal
-                && let Some(loop_poly) = build_closed_loop_from_polylines(&polylines)
-            {
+            if has_internal && let Some(loop_poly) = build_closed_loop_from_polylines(&polylines) {
                 enclosed_loops.push((cid, loop_poly));
             } else {
                 let fb = fallback_by_cid.entry(cid).or_insert((false, Vec::new()));
@@ -3506,9 +3591,7 @@ fn assign_enclosed_chamber_regions(
             }
         }
         for (cid, (has_internal, polylines)) in fallback_by_cid {
-            if has_internal
-                && let Some(loop_poly) = build_closed_loop_from_polylines(&polylines)
-            {
+            if has_internal && let Some(loop_poly) = build_closed_loop_from_polylines(&polylines) {
                 enclosed_loops.push((cid, loop_poly));
             }
         }

@@ -7,19 +7,19 @@ use rayon::prelude::*;
 use crate::model::types::*;
 use crate::sim::contact::{
     CONTACT_COMPLIANCE, ContactCandidate, ContactConstraint, ContactSideMemory, FlatSpatialHash,
-    OGC_GAMMA, OGC_MAX_SUBSTEP_DT, apply_substep_contact_friction, capture_radius_m, check_ogc_saturation,
-    clamp_ogc_displacement, contact_cell_size_m, count_mesh_intersections_with_hash,
-    detect_candidates_and_ogc_bounds, enforcement_thickness_m, project_contacts_xpbd,
-    refresh_substep_constraints, untangle_initial_intersections, v3_add, v3_cross, v3_dot,
-    v3_scale, v3_sub,
+    OGC_GAMMA, OGC_MAX_SUBSTEP_DT, apply_substep_contact_friction, capture_radius_m,
+    check_ogc_saturation, clamp_ogc_displacement, contact_cell_size_m,
+    count_mesh_intersections_with_hash, detect_candidates_and_ogc_bounds, enforcement_thickness_m,
+    project_contacts_xpbd, refresh_substep_constraints, untangle_initial_intersections, v3_add,
+    v3_cross, v3_dot, v3_scale, v3_sub,
 };
 use crate::sim::materials::{FailureAvgKernel, MaterialTable};
 use crate::sim::mesher::{DomainPartition, SimMesh, build_sim_mesh};
-use crate::sim::solver_method::SolverMethod;
 use crate::sim::pneumatics::{
     ChamberGasState, MIN_GAUGE_PA, P_ATM_PA, R_AIR, RT_AIR, ReservoirState, T_AIR_K, ValveAction,
     air_mass_from_pv, step_chamber_gas_substeps,
 };
+use crate::sim::solver_method::SolverMethod;
 
 pub(crate) mod newton_ipc;
 mod vbd;
@@ -468,13 +468,12 @@ impl InflatableSolver {
         let startup_stabilization_enabled = true;
         let adaptive_backtracking_enabled = true;
         let step_close_m = (mesh.avg_edge_length_m * 0.9).clamp(0.008, 0.022);
-        let seam_close_steps: usize = if (has_holes && init_max_seam_gap > 0.03)
-            || init_max_seam_gap > 0.05
-        {
-            ((init_max_seam_gap / step_close_m).ceil() as usize).clamp(6, 24)
-        } else {
-            0
-        };
+        let seam_close_steps: usize =
+            if (has_holes && init_max_seam_gap > 0.03) || init_max_seam_gap > 0.05 {
+                ((init_max_seam_gap / step_close_m).ceil() as usize).clamp(6, 24)
+            } else {
+                0
+            };
 
         let mut target_pressures_pa = HashMap::new();
         let mut effective_pressures_pa = HashMap::new();
@@ -562,7 +561,10 @@ impl InflatableSolver {
             tri_util: vec![0.0; n_t],
             stitch_tension_n_per_cm: vec![0.0; n_s],
             edge_tension_n_per_cm: vec![0.0; n_e],
-            effective_pressures_pa: effective_pressures_pa.iter().map(|(&k, &v)| (k, v)).collect(),
+            effective_pressures_pa: effective_pressures_pa
+                .iter()
+                .map(|(&k, &v)| (k, v))
+                .collect(),
             chamber_gas: chamber_gas.iter().map(|(&k, &v)| (k, v)).collect(),
             reservoir,
             press_plate_y,
@@ -885,7 +887,8 @@ impl InflatableSolver {
 
     pub fn update_live_parameters(&mut self, project: &InflatableProject) {
         let new_table = MaterialTable::build(project, &self.mesh);
-        let dyn_changed = self.settings.true_time_dynamics != project.sim_settings.true_time_dynamics
+        let dyn_changed = self.settings.true_time_dynamics
+            != project.sim_settings.true_time_dynamics
             || new_table
                 .vert_true_mass
                 .iter()
@@ -937,10 +940,7 @@ impl InflatableSolver {
             gas.valve_tau_s = valve_tau_s;
             gas.regulated_flow_limited = reg_flow_lim;
             gas.reg_setpoint_pa = pa;
-            let prev_sp = self
-                .last_setpoint_pa
-                .insert(ch.id, pa)
-                .unwrap_or(pa);
+            let prev_sp = self.last_setpoint_pa.insert(ch.id, pa).unwrap_or(pa);
             if ch.sealed && !gas.sealed {
                 if vol_m3 > 1e-6 {
                     gas.air_mass_kg = air_mass_from_pv(cur_eff, vol_m3);
@@ -957,10 +957,7 @@ impl InflatableSolver {
             } else if ch.sealed {
                 // Only adjust trapped air mass when the user explicitly changes the setpoint
                 // (not when live sealed pressure drifts from compression or valve hold).
-                if gas.valve == ValveAction::Closed
-                    && (pa - prev_sp).abs() > 1.0
-                    && vol_m3 > 1e-6
-                {
+                if gas.valve == ValveAction::Closed && (pa - prev_sp).abs() > 1.0 && vol_m3 > 1e-6 {
                     gas.air_mass_kg = air_mass_from_pv(pa, vol_m3);
                     gas.temp_k = T_AIR_K;
                     gas.last_volume_m3 = vol_m3;
@@ -997,13 +994,12 @@ impl InflatableSolver {
         self.startup_stabilization_enabled = startup_stabilization;
         self.adaptive_backtracking_enabled = adaptive_backtracking;
         let step_close_m = (self.mesh.avg_edge_length_m * 0.9).clamp(0.008, 0.022);
-        self.seam_close_steps = if (self.has_holes && self.init_max_seam_gap > 0.03)
-            || self.init_max_seam_gap > 0.05
-        {
-            ((self.init_max_seam_gap / step_close_m).ceil() as usize).clamp(6, 24)
-        } else {
-            0
-        };
+        self.seam_close_steps =
+            if (self.has_holes && self.init_max_seam_gap > 0.03) || self.init_max_seam_gap > 0.05 {
+                ((self.init_max_seam_gap / step_close_m).ceil() as usize).clamp(6, 24)
+            } else {
+                0
+            };
         if self.step_count == 0 {
             for (&cid, &tgt) in &self.target_pressures_pa {
                 let init_p = if self.seam_close_steps > 0 {
@@ -1138,7 +1134,13 @@ impl InflatableSolver {
         let cell = (avg_edge * 1.5).max(d_contact * 4.0);
         let mut sh = FlatSpatialHash::new(n_t);
         let mut tri_aabb = vec![0.0_f64; n_t * 6];
-        sh.build_tris(pos, &mesh.triangles, &mut tri_aabb, cell, d_contact * 0.5 + 1e-4);
+        sh.build_tris(
+            pos,
+            &mesh.triangles,
+            &mut tri_aabb,
+            cell,
+            d_contact * 0.5 + 1e-4,
+        );
         count_mesh_intersections_with_hash(mesh, pos, &tri_aabb, &sh, cell)
     }
 
@@ -1193,7 +1195,11 @@ impl InflatableSolver {
         for surf in &self.mesh.chamber_surfaces {
             let cid = surf.chamber_id;
             let vol_l = self.compute_chamber_volume_m3(cid) * 1000.0;
-            let eff_p = self.effective_pressures_pa.get(&cid).copied().unwrap_or(0.0);
+            let eff_p = self
+                .effective_pressures_pa
+                .get(&cid)
+                .copied()
+                .unwrap_or(0.0);
             chamber_vols.push((cid, vol_l, eff_p));
         }
 
@@ -1216,8 +1222,7 @@ impl InflatableSolver {
             return Some("non_finite");
         }
         // 1. Sudden severe elastic strain explosion (dynamic blow-up; ignore normal 1-sliver corner stretch)
-        if after.max_strain_pct > 85.0
-            && after.max_strain_pct > before.max_strain_pct * 2.0 + 30.0
+        if after.max_strain_pct > 85.0 && after.max_strain_pct > before.max_strain_pct * 2.0 + 30.0
         {
             return Some("strain_spike");
         }
@@ -1241,13 +1246,11 @@ impl InflatableSolver {
             }
             if let Some(&(_, v_before, p_before)) =
                 before.chamber_vols.iter().find(|&&(id, _, _)| id == cid)
+                && v_before > 0.10
+                && p_after >= p_before * 0.90
+                && v_after < v_before * 0.88
             {
-                if v_before > 0.10
-                    && p_after >= p_before * 0.90
-                    && v_after < v_before * 0.88
-                {
-                    return Some("volume_collapse");
-                }
+                return Some("volume_collapse");
             }
         }
         None
@@ -1414,8 +1417,8 @@ impl InflatableSolver {
         let use_isect = self.intersection_backtracking_enabled && contact_allowed_now;
         // Rate-limit minor grazing retries during cooldown, but NEVER ignore a severe
         // intersection surge, volume collapse, strain explosion, or non-finite state.
-        let severe_isect_surge = use_isect
-            && h0.intersection_count >= h_before.intersection_count.saturating_add(16);
+        let severe_isect_surge =
+            use_isect && h0.intersection_count >= h_before.intersection_count.saturating_add(16);
         let triggered = if !h0.is_finite {
             true
         } else if in_cooldown && self.recovery_cooldown_steps > 3 {
@@ -1591,11 +1594,7 @@ impl InflatableSolver {
         // Smooth chamber pressure ramp for regulated chambers (waits `seam_close_steps` for large open
         // seams to zip shut) + prepare per-substep polytropic gas coupling for sealed/valve chambers.
         let mut live_res_pa = self.reservoir.pressure_pa;
-        let res_cap_ref_pa = self
-            .settings
-            .reservoir_pressure_kpa
-            .clamp(-95.0, 2000.0)
-            * 1000.0;
+        let res_cap_ref_pa = self.settings.reservoir_pressure_kpa.clamp(-95.0, 2000.0) * 1000.0;
         let mut has_sealed_chambers = false;
         // Dynamically sized chamber pressure table (supports any chamber ID >= 0 with no 32-chamber cap)
         let max_cid = self
@@ -1640,13 +1639,12 @@ impl InflatableSolver {
                 if use_gas_physics {
                     gas.reg_setpoint_pa = tgt;
                     if !gas.mass_initialized && has_surface {
-                        let init_p = if gas.regulated_flow_limited && !gas.sealed {
-                            cur_eff
-                        } else if cur_eff.abs() > 1.0 {
-                            cur_eff
-                        } else {
-                            tgt
-                        };
+                        let init_p =
+                            if (gas.regulated_flow_limited && !gas.sealed) || cur_eff.abs() > 1.0 {
+                                cur_eff
+                            } else {
+                                tgt
+                            };
                         gas.air_mass_kg = air_mass_from_pv(init_p, v_eff);
                         gas.temp_k = T_AIR_K;
                         gas.last_volume_m3 = v_eff;
@@ -1691,15 +1689,13 @@ impl InflatableSolver {
         } else {
             24.0
         };
-        let fine_inertia_restore = if (substeps as f64) > cfl_base
-            && avg_edge < 0.025
-            && ov.seam_gap_scale >= 0.99
-        {
-            let linear_headroom = (substeps as f64) / cfl_base;
-            (0.025 / avg_edge).min(2.5).min(linear_headroom)
-        } else {
-            1.0
-        };
+        let fine_inertia_restore =
+            if (substeps as f64) > cfl_base && avg_edge < 0.025 && ov.seam_gap_scale >= 0.99 {
+                let linear_headroom = (substeps as f64) / cfl_base;
+                (0.025 / avg_edge).min(2.5).min(linear_headroom)
+            } else {
+                1.0
+            };
         let inv_mass_scale = fine_inertia_restore / (max_p / 20_000.0).max(1.0);
 
         let contact_allowed = self.settings.contact_enabled
@@ -1736,7 +1732,8 @@ impl InflatableSolver {
                 );
                 self.prev_positions.copy_from_slice(&self.positions);
             }
-            self.contact_detect_positions.copy_from_slice(&self.positions);
+            self.contact_detect_positions
+                .copy_from_slice(&self.positions);
             self.ogc_bounds.fill(OGC_GAMMA * r_query);
         } else if !contact_allowed {
             self.contact_side_memory.clear();
@@ -1860,7 +1857,8 @@ impl InflatableSolver {
         let res_contact_boost = (0.025 / avg_edge).clamp(1.0, 2.0);
         let bt_contact_boost = if ov.seam_gap_scale < 0.99 { 2.0 } else { 1.0 };
         let base_contacts = if use_ogc { 6.0 } else { 9.0 };
-        let target_contacts = (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
+        let target_contacts =
+            (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
         let active_contact_stride = (substeps / target_contacts.max(6)).max(1);
         let mut contact_stride = if self.ogc_saturated_last_frame {
             (active_contact_stride / 2).max(1)
@@ -1905,9 +1903,7 @@ impl InflatableSolver {
                         .iter()
                         .any(|s| s.chamber_id == cid && !s.triangles.is_empty());
                     let vol_m3 = self.compute_chamber_volume_m3(cid).max(1e-6);
-                    if has_surface
-                        && let Some(gas) = self.chamber_gas.get_mut(&cid)
-                    {
+                    if has_surface && let Some(gas) = self.chamber_gas.get_mut(&cid) {
                         let (new_p, flow_sub) =
                             step_chamber_gas_substeps(gas, vol_m3, live_res_pa, dt, 1);
                         sub_res_draw += gas.last_res_draw_kg;
@@ -2009,12 +2005,14 @@ impl InflatableSolver {
                     // By divergence theorem, integral(-(rho_in - rho_out)*g*y * n dA) = -(rho_in - rho_out)*g*V y_hat.
                     if grav_hydro {
                         let rho_in = if c_in >= 0 && (c_in as usize) < p_table.len() {
-                            (p_in + P_ATM_PA).max(P_ATM_PA * 0.05) / (R_AIR * t_table[c_in as usize])
+                            (p_in + P_ATM_PA).max(P_ATM_PA * 0.05)
+                                / (R_AIR * t_table[c_in as usize])
                         } else {
                             RHO_ATM
                         };
                         let rho_out = if c_out >= 0 && (c_out as usize) < p_table.len() {
-                            (p_out + P_ATM_PA).max(P_ATM_PA * 0.05) / (R_AIR * t_table[c_out as usize])
+                            (p_out + P_ATM_PA).max(P_ATM_PA * 0.05)
+                                / (R_AIR * t_table[c_out as usize])
                         } else {
                             RHO_ATM
                         };
@@ -2059,8 +2057,8 @@ impl InflatableSolver {
                             let vt_len = (vtx * vtx + vty * vty + vtz * vtz).sqrt();
 
                             // Clamp per-vertex drag impulse so explicit Euler never reverses velocity
-                            let im_avg =
-                                ((inv_m[v0] + inv_m[v1] + inv_m[v2]) * (1.0 / 3.0)) * inv_mass_scale;
+                            let im_avg = ((inv_m[v0] + inv_m[v1] + inv_m[v2]) * (1.0 / 3.0))
+                                * inv_mass_scale;
                             let max_dv_over_dt = if im_avg > 1e-12 {
                                 0.35 / (im_avg * dt)
                             } else {
@@ -2122,7 +2120,8 @@ impl InflatableSolver {
                         self.ogc_redetect_count += 1;
                     }
                     force_redetect = false;
-                    self.contact_detect_positions.copy_from_slice(&self.positions);
+                    self.contact_detect_positions
+                        .copy_from_slice(&self.positions);
                     detect_candidates_and_ogc_bounds(
                         &self.mesh,
                         &self.positions,
@@ -2313,7 +2312,8 @@ impl InflatableSolver {
                     let w_plate = 1.0 / plate_mass_eff;
                     let mut py = self.press_plate_y;
                     let apply_fric = it == 0 && friction_mu > 1e-4;
-                    for (i, touched) in self.plate_touched_scratch.iter_mut().enumerate().take(n_v) {
+                    for (i, touched) in self.plate_touched_scratch.iter_mut().enumerate().take(n_v)
+                    {
                         let i3 = i * 3;
                         if self.positions[i3 + 1] > py {
                             let pen = self.positions[i3 + 1] - py;
@@ -2550,7 +2550,9 @@ impl InflatableSolver {
             for idx_c in 0..self.chamber_ids_scratch.len() {
                 let cid = self.chamber_ids_scratch[idx_c];
                 if let Some(gas) = self.chamber_gas.get_mut(&cid)
-                    && (gas.sealed || gas.valve != ValveAction::Closed || gas.regulated_flow_limited)
+                    && (gas.sealed
+                        || gas.valve != ValveAction::Closed
+                        || gas.regulated_flow_limited)
                     && gas.mass_initialized
                     && cid >= 0
                     && (cid as usize) < p_table.len()
@@ -2633,11 +2635,7 @@ impl InflatableSolver {
             let f_plate = (plate_impulse_sum / (substeps as f64)) * inv_dt_sq;
             self.last_plate_force_n = self.last_plate_force_n * 0.75 + f_plate * 0.25;
             let mut area = 0.0;
-            for (&touched, &va) in self
-                .plate_touched_scratch
-                .iter()
-                .zip(&self.mesh.vert_area)
-            {
+            for (&touched, &va) in self.plate_touched_scratch.iter().zip(&self.mesh.vert_area) {
                 if touched {
                     area += va;
                 }
@@ -2869,11 +2867,7 @@ impl InflatableSolver {
                 let we0 = if seam_e0 {
                     let wb0 = inv_m[bp.e0_b] * inv_mass_scale;
                     let s = wa0 + wb0;
-                    if s > 0.0 {
-                        (wa0 * wb0) / s
-                    } else {
-                        0.0
-                    }
+                    if s > 0.0 { (wa0 * wb0) / s } else { 0.0 }
                 } else {
                     wa0
                 };
@@ -2881,11 +2875,7 @@ impl InflatableSolver {
                 let we1 = if seam_e1 {
                     let wb1 = inv_m[bp.e1_b] * inv_mass_scale;
                     let s = wa1 + wb1;
-                    if s > 0.0 {
-                        (wa1 * wb1) / s
-                    } else {
-                        0.0
-                    }
+                    if s > 0.0 { (wa1 * wb1) / s } else { 0.0 }
                 } else {
                     wa1
                 };
@@ -3496,9 +3486,8 @@ impl InflatableSolver {
         let (max_cloth_tension, max_cloth_util) = self
             .failure_kernel
             .max_cloth_averaged(&self.vert_tension_n_per_cm, &self.vert_util);
-        let (max_seam_tension, max_seam_util, peak_nodal_seam_tension, peak_nodal_seam_util) = self
-            .failure_kernel
-            .max_seam_averaged_with_util(
+        let (max_seam_tension, max_seam_util, peak_nodal_seam_tension, peak_nodal_seam_util) =
+            self.failure_kernel.max_seam_averaged_with_util(
                 &self.stitch_tension_n_per_cm,
                 &self.mat_table.stitch_break_n_per_cm,
             );

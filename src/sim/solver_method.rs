@@ -11,7 +11,11 @@ pub enum SolverMethod {
 }
 
 impl SolverMethod {
-    pub const ALL: [SolverMethod; 3] = [SolverMethod::Xpbd, SolverMethod::Vbd, SolverMethod::NewtonIpc];
+    pub const ALL: [SolverMethod; 3] = [
+        SolverMethod::Xpbd,
+        SolverMethod::Vbd,
+        SolverMethod::NewtonIpc,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {

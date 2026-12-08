@@ -6,7 +6,9 @@ use crate::model::types::*;
 use crate::sim::contact::{closest_point_on_triangle, enforcement_thickness_m};
 use crate::sim::mesher::SimMesh;
 use crate::sim::solver::STAB_BACKTRACK;
-use crate::sim::{GpuContext, GpuInflatableSolver, InflatableSolver, RenderVisualParams, SimTelemetry};
+use crate::sim::{
+    GpuContext, GpuInflatableSolver, InflatableSolver, RenderVisualParams, SimTelemetry,
+};
 
 const DT: f64 = 1.0 / 60.0;
 const BALANCED: (usize, usize) = (36, 2);
@@ -178,7 +180,8 @@ fn tube_metrics(
             let (qx, qy, qz, ..) = closest_point_on_triangle(
                 p[0], p[1], p[2], a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2],
             );
-            best = best.min(((p[0] - qx).powi(2) + (p[1] - qy).powi(2) + (p[2] - qz).powi(2)).sqrt());
+            best =
+                best.min(((p[0] - qx).powi(2) + (p[1] - qy).powi(2) + (p[2] - qz).powi(2)).sqrt());
         }
         gap_sum += best;
         let f = f_contact[i];
@@ -190,7 +193,11 @@ fn tube_metrics(
 
     let (mut eps_sum, mut lz_sum, mut nt) = (0.0, 0.0, 0usize);
     for t in ri.tri_start..ri.tri_end {
-        let (i0, i1, i2) = (mesh.triangles[t * 3], mesh.triangles[t * 3 + 1], mesh.triangles[t * 3 + 2]);
+        let (i0, i1, i2) = (
+            mesh.triangles[t * 3],
+            mesh.triangles[t * 3 + 1],
+            mesh.triangles[t * 3 + 2],
+        );
         let yc = (pos[i0 * 3 + 1] + pos[i1 * 3 + 1] + pos[i2 * 3 + 1]) / 3.0;
         if (yc - cy).abs() >= half_band {
             continue;
@@ -266,7 +273,13 @@ fn contact_concentric_tubes_cpu() {
         max_isect = max_isect.max(s.get_telemetry().intersection_count);
     }
     let p_in = s.get_telemetry().volumes[0].pressure_kpa;
-    let m = tube_metrics(&s.mesh, &proj.material, &s.positions, &s.vert_contact_force, p_in);
+    let m = tube_metrics(
+        &s.mesh,
+        &proj.material,
+        &s.positions,
+        &s.vert_contact_force,
+        p_in,
+    );
     check_tubes("CPU", &m, max_isect);
 }
 
@@ -311,7 +324,10 @@ fn check_stack(label: &str, tel: &SimTelemetry, plate_force_n: f64, max_isect: u
         tel.total_contact_force_n, tel.contact_count, tel.max_penetration_mm
     );
     assert_eq!(max_isect, 0, "{label}: sheets crossed");
-    assert!(plate_force_n > 30.0, "{label}: plate not loaded ({plate_force_n:.2} N)");
+    assert!(
+        plate_force_n > 30.0,
+        "{label}: plate not loaded ({plate_force_n:.2} N)"
+    );
     assert!(
         (per_interface - plate_force_n).abs() <= 0.02 * plate_force_n,
         "{label}: interface force {per_interface:.2} N vs plate {plate_force_n:.2} N"
@@ -383,8 +399,15 @@ fn contact_pinched_fold_balanced_cpu() {
         tel.total_contact_force_n,
         tel.max_penetration_mm
     );
-    assert!(h < 0.35 * h0, "fold was not pinched flat: {:.2} cm", h * 100.0);
-    assert!(tel.contact_count > 0, "pinched fold produced no self-contact");
+    assert!(
+        h < 0.35 * h0,
+        "fold was not pinched flat: {:.2} cm",
+        h * 100.0
+    );
+    assert!(
+        tel.contact_count > 0,
+        "pinched fold produced no self-contact"
+    );
     assert_eq!(max_isect, 0, "pinched fold crossed itself");
 }
 
@@ -404,8 +427,17 @@ fn contact_gpu_knee_bit_determinism() {
         return;
     };
     assert_eq!(a.len(), b.len());
-    let diff = a.iter().zip(&b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
-    assert_eq!(diff, 0, "{diff} of {} GPU coordinates differ between runs", a.len());
+    let diff = a
+        .iter()
+        .zip(&b)
+        .filter(|(x, y)| x.to_bits() != y.to_bits())
+        .count();
+    assert_eq!(
+        diff,
+        0,
+        "{diff} of {} GPU coordinates differ between runs",
+        a.len()
+    );
 }
 
 fn assert_no_backtrack_after_startup(label: &str, proj: &InflatableProject) {
@@ -457,7 +489,10 @@ fn bench_knee_balanced_timing() {
         tc.max_penetration_mm,
         tc.bend_angle_deg
     );
-    assert!(cpu_ms <= 1.3 * MAIN_CPU_MS, "CPU {cpu_ms:.1} ms/frame > 1.3× main");
+    assert!(
+        cpu_ms <= 1.3 * MAIN_CPU_MS,
+        "CPU {cpu_ms:.1} ms/frame > 1.3× main"
+    );
 
     if let Some(ctx) = GpuContext::new_headless() {
         let vis = RenderVisualParams::default();
@@ -482,6 +517,9 @@ fn bench_knee_balanced_timing() {
             tg.max_penetration_mm,
             tg.bend_angle_deg
         );
-        assert!(gpu_ms <= 1.3 * MAIN_GPU_MS, "GPU {gpu_ms:.1} ms/frame > 1.3× main");
+        assert!(
+            gpu_ms <= 1.3 * MAIN_GPU_MS,
+            "GPU {gpu_ms:.1} ms/frame > 1.3× main"
+        );
     }
 }

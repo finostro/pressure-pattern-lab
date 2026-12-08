@@ -157,7 +157,12 @@ fn woven_extra_rows(ui: &mut egui::Ui, m: &mut FabricMaterial) -> bool {
     ui.label("Weft Break:")
         .on_hover_text("Cross-grain strip break strength (N/cm); Cloth Break applies to warp");
     if ui
-        .add(egui::DragValue::new(&mut weft_break).range(10.0..=2000.0).speed(2.0).suffix(" N/cm"))
+        .add(
+            egui::DragValue::new(&mut weft_break)
+                .range(10.0..=2000.0)
+                .speed(2.0)
+                .suffix(" N/cm"),
+        )
         .changed()
     {
         m.weft_break_strength_n_per_cm = Some(weft_break);
@@ -182,8 +187,9 @@ fn woven_extra_rows(ui: &mut egui::Ui, m: &mut FabricMaterial) -> bool {
     ui.end_row();
 
     let mut crimp = m.warp_crimp_pct.unwrap_or(0.0);
-    ui.label("Crimp (J-curve):")
-        .on_hover_text("Low-stiffness toe region before yarns straighten (% strain, warp & weft). 0 = linear");
+    ui.label("Crimp (J-curve):").on_hover_text(
+        "Low-stiffness toe region before yarns straighten (% strain, warp & weft). 0 = linear",
+    );
     if ui
         .add(egui::Slider::new(&mut crimp, 0.0..=8.0).suffix("%"))
         .changed()
@@ -851,7 +857,10 @@ fn render_simulate_tab(
     // =========================================================================
     let sealed_cnt = project.chambers.iter().filter(|c| c.sealed).count();
     let ch_summary = if sealed_cnt > 0 {
-        format!("Chambers & Valves ({} · {sealed_cnt} sealed)", project.chambers.len())
+        format!(
+            "Chambers & Valves ({} · {sealed_cnt} sealed)",
+            project.chambers.len()
+        )
     } else {
         format!("Chambers & Valves ({})", project.chambers.len())
     };
@@ -1369,7 +1378,9 @@ fn render_simulate_tab(
                         .on_hover_text(
                             "Attach a payload weight to test 3D deflection & lifting force",
                         )
-                        .on_disabled_hover_text("Add at least one pattern piece before mounting weights")
+                        .on_disabled_hover_text(
+                            "Add at least one pattern piece before mounting weights",
+                        )
                         .clicked()
                     {
                         let target_piece = selection
@@ -1405,9 +1416,11 @@ fn render_simulate_tab(
 
             if project.weights.is_empty() {
                 ui.label(
-                    RichText::new("No weights mounted — click '+ Mount' above or use tool 6 in 2D.")
-                        .small()
-                        .color(pal.text_muted),
+                    RichText::new(
+                        "No weights mounted — click '+ Mount' above or use tool 6 in 2D.",
+                    )
+                    .small()
+                    .color(pal.text_muted),
                 );
             } else {
                 let piece_choices: Vec<(String, String)> = project
@@ -1443,19 +1456,22 @@ fn render_simulate_tab(
                                 ui.label(RichText::new("⚠").color(pal.err))
                                     .on_hover_text(&iss.message);
                             }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if delete_icon_button(ui, "Remove weight", pal).clicked() {
-                                    weight_to_delete = Some(wi);
-                                }
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{:.1} N",
-                                        project.weights[wi].mass_kg * 9.81
-                                    ))
-                                    .small()
-                                    .color(pal.weight),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if delete_icon_button(ui, "Remove weight", pal).clicked() {
+                                        weight_to_delete = Some(wi);
+                                    }
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{:.1} N",
+                                            project.weights[wi].mass_kg * 9.81
+                                        ))
+                                        .small()
+                                        .color(pal.weight),
+                                    );
+                                },
+                            );
                         });
 
                         // B6: Unified Weight slider 0–200 kg (logarithmic)

@@ -362,6 +362,7 @@ pub fn coupled_hose_valve_vent_flow_kg_s(
 /// - Compressible ISO 6358 orifice + Darcy-Weisbach hose flow at live upstream temperature
 ///   (valve → hose on fill, hose → valve on vent) + vacuum support down to `MIN_GAUGE_PA`
 /// - Physical chamber wall thermal relaxation `tau = (m * c_v) / (H_WALL * A_surface)`
+///
 /// Returns `(new_gauge_pa, average_flow_kg_s)`.
 pub fn step_chamber_gas_substeps(
     state: &mut ChamberGasState,
@@ -413,8 +414,8 @@ pub fn step_chamber_gas_substeps(
         };
         if state.valve_tau_s > 1e-5 {
             let alpha_v = 1.0 - (-h / state.valve_tau_s).exp();
-            state.spool_pos = (state.spool_pos + (spool_target - state.spool_pos) * alpha_v)
-                .clamp(-1.0, 1.0);
+            state.spool_pos =
+                (state.spool_pos + (spool_target - state.spool_pos) * alpha_v).clamp(-1.0, 1.0);
         } else {
             state.spool_pos = spool_target;
         }
@@ -477,12 +478,8 @@ pub fn step_chamber_gas_substeps(
                     state.temp_k,
                 );
             } else if p_ch_abs + 1e-3 < P_ATM_PA {
-                mdot_leak = orifice_mass_flow_at_temp_kg_s(
-                    P_ATM_PA,
-                    p_ch_abs,
-                    state.leak_diam_m,
-                    T_AIR_K,
-                );
+                mdot_leak =
+                    orifice_mass_flow_at_temp_kg_s(P_ATM_PA, p_ch_abs, state.leak_diam_m, T_AIR_K);
             }
         }
         let m_prev = state.air_mass_kg.max(1e-9);
@@ -492,19 +489,23 @@ pub fn step_chamber_gas_substeps(
         // isentropic vent cooling so high-flow valves never ping-pong across target pressure.
         let clamp_to_target_p = |m_cand: f64, p_tgt_abs: f64| -> f64 {
             if p_ch_abs < p_tgt_abs {
-                let dm_eq = ((p_tgt_abs * v1 / R_AIR) - m_prev * state.temp_k)
-                    / (GAMMA_AIR * T_AIR_K);
+                let dm_eq =
+                    ((p_tgt_abs * v1 / R_AIR) - m_prev * state.temp_k) / (GAMMA_AIR * T_AIR_K);
                 let m_eq = m_prev + dm_eq.max(0.0);
                 m_cand.min(m_eq)
             } else if p_ch_abs > p_tgt_abs {
-                let m_eq = m_prev * (p_tgt_abs / p_ch_abs).clamp(0.01, 1.0).powf(1.0 / GAMMA_AIR);
+                let m_eq = m_prev
+                    * (p_tgt_abs / p_ch_abs)
+                        .clamp(0.01, 1.0)
+                        .powf(1.0 / GAMMA_AIR);
                 m_cand.max(m_eq)
             } else {
                 m_prev
             }
         };
         if is_reg_ctrl {
-            let p_set_abs = (P_ATM_PA + state.reg_setpoint_pa.max(MIN_GAUGE_PA)).max(P_ATM_PA * 0.05);
+            let p_set_abs =
+                (P_ATM_PA + state.reg_setpoint_pa.max(MIN_GAUGE_PA)).max(P_ATM_PA * 0.05);
             m_next = clamp_to_target_p(m_next, p_set_abs);
         } else if state.spool_pos > 1e-4 {
             m_next = clamp_to_target_p(m_next, p_res_abs);

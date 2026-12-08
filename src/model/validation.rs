@@ -28,11 +28,8 @@ pub struct ValidationIssue {
 pub fn validate_project(project: &InflatableProject) -> Vec<ValidationIssue> {
     let mut issues = Vec::new();
     let piece_ids: HashSet<&str> = project.pieces.iter().map(|p| p.id.as_str()).collect();
-    let piece_map: HashMap<&str, &crate::model::types::PatternPiece> = project
-        .pieces
-        .iter()
-        .map(|p| (p.id.as_str(), p))
-        .collect();
+    let piece_map: HashMap<&str, &crate::model::types::PatternPiece> =
+        project.pieces.iter().map(|p| (p.id.as_str(), p)).collect();
 
     // 1. Piece inner chamber == outer chamber (when both are real chambers)
     let mut used_chambers: HashSet<i32> = HashSet::new();
@@ -134,10 +131,7 @@ pub fn validate_project(project: &InflatableProject) -> Vec<ValidationIssue> {
             if !piece_ids.contains(m.piece_id.as_str()) {
                 issues.push(ValidationIssue {
                     severity: IssueSeverity::Error,
-                    message: format!(
-                        "{seam_label} references missing piece '{}'.",
-                        m.piece_id
-                    ),
+                    message: format!("{seam_label} references missing piece '{}'.", m.piece_id),
                     target: IssueTarget::Seam(s.id.clone()),
                 });
             } else if let Some(&piece) = piece_map.get(m.piece_id.as_str()) {
@@ -163,16 +157,16 @@ pub fn validate_project(project: &InflatableProject) -> Vec<ValidationIssue> {
             });
         }
 
-        if s.construction == crate::model::types::SeamConstruction::JoinedFold {
-            if let Err(reason) = crate::model::fabrication::check_seam_joinability(project, idx) {
-                issues.push(ValidationIssue {
-                    severity: IssueSeverity::Warn,
-                    message: format!(
-                        "{seam_label} is marked Joined / Fold, but cannot be flat-joined: {reason}."
-                    ),
-                    target: IssueTarget::Seam(s.id.clone()),
-                });
-            }
+        if s.construction == crate::model::types::SeamConstruction::JoinedFold
+            && let Err(reason) = crate::model::fabrication::check_seam_joinability(project, idx)
+        {
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Warn,
+                message: format!(
+                    "{seam_label} is marked Joined / Fold, but cannot be flat-joined: {reason}."
+                ),
+                target: IssueTarget::Seam(s.id.clone()),
+            });
         }
     }
 
@@ -269,7 +263,10 @@ impl DeletePiecesSummary {
         if extras.is_empty() {
             format!("Deleted {target} — Ctrl+Z to undo")
         } else {
-            format!("Deleted {target} ({} removed) — Ctrl+Z to undo", extras.join(", "))
+            format!(
+                "Deleted {target} ({} removed) — Ctrl+Z to undo",
+                extras.join(", ")
+            )
         }
     }
 }
@@ -294,7 +291,8 @@ pub fn delete_pieces(project: &mut InflatableProject, piece_ids: &[String]) -> D
                     host_stitch_line_ids,
                     ..
                 }) => {
-                    host_lines_to_remove.push((host_piece_id.clone(), host_outline_line_id.clone()));
+                    host_lines_to_remove
+                        .push((host_piece_id.clone(), host_outline_line_id.clone()));
                     for lid in host_stitch_line_ids {
                         host_lines_to_remove.push((host_piece_id.clone(), lid.clone()));
                     }

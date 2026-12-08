@@ -6,25 +6,37 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::perm::PermRef;
 use faer::sparse::linalg::amd;
 use faer::sparse::linalg::cholesky::{
-    CholeskySymbolicParams, LltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+    CholeskySymbolicParams, LltRef, SymbolicCholesky, SymmetricOrdering,
+    factorize_symbolic_cholesky,
 };
 use faer::sparse::{Argsort, Pair, SparseColMat, SymbolicSparseColMat};
 use faer::{Conj, Mat, Par, Side};
-use faer::perm::PermRef;
+
+type SymbolicCache = (
+    SymbolicSparseColMat<usize>,
+    Argsort<usize>,
+    Arc<SymbolicCholesky<usize>>,
+);
 
 pub struct BlockPattern {
     /// Lower-triangle block coordinates (row >= col) over free nodes.
     pub blocks: Vec<(u32, u32)>,
     pub map: HashMap<(u32, u32), u32>,
     n: usize,
-    sym: Option<(SymbolicSparseColMat<usize>, Argsort<usize>, Arc<SymbolicCholesky<usize>>)>,
+    sym: Option<SymbolicCache>,
 }
 
 impl BlockPattern {
     pub fn new(n_free_nodes: usize) -> Self {
-        let mut p = Self { blocks: Vec::new(), map: HashMap::new(), n: n_free_nodes, sym: None };
+        let mut p = Self {
+            blocks: Vec::new(),
+            map: HashMap::new(),
+            n: n_free_nodes,
+            sym: None,
+        };
         for i in 0..n_free_nodes as u32 {
             p.insert(i, i);
         }
@@ -69,15 +81,30 @@ impl BlockPattern {
     /// AMD on the node graph, expanded to the 3 DOFs per node so supernodes keep whole blocks.
     fn node_ordering(&self) -> Result<(Vec<usize>, Vec<usize>), String> {
         let n = self.n;
-        let pairs: Vec<Pair<usize, usize>> = self.blocks.iter().map(|&(r, c)| Pair::new(r as usize, c as usize)).collect();
-        let (g, _) = SymbolicSparseColMat::try_new_from_indices(n, n, &pairs).map_err(|e| format!("{e:?}"))?;
+        let pairs: Vec<Pair<usize, usize>> = self
+            .blocks
+            .iter()
+            .map(|&(r, c)| Pair::new(r as usize, c as usize))
+            .collect();
+        let (g, _) = SymbolicSparseColMat::try_new_from_indices(n, n, &pairs)
+            .map_err(|e| format!("{e:?}"))?;
         let mut fwd = vec![0usize; n];
         let mut inv = vec![0usize; n];
-        let mut mem = MemBuffer::try_new(amd::order_maybe_unsorted_scratch::<usize>(n, pairs.len()))
-            .map_err(|e| format!("{e:?}"))?;
-        amd::order_maybe_unsorted(&mut fwd, &mut inv, g.as_ref(), Default::default(), MemStack::new(&mut mem))
-            .map_err(|e| format!("{e:?}"))?;
-        let fwd3: Vec<usize> = fwd.iter().flat_map(|&f| [f * 3, f * 3 + 1, f * 3 + 2]).collect();
+        let mut mem =
+            MemBuffer::try_new(amd::order_maybe_unsorted_scratch::<usize>(n, pairs.len()))
+                .map_err(|e| format!("{e:?}"))?;
+        amd::order_maybe_unsorted(
+            &mut fwd,
+            &mut inv,
+            g.as_ref(),
+            Default::default(),
+            MemStack::new(&mut mem),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let fwd3: Vec<usize> = fwd
+            .iter()
+            .flat_map(|&f| [f * 3, f * 3 + 1, f * 3 + 2])
+            .collect();
         let mut inv3 = vec![0usize; n * 3];
         for (i, &f) in fwd3.iter().enumerate() {
             inv3[f] = i;
@@ -115,13 +142,13 @@ impl BlockPattern {
         self.ensure_symbolic()?;
         let (sym, argsort, chol) = self.sym.as_ref().unwrap();
         let mut v = Vec::with_capacity(self.blocks.len() * 9);
-        for (k, &(r, c)) in self.blocks.iter().enumerate() {
-            for i in 0..3 {
-                for j in 0..3 {
+        for (&(r, c), blk) in self.blocks.iter().zip(vals.iter()) {
+            for (i, row) in blk.iter().enumerate() {
+                for (j, &val) in row.iter().enumerate() {
                     if r == c && j > i {
                         continue;
                     }
-                    let mut x = vals[k][i][j];
+                    let mut x = val;
                     if r == c && i == j {
                         x += shift[r as usize * 3 + i];
                     }
@@ -129,11 +156,14 @@ impl BlockPattern {
                 }
             }
         }
-        let mat = SparseColMat::<usize, f64>::new_from_argsort(sym.clone(), argsort, &v).map_err(|e| format!("{e:?}"))?;
+        let mat = SparseColMat::<usize, f64>::new_from_argsort(sym.clone(), argsort, &v)
+            .map_err(|e| format!("{e:?}"))?;
         let mut l = vec![0.0; chol.len_val()];
         // faer's parallel supernodal path is slower than sequential at these sizes (≤ 35k DOFs).
-        let mut mem = MemBuffer::try_new(chol.factorize_numeric_llt_scratch::<f64>(Par::Seq, Default::default()))
-            .map_err(|e| format!("{e:?}"))?;
+        let mut mem = MemBuffer::try_new(
+            chol.factorize_numeric_llt_scratch::<f64>(Par::Seq, Default::default()),
+        )
+        .map_err(|e| format!("{e:?}"))?;
         chol.factorize_numeric_llt(
             &mut l,
             mat.as_ref(),
@@ -144,7 +174,11 @@ impl BlockPattern {
             Default::default(),
         )
         .map_err(|e| format!("{e:?}"))?;
-        Ok(Factor { chol: chol.clone(), l, n: self.n * 3 })
+        Ok(Factor {
+            chol: chol.clone(),
+            l,
+            n: self.n * 3,
+        })
     }
 }
 
@@ -158,9 +192,19 @@ impl Factor {
     /// Solves `(A + Σ w_k u_k u_kᵀ) x = b`.
     pub fn solve(&self, b: &[f64], rank1: &[(f64, Vec<f64>)]) -> Vec<f64> {
         let k = rank1.len();
-        let mut rhs = Mat::<f64>::from_fn(self.n, 1 + k, |i, j| if j == 0 { b[i] } else { rank1[j - 1].1[i] });
+        let mut rhs =
+            Mat::<f64>::from_fn(
+                self.n,
+                1 + k,
+                |i, j| if j == 0 { b[i] } else { rank1[j - 1].1[i] },
+            );
         let mut mem = MemBuffer::new(self.chol.solve_in_place_scratch::<f64>(1 + k, Par::Seq));
-        LltRef::new(&self.chol, &self.l).solve_in_place_with_conj(Conj::No, rhs.as_mut(), Par::Seq, MemStack::new(&mut mem));
+        LltRef::new(&self.chol, &self.l).solve_in_place_with_conj(
+            Conj::No,
+            rhs.as_mut(),
+            Par::Seq,
+            MemStack::new(&mut mem),
+        );
         let mut x: Vec<f64> = (0..self.n).map(|i| rhs[(i, 0)]).collect();
         if k == 0 {
             return x;
@@ -198,10 +242,13 @@ fn dense_solve(mut m: Vec<Vec<f64>>, mut r: Vec<f64>) -> Vec<f64> {
         if d.abs() < 1e-300 {
             continue;
         }
-        for row in (col + 1)..n {
-            let f = m[row][col] / d;
-            for c in col..n {
-                m[row][c] -= f * m[col][c];
+        let (top, bot) = m.split_at_mut(col + 1);
+        let pivot_row = &top[col];
+        for (row_off, row_slice) in bot.iter_mut().enumerate() {
+            let row = col + 1 + row_off;
+            let f = row_slice[col] / d;
+            for (dst, &src) in row_slice[col..n].iter_mut().zip(&pivot_row[col..n]) {
+                *dst -= f * src;
             }
             r[row] -= f * r[col];
         }
@@ -209,7 +256,11 @@ fn dense_solve(mut m: Vec<Vec<f64>>, mut r: Vec<f64>) -> Vec<f64> {
     let mut x = vec![0.0; n];
     for row in (0..n).rev() {
         let s: f64 = ((row + 1)..n).map(|c| m[row][c] * x[c]).sum();
-        x[row] = if m[row][row].abs() > 1e-300 { (r[row] - s) / m[row][row] } else { 0.0 };
+        x[row] = if m[row][row].abs() > 1e-300 {
+            (r[row] - s) / m[row][row]
+        } else {
+            0.0
+        };
     }
     x
 }

@@ -156,11 +156,16 @@ pub fn membrane(
     let hv = [wv[0] / lv, wv[1] / lv, wv[2] / lv];
     let tu = du / lu;
     let tv = dv / lv;
-    let (tu, tv) = if project { (tu.max(0.0), tv.max(0.0)) } else { (tu, tv) };
+    let (tu, tv) = if project {
+        (tu.max(0.0), tv.max(0.0))
+    } else {
+        (tu, tv)
+    };
     for r in 0..3 {
         for c in 0..3 {
             let id = if r == c { 1.0 } else { 0.0 };
-            hw[r][c] = area * (ddu * hu[r] * hu[c] + tu * (id - hu[r] * hu[c]) + dds * wv[r] * wv[c]);
+            hw[r][c] =
+                area * (ddu * hu[r] * hu[c] + tu * (id - hu[r] * hu[c]) + dds * wv[r] * wv[c]);
             hw[3 + r][3 + c] =
                 area * (ddv * hv[r] * hv[c] + tv * (id - hv[r] * hv[c]) + dds * wu[r] * wu[c]);
             let uv = area * (dds * wv[r] * wu[c] + ds * id);

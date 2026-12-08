@@ -99,7 +99,9 @@ impl FabricMaterial {
             .max(1.0)
     }
     pub fn weft_bending(&self) -> f64 {
-        self.weft_bending_factor.unwrap_or(self.bending_factor).max(0.0)
+        self.weft_bending_factor
+            .unwrap_or(self.bending_factor)
+            .max(0.0)
     }
     pub fn warp_crimp(&self) -> f64 {
         self.warp_crimp_pct.unwrap_or(0.0).clamp(0.0, 20.0) * 0.01
