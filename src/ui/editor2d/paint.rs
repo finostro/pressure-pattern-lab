@@ -3,6 +3,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2 as EguiVec2};
 use crate::model::geometry::*;
 use crate::model::types::*;
 use crate::ui::colormap::parse_hex_color32;
+use crate::ui::editor2d::actions::compute_active_patch_preview;
 use crate::ui::editor2d::canvas::{
     CanvasCtx, paint_clamped_pill, paint_dashed_segment, paint_dashed_segment_phase, paint_diamond,
     paint_filled_polygon, paint_polyline_direction_arrow,
@@ -51,6 +52,7 @@ pub fn paint_scene(
             && !is_selected
             && state.drag.is_none();
         let is_divider = piece.chamber_in.is_some() && piece.chamber_out.is_some();
+        let is_patch = piece.chamber_in.is_none() && piece.chamber_out.is_none();
 
         let fill_alpha = if is_primary {
             76
@@ -68,6 +70,13 @@ pub fn paint_scene(
                 pal.divider_wall.g(),
                 pal.divider_wall.b(),
                 fill_alpha,
+            )
+        } else if is_patch {
+            Color32::from_rgba_unmultiplied(
+                pal.ok.r(),
+                pal.ok.g(),
+                pal.ok.b(),
+                fill_alpha.saturating_sub(6),
             )
         } else {
             project
@@ -253,12 +262,17 @@ pub fn paint_scene(
                         );
                     }
                 } else {
+                    let seam_key = (piece.id.clone(), side.side_index);
+                    let seam_constr = cache.side_seam_construction.get(&seam_key).copied();
                     let stroke = if is_hovered_edge {
                         Stroke::new(3.3, pal.accent)
-                    } else if let Some(&sc) =
-                        cache.side_seam_color.get(&(piece.id.clone(), side.side_index))
-                    {
-                        Stroke::new(if is_selected { 2.8 } else { 2.2 }, sc)
+                    } else if let Some(&sc) = cache.side_seam_color.get(&seam_key) {
+                        let c = if seam_constr == Some(SeamConstruction::JoinedFold) {
+                            Color32::from_rgb(13, 148, 136)
+                        } else {
+                            sc
+                        };
+                        Stroke::new(if is_selected { 2.8 } else { 2.2 }, c)
                     } else if is_primary {
                         Stroke::new(2.3, pal.piece_selected)
                     } else if is_selected {
@@ -268,8 +282,51 @@ pub fn paint_scene(
                     } else {
                         Stroke::new(1.5, pal.piece_stroke)
                     };
-                    for w in spts.windows(2) {
-                        ctx.painter.line_segment([w[0], w[1]], stroke);
+                    match seam_constr {
+                        Some(SeamConstruction::JoinedFold) if !is_hovered_edge => {
+                            for w in spts.windows(2) {
+                                paint_dashed_segment(ctx.painter, w[0], w[1], 7.0, 4.0, stroke);
+                            }
+                        }
+                        Some(SeamConstruction::Reversed) if !is_hovered_edge => {
+                            for w in spts.windows(2) {
+                                paint_dashed_segment(ctx.painter, w[0], w[1], 3.5, 3.0, stroke);
+                            }
+                        }
+                        _ => {
+                            for w in spts.windows(2) {
+                                ctx.painter.line_segment([w[0], w[1]], stroke);
+                            }
+                            // Subtle inner top-stitch parallel track for TopStitched outer edges
+                            if seam_constr == Some(SeamConstruction::TopStitched)
+                                && !is_hovered_edge
+                                && side.hole_id.is_none()
+                                && ctx.zoom >= 5.0
+                                && side.points.len() >= 2
+                            {
+                                let ts_col = stroke.color.linear_multiply(0.75);
+                                let ts_stroke = Stroke::new(1.1, ts_col);
+                                let inset_cm = 0.35;
+                                let ts_pts: Vec<Pos2> = (0..side.points.len())
+                                    .map(|i| {
+                                        let prev = side.points[i.saturating_sub(1)];
+                                        let next = side.points[(i + 1).min(side.points.len() - 1)];
+                                        let tx = next.x - prev.x;
+                                        let ty = next.y - prev.y;
+                                        let tl = tx.hypot(ty).max(1e-9);
+                                        let in_x = -ty / tl;
+                                        let in_y = tx / tl;
+                                        ctx.world_to_screen(
+                                            piece.offset_x + side.points[i].x + in_x * inset_cm,
+                                            piece.offset_y + side.points[i].y + in_y * inset_cm,
+                                        )
+                                    })
+                                    .collect();
+                                for w in ts_pts.windows(2) {
+                                    paint_dashed_segment(ctx.painter, w[0], w[1], 4.0, 3.0, ts_stroke);
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -370,30 +427,50 @@ pub fn paint_scene(
                     }
                     last_stroke_col = pal.seam_pending;
                 } else {
+                    let fold_col = Color32::from_rgb(15, 118, 110);
                     let stroke = if is_hovered_seg {
                         Stroke::new(3.3, pal.accent)
+                    } else if iline.is_fold_line {
+                        Stroke::new(2.0, fold_col)
                     } else if let Some(&sc) = cache.internal_seam_color.get(&seg_key) {
                         Stroke::new(2.6, sc)
                     } else {
                         Stroke::new(2.2, pal.internal_line)
                     };
                     last_stroke_col = stroke.color;
-                    for w in spts.windows(2) {
-                        ctx.painter.line_segment([w[0], w[1]], stroke);
+                    if iline.is_fold_line && !is_hovered_seg {
+                        for w in spts.windows(2) {
+                            paint_dashed_segment(ctx.painter, w[0], w[1], 9.0, 4.5, stroke);
+                        }
+                    } else {
+                        for w in spts.windows(2) {
+                            ctx.painter.line_segment([w[0], w[1]], stroke);
+                        }
                     }
                 }
 
-                if is_selected && spts.len() >= 2 && seg.length_cm * (ctx.zoom as f64) > 36.0 {
+                if (is_selected || iline.is_fold_line)
+                    && spts.len() >= 2
+                    && seg.length_cm * (ctx.zoom as f64) > 36.0
+                {
                     let mp = ctx.world_to_screen(
                         piece.offset_x + seg.midpoint.x,
                         piece.offset_y + seg.midpoint.y,
                     ) + EguiVec2::new(0.0, -11.0);
+                    let (lbl, col) = if iline.is_fold_line {
+                        (
+                            format!("FOLD ({:.1} cm)", seg.length_cm),
+                            Color32::from_rgb(15, 118, 110),
+                        )
+                    } else {
+                        (format!("{:.1} cm", seg.length_cm), pal.internal_line)
+                    };
                     ctx.painter.text(
                         mp,
                         egui::Align2::CENTER_CENTER,
-                        format!("{:.1} cm", seg.length_cm),
+                        lbl,
                         theme::font_mono_small(),
-                        pal.internal_line,
+                        col,
                     );
                 }
                 if let Some(rev) = hl_dir {
@@ -773,6 +850,8 @@ pub fn paint_scene(
     if state.show_stitch_links {
         for seam in &project.seams {
             let is_hl = highlighted_seam_id == Some(seam.id.as_str());
+            let resolved_constr =
+                crate::model::fabrication::resolve_seam_construction(project, seam);
             let mut mpts = Vec::with_capacity(seam.members.len());
             for m in &seam.members {
                 if let Some(sp) = member_screen_midpoint(m) {
@@ -782,16 +861,41 @@ pub fn paint_scene(
             if mpts.len() >= 2 {
                 let col = if is_hl {
                     pal.seam_highlight
+                } else if resolved_constr == SeamConstruction::JoinedFold {
+                    Color32::from_rgba_unmultiplied(13, 148, 136, 190)
                 } else {
                     parse_hex_color32(&seam.color, 130)
                 };
-                let stroke = Stroke::new(if is_hl { 2.2 } else { 1.2 }, col);
+                let stroke = Stroke::new(if is_hl { 2.2 } else { 1.3 }, col);
+                let (dash, gap) = match resolved_constr {
+                    SeamConstruction::JoinedFold => (8.0, 3.0),
+                    SeamConstruction::Reversed => (2.5, 3.0),
+                    _ => (4.5, 4.0),
+                };
                 for i in 1..mpts.len() {
-                    paint_dashed_segment(ctx.painter, mpts[0], mpts[i], 4.5, 4.0, stroke);
+                    paint_dashed_segment(ctx.painter, mpts[0], mpts[i], dash, gap, stroke);
                 }
                 for &sp in &mpts {
                     ctx.painter
                         .circle_filled(sp, if is_hl { 3.5 } else { 2.4 }, col);
+                }
+                if is_hl || resolved_constr != SeamConstruction::TopStitched {
+                    let mid = Pos2::new(
+                        0.5 * (mpts[0].x + mpts[1].x),
+                        0.5 * (mpts[0].y + mpts[1].y),
+                    );
+                    let tag_col = match resolved_constr {
+                        SeamConstruction::JoinedFold => Color32::from_rgb(13, 148, 136),
+                        SeamConstruction::Reversed => pal.warn,
+                        _ => col,
+                    };
+                    ctx.painter.text(
+                        mid,
+                        egui::Align2::CENTER_CENTER,
+                        resolved_constr.badge_tag(),
+                        theme::font_mono_small(),
+                        tag_col,
+                    );
                 }
             }
         }
@@ -930,6 +1034,146 @@ pub fn paint_scene(
             pal.pill_bg,
             pal.pill_border,
         );
+    }
+
+    // 4b. Reinforcement Patch tool: editable handles on existing linked patch outlines + live placement ghost
+    if state.tool == EditorTool::ReinforcementPatch {
+        let mut hovering_linked_handle = false;
+        for piece in &project.pieces {
+            for iline in &piece.internal_lines {
+                if crate::model::patch::find_patch_for_host_outline(project, &piece.id, &iline.id)
+                    .is_none()
+                {
+                    continue;
+                }
+                for (pi, pt) in iline.points.iter().enumerate() {
+                    let sp = ctx.world_to_screen(piece.offset_x + pt.x, piece.offset_y + pt.y);
+                    let is_hov = matches!(
+                        &hits.handle,
+                        Some(HoveredHandle::InternalPoint { piece_id, line_id, pt_idx, .. })
+                            if piece_id == &piece.id && line_id == &iline.id && *pt_idx == pi
+                    );
+                    if is_hov {
+                        hovering_linked_handle = true;
+                        ctx.painter.circle_filled(sp, 6.5, pal.ok);
+                        ctx.painter
+                            .circle_stroke(sp, 6.5, Stroke::new(1.8, pal.vertex_stroke));
+                        paint_clamped_pill(
+                            ctx.painter,
+                            ctx.rect,
+                            sp + EguiVec2::new(10.0, -24.0),
+                            "Drag corner to reshape linked patch (2/3: Split/Curve)".to_string(),
+                            theme::font_mono_small(),
+                            pal.ok,
+                            pal.pill_bg,
+                            pal.pill_border,
+                        );
+                    } else {
+                        ctx.painter.circle_filled(sp, 4.2, pal.vertex_fill);
+                        ctx.painter
+                            .circle_stroke(sp, 4.2, Stroke::new(1.5, pal.ok));
+                    }
+                }
+            }
+        }
+
+        if !hovering_linked_handle
+            && state.drag.is_none()
+            && let Some(hp) = hover_pos
+            && let Some((preview, snap_tag)) = compute_active_patch_preview(
+                project,
+                &cache.boundary_sides,
+                state,
+                hits,
+                ctx.rect,
+                hp,
+                shift_down,
+                active_guides,
+            )
+        {
+            for fp in &preview.footprints {
+                let Some(host) = project.pieces.iter().find(|p| p.id == fp.piece_id) else {
+                    continue;
+                };
+                let base_col = if fp.fits_inside { pal.ok } else { pal.warn };
+                let fill_col = Color32::from_rgba_unmultiplied(
+                    base_col.r(),
+                    base_col.g(),
+                    base_col.b(),
+                    52,
+                );
+                let stroke_col = Color32::from_rgba_unmultiplied(
+                    base_col.r(),
+                    base_col.g(),
+                    base_col.b(),
+                    235,
+                );
+                let poly_s: Vec<Pos2> = fp
+                    .outline
+                    .iter()
+                    .map(|p| ctx.world_to_screen(host.offset_x + p.x, host.offset_y + p.y))
+                    .collect();
+                if poly_s.len() >= 3 {
+                    paint_filled_polygon(ctx.painter, &poly_s, fill_col);
+                }
+                for line in &fp.stitch_lines {
+                    let spts: Vec<Pos2> = line
+                        .iter()
+                        .map(|p| ctx.world_to_screen(host.offset_x + p.x, host.offset_y + p.y))
+                        .collect();
+                    for w in spts.windows(2) {
+                        paint_dashed_segment(
+                            ctx.painter,
+                            w[0],
+                            w[1],
+                            5.5,
+                            3.5,
+                            Stroke::new(2.0, stroke_col),
+                        );
+                    }
+                }
+            }
+            let all_fit = preview.footprints.iter().all(|f| f.fits_inside);
+            let snap_suffix = if snap_tag.is_empty() {
+                String::new()
+            } else {
+                format!(" · {snap_tag}")
+            };
+            let warn_suffix = if all_fit { "" } else { " (clamped)" };
+            let label = if let Some(sname) = &preview.seam_name {
+                format!(
+                    "⊞ Bridge '{}' · {:.1}×{:.1} cm · {}{snap_suffix}{warn_suffix}",
+                    sname,
+                    preview.effective_width_cm,
+                    preview.effective_height_cm,
+                    state.patch_spec.stitch.label(),
+                )
+            } else {
+                let host_name = preview
+                    .footprints
+                    .first()
+                    .and_then(|f| project.pieces.iter().find(|p| p.id == f.piece_id))
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("piece");
+                format!(
+                    "⊞ Patch on '{}' · {:.1}×{:.1} cm · {}{snap_suffix}{warn_suffix}",
+                    host_name,
+                    preview.effective_width_cm,
+                    preview.effective_height_cm,
+                    state.patch_spec.stitch.label(),
+                )
+            };
+            paint_clamped_pill(
+                ctx.painter,
+                ctx.rect,
+                hp + EguiVec2::new(12.0, -28.0),
+                label,
+                theme::font_mono_small(),
+                if all_fit { pal.ok } else { pal.warn },
+                pal.pill_bg,
+                pal.pill_border,
+            );
+        }
     }
 
     // 5. Split / Curve / Sew hover preview dot & dynamically sized clamped pill (E8)

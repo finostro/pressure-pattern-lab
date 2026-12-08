@@ -14,8 +14,10 @@ use crate::model::geometry::{
     PieceBounds, PieceCutOutline, compute_piece_cut_outline, get_boundary_sides, get_piece_bounds,
     get_piece_default_allowance_cm,
 };
+use crate::model::patch::PatchSpec;
 use crate::model::types::{
-    BoundarySide, InflatableProject, PatternPiece, SeamFoldHint, SeamMember, SeamMemberKind, Vec2,
+    BoundarySide, InflatableProject, PatternPiece, SeamConstruction, SeamFoldHint, SeamMember,
+    SeamMemberKind, Vec2,
 };
 use crate::ui::colormap::parse_hex_color32;
 use crate::ui::editor2d::actions::{commit_pending_seam, delete_handle, delete_selected_pieces, finish_internal_line};
@@ -39,6 +41,7 @@ pub enum EditorTool {
     DrawInternalLine,
     Sew,
     MountWeight,
+    ReinforcementPatch,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +106,7 @@ pub struct Editor2DCache {
     pub boundary_sides: HashMap<String, Vec<BoundarySide>>,
     pub cut_outlines: HashMap<String, PieceCutOutline>,
     pub side_seam_color: HashMap<(String, usize), Color32>,
+    pub side_seam_construction: HashMap<(String, usize), SeamConstruction>,
     pub internal_seam_color: HashMap<(String, String, usize), Color32>,
     pub hl_boundary: HashMap<(String, usize), bool>,
     pub hl_internal: HashMap<(String, String, usize), bool>,
@@ -136,17 +140,21 @@ impl Editor2DCache {
 
         if rev_changed || hl_changed {
             self.side_seam_color.clear();
+            self.side_seam_construction.clear();
             self.internal_seam_color.clear();
             self.hl_boundary.clear();
             self.hl_internal.clear();
             for seam in &project.seams {
                 let col = parse_hex_color32(&seam.color, 235);
+                let resolved_constr =
+                    crate::model::fabrication::resolve_seam_construction(project, seam);
                 let is_hl = highlighted_seam_id == Some(seam.id.as_str());
                 for m in &seam.members {
                     match m.kind {
                         SeamMemberKind::Boundary => {
                             let key = (m.piece_id.clone(), m.side_index.unwrap_or(0));
                             self.side_seam_color.insert(key.clone(), col);
+                            self.side_seam_construction.insert(key.clone(), resolved_constr);
                             if is_hl {
                                 self.hl_boundary.insert(key, m.reverse);
                             }
@@ -178,6 +186,7 @@ pub struct PatternEditorState {
     pub show_stitch_links: bool,
     pub pending_sew_members: Vec<SeamMember>,
     pub pending_sew_fold_hint: SeamFoldHint,
+    pub patch_spec: PatchSpec,
     pub drawing_internal_piece_id: Option<String>,
     pub drawing_internal_points: Vec<Vec2>,
     pub(crate) drag: Option<DragAction>,
@@ -201,6 +210,7 @@ impl Default for PatternEditorState {
             show_stitch_links: true,
             pending_sew_members: Vec::new(),
             pending_sew_fold_hint: SeamFoldHint::Auto,
+            patch_spec: PatchSpec::default(),
             drawing_internal_piece_id: None,
             drawing_internal_points: Vec::new(),
             drag: None,
@@ -418,6 +428,22 @@ pub fn render_pattern_editor_2d(
                 last.reverse = !last.reverse;
                 out.set_status(StatusMsg::info("Flipped stitch direction of last queued edge."));
             }
+        } else if state.tool == EditorTool::ReinforcementPatch {
+            let rot_step = if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::R)) {
+                Some(45.0)
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::R)) {
+                Some(15.0)
+            } else {
+                None
+            };
+            if let Some(step) = rot_step {
+                let mut ang = (state.patch_spec.angle_deg + step) % 360.0;
+                if ang > 180.0 {
+                    ang -= 360.0;
+                }
+                state.patch_spec.angle_deg = ang;
+                out.set_status(StatusMsg::info(format!("Patch rotation: {ang:.0}°")));
+            }
         }
         if ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Home)
@@ -470,7 +496,7 @@ pub fn render_pattern_editor_2d(
             .ensure_up_to_date(project, revision.wrapping_add(1), highlighted_seam_id);
     }
 
-    update_cursor(ui, &response, state, &hits);
+    update_cursor(ui, &response, project, state, &hits);
 
     // 8. Paint grid, pieces, seams, previews, guides, and HUD pills
     let shift_down = ui.input(|i| i.modifiers.shift);

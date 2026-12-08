@@ -3,7 +3,8 @@ use eframe::egui::{self, Pos2, Rect, RichText};
 use crate::model::geometry::{
     create_circle_piece, create_half_disc_piece, create_lens_piece, create_rectangle_piece,
 };
-use crate::model::types::{InflatableProject, SeamFoldHint};
+use crate::model::patch::{PatchShape, PatchStitchPattern};
+use crate::model::types::{InflatableProject, SeamFoldHint, fabric_presets};
 use crate::ui::editor2d::actions::{
     AlignOp, add_shape_smart, align_selected_pieces, commit_pending_seam,
     create_regular_polygon_piece, finish_internal_line,
@@ -66,6 +67,12 @@ pub fn render_toolbar(
                 "⑥ ⚖",
                 "⑥ ⚖ Weight",
                 "Click inside a piece to mount a payload weight (6)",
+            ),
+            (
+                EditorTool::ReinforcementPatch,
+                "⑦ ⊞",
+                "⑦ ⊞ Patch",
+                "Place a reinforcement patch bridging a seam or inside a piece (7)",
             ),
         ];
         for (tool, short_lbl, full_lbl, tip) in tools {
@@ -324,6 +331,119 @@ pub fn render_floating_hint_bar(
                                 ui.label(
                                     RichText::new(
                                         "Click inside a piece to mount a 1 kg payload weight · Shift: Free snap · Esc: Select",
+                                    )
+                                    .small()
+                                    .color(pal.text_muted),
+                                );
+                            }
+                            EditorTool::ReinforcementPatch => {
+                                ui.label(
+                                    RichText::new("Patch:")
+                                        .small()
+                                        .strong()
+                                        .color(pal.ok),
+                                );
+                                egui::ComboBox::from_id_salt("patch_stitch_cb")
+                                    .selected_text(state.patch_spec.stitch.label())
+                                    .width(78.0)
+                                    .show_ui(ui, |ui| {
+                                        for st in [
+                                            PatchStitchPattern::BoxX,
+                                            PatchStitchPattern::Cross,
+                                            PatchStitchPattern::PerimeterOnly,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut state.patch_spec.stitch,
+                                                st,
+                                                st.label(),
+                                            );
+                                        }
+                                    });
+                                egui::ComboBox::from_id_salt("patch_shape_cb")
+                                    .selected_text(state.patch_spec.shape.label())
+                                    .width(66.0)
+                                    .show_ui(ui, |ui| {
+                                        for sh in [
+                                            PatchShape::Rectangle,
+                                            PatchShape::Octagon,
+                                            PatchShape::Oval,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut state.patch_spec.shape,
+                                                sh,
+                                                sh.label(),
+                                            );
+                                        }
+                                    });
+                                ui.label(RichText::new("W:").small().color(pal.text_muted));
+                                ui.add(
+                                    egui::DragValue::new(&mut state.patch_spec.width_cm)
+                                        .range(1.5..=40.0)
+                                        .speed(0.2)
+                                        .fixed_decimals(1)
+                                        .suffix(" cm"),
+                                )
+                                .on_hover_text("Patch width along seam (or local X)");
+                                ui.label(RichText::new("H:").small().color(pal.text_muted));
+                                ui.add(
+                                    egui::DragValue::new(&mut state.patch_spec.height_cm)
+                                        .range(1.5..=40.0)
+                                        .speed(0.2)
+                                        .fixed_decimals(1)
+                                        .suffix(" cm"),
+                                )
+                                .on_hover_text("Total patch height across seam (half on each side) or local Y");
+                                ui.label(RichText::new("∠:").small().color(pal.text_muted));
+                                ui.add(
+                                    egui::DragValue::new(&mut state.patch_spec.angle_deg)
+                                        .range(-180.0..=180.0)
+                                        .speed(1.0)
+                                        .fixed_decimals(0)
+                                        .suffix("°"),
+                                )
+                                .on_hover_text("Rotation for single-piece interior patches (R: +15°, Shift+R: +45°)");
+                                let cur_mat_lbl = state
+                                    .patch_spec
+                                    .material_override
+                                    .as_ref()
+                                    .map(|m| m.name.as_str())
+                                    .unwrap_or("Project Fabric");
+                                egui::ComboBox::from_id_salt("patch_mat_cb")
+                                    .selected_text(cur_mat_lbl)
+                                    .width(116.0)
+                                    .show_ui(ui, |ui| {
+                                        if ui
+                                            .selectable_label(
+                                                state.patch_spec.material_override.is_none(),
+                                                "Project Fabric",
+                                            )
+                                            .clicked()
+                                        {
+                                            state.patch_spec.material_override = None;
+                                        }
+                                        for preset in fabric_presets() {
+                                            let is_cur = state
+                                                .patch_spec
+                                                .material_override
+                                                .as_ref()
+                                                .is_some_and(|m| m.id == preset.id);
+                                            if ui.selectable_label(is_cur, &preset.name).clicked() {
+                                                state.patch_spec.material_override = Some(preset);
+                                            }
+                                        }
+                                    });
+                                let mut flush_cut = state.patch_spec.seam_allowance_cm == Some(0.0);
+                                if ui
+                                    .checkbox(&mut flush_cut, "Flush cut")
+                                    .on_hover_text("Cut patch flush with stitch line (0 cm allowance) instead of project seam allowance")
+                                    .changed()
+                                {
+                                    state.patch_spec.seam_allowance_cm =
+                                        if flush_cut { Some(0.0) } else { None };
+                                }
+                                ui.label(
+                                    RichText::new(
+                                        "Click seam/piece to place · Drag patch sew corners to reshape · R: Rotate · Esc: Select",
                                     )
                                     .small()
                                     .color(pal.text_muted),

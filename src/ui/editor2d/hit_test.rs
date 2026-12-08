@@ -111,6 +111,9 @@ pub fn find_select_handle(
     let mut best_v: Option<(f32, HoveredHandle)> = None;
     let check_piece_vertices = |piece: &PatternPiece, best: &mut Option<(f32, HoveredHandle)>| {
         for iline in &piece.internal_lines {
+            if crate::model::patch::is_derived_patch_stitch_line(project, &piece.id, &iline.id) {
+                continue;
+            }
             for (pi, pt) in iline.points.iter().enumerate() {
                 let sp = world_to_screen(rect, pan, zoom, piece.offset_x + pt.x, piece.offset_y + pt.y);
                 let dist = sp.distance(pointer);

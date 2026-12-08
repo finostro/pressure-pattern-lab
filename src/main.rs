@@ -10,6 +10,10 @@ mod tests_contact;
 mod tests_newton_ipc;
 #[cfg(test)]
 mod tests_vbd;
+#[cfg(test)]
+mod tests_seam_diag;
+#[cfg(test)]
+mod tests_patch;
 
 use eframe::egui;
 

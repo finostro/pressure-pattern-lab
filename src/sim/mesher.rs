@@ -604,24 +604,32 @@ fn try_wrap_patch_onto_cylinder_host(
     tri_inv_dm: &mut [f64],
     rigid_max_gap: f64,
 ) -> bool {
-    if rigid_max_gap <= 0.025 || stitch_pairs.len() < 4 {
+    let piece = &project.pieces[piece_ranges[p].piece_idx];
+    let is_reinf_patch = piece.chamber_in.is_none() && piece.chamber_out.is_none();
+    if (!is_reinf_patch && rigid_max_gap <= 0.025) || stitch_pairs.len() < 4 {
         return false;
     }
-    let piece = &project.pieces[piece_ranges[p].piece_idx];
     if piece.chamber_out.is_some() {
         return false;
     }
-    // Find dominant anchored cylinder/frustum host
+    // Find dominant anchored cylinder/frustum host (supporting multi-piece coaxial cylinder hosts
+    // so a reinforcement patch bridging two cylinder segments wraps smoothly onto the shared tube!)
     let mut counts: HashMap<usize, usize> = HashMap::new();
     for &(_, _, hp) in stitch_pairs {
         *counts.entry(hp).or_insert(0) += 1;
     }
-    let Some((&host_p, &host_cnt)) = counts.iter().max_by_key(|&(_, c)| *c) else {
+    let Some((&host_p, _)) = counts
+        .iter()
+        .filter(|&(&hp, _)| {
+            matches!(
+                eff_hints[hp].hint,
+                Some(Init3DHint::Cylinder { .. } | Init3DHint::CylinderX { .. })
+            )
+        })
+        .max_by_key(|&(_, c)| *c)
+    else {
         return false;
     };
-    if host_cnt * 5 < stitch_pairs.len() * 4 {
-        return false;
-    }
     enum CylHostAxis {
         YAxis {
             ox: f64,
@@ -662,9 +670,53 @@ fn try_wrap_patch_onto_cylinder_host(
         _ => return false,
     };
 
+    let is_coaxial_host = |hp: usize| -> bool {
+        if hp == host_p {
+            return true;
+        }
+        if !is_reinf_patch {
+            return false;
+        }
+        match (&cyl_axis, &eff_hints[hp].hint) {
+            (
+                CylHostAxis::YAxis {
+                    ox, oz, radius_cm, ..
+                },
+                Some(Init3DHint::Cylinder {
+                    origin_cm,
+                    radius_cm: r2,
+                    ..
+                }),
+            ) => {
+                (origin_cm[0] * 0.01 - ox).hypot(origin_cm[2] * 0.01 - oz) < 0.025
+                    && (r2 - radius_cm).abs() < 2.5
+            }
+            (
+                CylHostAxis::XAxis { oy, oz, radius_cm },
+                Some(Init3DHint::CylinderX {
+                    origin_cm,
+                    radius_cm: r2,
+                    ..
+                }),
+            ) => {
+                (origin_cm[1] * 0.01 - oy).hypot(origin_cm[2] * 0.01 - oz) < 0.025
+                    && (r2 - radius_cm).abs() < 2.5
+            }
+            _ => false,
+        }
+    };
+
+    let coaxial_cnt = stitch_pairs
+        .iter()
+        .filter(|&&(_, _, hp)| is_coaxial_host(hp))
+        .count();
+    if coaxial_cnt * 5 < stitch_pairs.len() * 4 {
+        return false;
+    }
+
     let host_pairs: Vec<(usize, usize, f64, f64, f64, f64)> = stitch_pairs
         .iter()
-        .filter(|&&(_, _, hp)| hp == host_p)
+        .filter(|&&(_, _, hp)| is_coaxial_host(hp))
         .map(|&(sv, dv, _)| {
             let hx = positions[dv * 3];
             let hy = positions[dv * 3 + 1];
@@ -778,14 +830,17 @@ fn try_wrap_patch_onto_cylinder_host(
         }
     };
 
-    // Verify curved fit improves stitch gap substantially over rigid Kabsch
+    // Verify curved fit improves stitch gap over rigid Kabsch (for unpressurized reinforcement
+    // patches, accept any clean cylindrical fit that does not worsen stitch gap so the patch wraps
+    // outside the curved cylinder wall instead of chordally piercing through it).
+    let ext_offset_m = if is_reinf_patch { 0.0022 } else { 0.0005 };
     let mut curved_max_gap = 0.0_f64;
     for &(_, dv, u, v, _, _) in &host_pairs {
         let du = u - u0;
         let dv_uv = v - v0;
         let th = theta_mean + c_th[0] + c_th[1] * du + c_th[2] * dv_uv;
         let ax_m = c_ax[0] + c_ax[1] * du + c_ax[2] * dv_uv;
-        let rm = host_r_at_ax(ax_m) + 0.0005;
+        let rm = host_r_at_ax(ax_m) + ext_offset_m;
         let p3 = map_cyl_pt(th, ax_m, rm);
         let d = ((p3[0] - positions[dv * 3]).powi(2)
             + (p3[1] - positions[dv * 3 + 1]).powi(2)
@@ -793,7 +848,11 @@ fn try_wrap_patch_onto_cylinder_host(
         .sqrt();
         curved_max_gap = curved_max_gap.max(d);
     }
-    if curved_max_gap >= rigid_max_gap * 0.65 {
+    if is_reinf_patch {
+        if curved_max_gap > rigid_max_gap + 0.015 {
+            return false;
+        }
+    } else if curved_max_gap >= rigid_max_gap * 0.65 {
         return false;
     }
 
@@ -818,10 +877,14 @@ fn try_wrap_patch_onto_cylinder_host(
         let dv_uv = v - v0;
         let th = theta_mean + c_th[0] + c_th[1] * du + c_th[2] * dv_uv;
         let ax_m = c_ax[0] + c_ax[1] * du + c_ax[2] * dv_uv;
-        let tu = ((u - u_min) / u_span).clamp(0.0, 1.0);
-        let tv = ((v - v_min) / v_span).clamp(0.0, 1.0);
-        let bulge = (4.0 * tu * (1.0 - tu)) * (4.0 * tv * (1.0 - tv));
-        let rm = host_r_at_ax(ax_m) + 0.0005 + 0.014 * bulge;
+        let rm = if is_reinf_patch {
+            host_r_at_ax(ax_m) + ext_offset_m
+        } else {
+            let tu = ((u - u_min) / u_span).clamp(0.0, 1.0);
+            let tv = ((v - v_min) / v_span).clamp(0.0, 1.0);
+            let bulge = (4.0 * tu * (1.0 - tu)) * (4.0 * tv * (1.0 - tv));
+            host_r_at_ax(ax_m) + ext_offset_m + 0.014 * bulge
+        };
         let p3 = map_cyl_pt(th, ax_m, rm);
         positions[vi * 3] = p3[0];
         positions[vi * 3 + 1] = p3[1];
@@ -1688,6 +1751,29 @@ fn align_seam_connected_pieces(
                                 max_xy = max_xy.max(v);
                             }
                             if max_plane_dist < 0.005 {
+                                let p_piece = &project.pieces[piece_ranges[p].piece_idx];
+                                let is_reinf = p_piece.chamber_in.is_none()
+                                    && p_piece.chamber_out.is_none();
+                                if is_reinf {
+                                    // Unpressurized reinforcement patch on a flat host: offset cleanly
+                                    // to the exterior (+1.5 mm along host outward normal) without puffing.
+                                    let off = n_host * 0.0015;
+                                    for vi in r.vert_start..r.vert_end {
+                                        positions[vi * 3] += off.x;
+                                        positions[vi * 3 + 1] += off.y;
+                                        positions[vi * 3 + 2] += off.z;
+                                    }
+                                    let n_p = piece_avg_normal_near(
+                                        p,
+                                        piece_ranges,
+                                        positions,
+                                        global_triangles,
+                                        None,
+                                    );
+                                    if n_p.dot(n_host) < 0.0 {
+                                        flip_piece_winding(p, piece_ranges, global_triangles, tri_inv_dm);
+                                    }
+                                } else {
                                 let seam_src: HashSet<usize> =
                                     stitch_pairs.iter().map(|&(sv, _, _)| sv).collect();
                                 let seam_dst: HashSet<usize> =
@@ -1749,6 +1835,7 @@ fn align_seam_connected_pieces(
                                 );
                                 if n_p.dot(n_host) > 0.0 {
                                     flip_piece_winding(p, piece_ranges, global_triangles, tri_inv_dm);
+                                }
                                 }
                             }
                         }
@@ -1937,6 +2024,81 @@ fn refine_lens_curved_arches(
     }
 }
 
+/// If `piece` is an undeformed parametric circle (all vertices lie within 1.5% of `radius`
+/// around their centroid), returns `(center, r_mean, is_ccw)` so boundary resampling places
+/// mesh vertices directly on the true circle instead of aliasing straight polygon chords.
+fn fit_parametric_circle(piece: &PatternPiece) -> Option<(Vec2, f64, bool)> {
+    let ParametricMeta::Circle { radius, .. } = piece.parametric else {
+        return None;
+    };
+    let n = piece.vertices.len();
+    if n < 8 || radius <= 1e-6 {
+        return None;
+    }
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for v in &piece.vertices {
+        cx += v.x;
+        cy += v.y;
+    }
+    cx /= n as f64;
+    cy /= n as f64;
+    let mut r_sum = 0.0;
+    let mut max_err = 0.0_f64;
+    for v in &piece.vertices {
+        let r = (v.x - cx).hypot(v.y - cy);
+        r_sum += r;
+        max_err = max_err.max((r - radius).abs());
+    }
+    if max_err > radius * 0.015 {
+        return None;
+    }
+    let pts: Vec<Vec2> = piece.vertices.iter().map(|v| Vec2::new(v.x, v.y)).collect();
+    let area = polygon_signed_area(&pts);
+    if area.abs() < 1e-9 {
+        return None;
+    }
+    Some((Vec2::new(cx, cy), r_sum / (n as f64), area > 0.0))
+}
+
+fn sample_circle_side(side: &BoundarySide, segs: usize, center: Vec2, r: f64, is_ccw: bool) -> Vec<Vec2> {
+    let p0 = side.points[0];
+    let p1 = *side.points.last().unwrap_or(&p0);
+    let a0 = (p0.y - center.y).atan2(p0.x - center.x);
+    let sweep = if side.is_full_loop {
+        if is_ccw {
+            std::f64::consts::TAU
+        } else {
+            -std::f64::consts::TAU
+        }
+    } else {
+        let a1 = (p1.y - center.y).atan2(p1.x - center.x);
+        let mut d = a1 - a0;
+        if is_ccw {
+            while d <= 1e-9 {
+                d += std::f64::consts::TAU;
+            }
+        } else {
+            while d >= -1e-9 {
+                d -= std::f64::consts::TAU;
+            }
+        }
+        d
+    };
+    let mut out = Vec::with_capacity(segs + 1);
+    for k in 0..=segs {
+        if k == 0 {
+            out.push(p0);
+        } else if k == segs {
+            out.push(if side.is_full_loop { p0 } else { p1 });
+        } else {
+            let a = a0 + sweep * (k as f64) / (segs as f64);
+            out.push(Vec2::new(center.x + r * a.cos(), center.y + r * a.sin()));
+        }
+    }
+    out
+}
+
 pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
     let requested_cm = project
         .sim_settings
@@ -2055,6 +2217,7 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
 
         let outer_sides: Vec<&BoundarySide> =
             sides.iter().filter(|s| s.hole_id.is_none()).collect();
+        let circle_fit = fit_parametric_circle(piece);
         let mut sampled_boundary: Vec<Vec2> = Vec::new();
         let mut outer_side_local: HashMap<usize, Vec<usize>> = HashMap::new();
 
@@ -2063,7 +2226,11 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
                 .get(&(piece.id.clone(), side.side_index))
                 .copied()
                 .unwrap_or_else(|| ((side.length_cm / h).round() as usize).max(3));
-            let pts = sample_polyline(&side.points, segs, false);
+            let pts = if let Some((center, r, is_ccw)) = circle_fit {
+                sample_circle_side(side, segs, center, r, is_ccw)
+            } else {
+                sample_polyline(&side.points, segs, false)
+            };
             let start_local = sampled_boundary.len();
             let mut local_idxs = Vec::with_capacity(pts.len());
             for (i, &pt) in pts.iter().take(pts.len().saturating_sub(1)).enumerate() {
@@ -2401,7 +2568,12 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
 
     for (s_idx, seam) in project.seams.iter().enumerate() {
         seam_names.push(seam.name.clone());
-        seam_colors.push(seam.color.clone());
+        let display_col = if seam.construction == SeamConstruction::JoinedFold {
+            "#5EEAD4".to_string()
+        } else {
+            seam.color.clone()
+        };
+        seam_colors.push(display_col);
         let mut member_lists: Vec<Vec<usize>> = Vec::new();
         let mut member_is_boundary: Vec<bool> = Vec::new();
         let mut member_is_outer: Vec<bool> = Vec::new();
@@ -3246,8 +3418,10 @@ fn assign_enclosed_chamber_regions(
         }
         let p_in = piece.chamber_in.unwrap_or(-1);
         let p_out = piece.chamber_out.unwrap_or(-1);
-        // Only needed when one side of the piece is currently open to outside (-1)
-        if p_in >= 0 && p_out >= 0 {
+        // Only needed when exactly one side of the piece is a chamber and the other is open to outside (-1).
+        // Pieces with neither side assigned (`Outside / Outside`) are structural reinforcement patches/straps
+        // and must never be turned into pressurized chamber walls!
+        if (p_in >= 0 && p_out >= 0) || (p_in < 0 && p_out < 0) {
             continue;
         }
 

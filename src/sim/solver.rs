@@ -300,8 +300,8 @@ pub struct InflatableSolver {
     method: SolverMethod,
     pub mesh: SimMesh,
     pub material: FabricMaterial,
-    mat_table: MaterialTable,
-    vert_util: Vec<f64>,
+    pub(crate) mat_table: MaterialTable,
+    pub vert_util: Vec<f64>,
     tri_util: Vec<f64>,
     pub settings: SimSettings,
     pub positions: Vec<f64>,
@@ -1803,10 +1803,10 @@ impl InflatableSolver {
         };
 
         let seam_inv_dt_sq = 1.0 / dt_sq;
-        let bend_stride = (substeps / 6).max(1);
-        let dt_bend = dt * (bend_stride as f64);
         // Physically calibrated Kirchhoff-Love shell flexural rigidity B = E*t^3 / (12*(1-nu^2))
         // scaled by woven yarn mobility (`bending_factor`, N·m).
+        // Run bending unstrided every substep (`dt²` compliance) so velocity updates `(x - prev)/dt`
+        // stay unconditionally stable without strided impulse overshooting on fine/stiff meshes.
         let use_ortho = self.material.is_orthotropic();
         let e_warp = (self.material.tensile_stiffness_n_per_mm * 1000.0).max(15_000.0);
         let t_m = (self.material.thickness_mm * 1e-3).clamp(3e-5, 5e-3);
@@ -1814,7 +1814,7 @@ impl InflatableSolver {
             .max(2.0e-6 * self.material.bending_factor);
         let bend_k = (b_phys * ov.bend_boost).max(0.0);
         let bend_alpha = if bend_k > 1e-12 {
-            1.0 / (bend_k * dt_bend * dt_bend)
+            1.0 / (bend_k * dt_sq)
         } else {
             1e30
         };
@@ -2249,8 +2249,8 @@ impl InflatableSolver {
                     self.project_cloth_edges(rev, inv_mass_scale, dt_sq);
                 }
 
-                // Light isometric bending resistance (strided to ~6/frame & graph-colored parallel)
-                if it == 0 && (sub % bend_stride == 0) {
+                // Isometric bending resistance (every substep, graph-colored parallel)
+                if it == 0 {
                     self.project_bending_pairs(inv_mass_scale, bend_alpha);
                 }
 
@@ -3011,7 +3011,7 @@ impl InflatableSolver {
                     dl = nxt - el;
                     lam_ptr.set(e, nxt);
                 } else if c < 0.0 || ecl > 0.0 {
-                    let alpha = 1.0 / (stiffness[e] * 0.015 * dt_sq);
+                    let alpha = 1.0 / (stiffness[e] * newton_ipc::elements::COMP_RATIO * dt_sq);
                     let raw = (-c - alpha * ecl) / (wa + wb + alpha);
                     let nxt = (ecl + raw).max(0.0);
                     dl = nxt - ecl;
@@ -3490,28 +3490,26 @@ impl InflatableSolver {
                 .copied()
                 .fold(0.0_f64, f64::max)
         };
-        let peak_nodal_seam_tension = self
-            .stitch_tension_n_per_cm
-            .iter()
-            .copied()
-            .fold(0.0_f64, f64::max);
         let peak_nodal_cloth_util = self.vert_util.iter().copied().fold(0.0_f64, f64::max);
 
         // Characteristic-length (~1.5 cm) area/length-averaged failure metrics for mesh-independent SF
         let (max_cloth_tension, max_cloth_util) = self
             .failure_kernel
             .max_cloth_averaged(&self.vert_tension_n_per_cm, &self.vert_util);
-        let max_seam_tension = self
+        let (max_seam_tension, max_seam_util, peak_nodal_seam_tension, peak_nodal_seam_util) = self
             .failure_kernel
-            .max_seam_averaged(&self.stitch_tension_n_per_cm);
+            .max_seam_averaged_with_util(
+                &self.stitch_tension_n_per_cm,
+                &self.mat_table.stitch_break_n_per_cm,
+            );
 
         let cloth_sf = if max_cloth_util > 1e-6 {
             (1.0 / max_cloth_util).min(99.9)
         } else {
             99.9
         };
-        let seam_sf = if max_seam_tension > 1e-4 {
-            (self.material.seam_break_strength_n_per_cm / max_seam_tension).min(99.9)
+        let seam_sf = if max_seam_util > 1e-6 {
+            (1.0 / max_seam_util).min(99.9)
         } else {
             99.9
         };
@@ -3521,8 +3519,8 @@ impl InflatableSolver {
         } else {
             99.9
         };
-        let peak_seam_sf = if peak_nodal_seam_tension > 1e-4 {
-            (self.material.seam_break_strength_n_per_cm / peak_nodal_seam_tension).min(99.9)
+        let peak_seam_sf = if peak_nodal_seam_util > 1e-6 {
+            (1.0 / peak_nodal_seam_util).min(99.9)
         } else {
             99.9
         };
@@ -3649,16 +3647,20 @@ pub fn compute_chamber_overlap_liters_for_positions(mesh: &SimMesh, pos: &[f64])
             f64::INFINITY,
             f64::NEG_INFINITY,
         ];
-        let mut vol_m3 = 0.0;
+        let mut cx_sum = 0.0;
+        let mut cy_sum = 0.0;
+        let mut cz_sum = 0.0;
+        let mut v_cnt = 0usize;
         let mut tlist = Vec::with_capacity(surf.triangles.len() / 3);
         for tri in surf.triangles.as_chunks::<3>().0 {
             let (a, b, c) = (tri[0] * 3, tri[1] * 3, tri[2] * 3);
             let (ax, ay, az) = (pos[a], pos[a + 1], pos[a + 2]);
             let (bx, by, bz) = (pos[b], pos[b + 1], pos[b + 2]);
             let (cx, cy, cz) = (pos[c], pos[c + 1], pos[c + 2]);
-            vol_m3 +=
-                (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx))
-                    / 6.0;
+            cx_sum += ax + bx + cx;
+            cy_sum += ay + by + cy;
+            cz_sum += az + bz + cz;
+            v_cnt += 3;
             let min_x = ax.min(bx).min(cx);
             let max_x = ax.max(bx).max(cx);
             let min_y = ay.min(by).min(cy);
@@ -3686,6 +3688,19 @@ pub fn compute_chamber_overlap_liters_for_positions(mesh: &SimMesh, pos: &[f64])
                 min_y,
                 max_y,
             });
+        }
+        // Compute signed volume relative to the chamber's own centroid so open seam gaps on
+        // un-inflated initial meshes (far from the world origin) never invert `chamber_sign`.
+        let inv_n = if v_cnt > 0 { 1.0 / (v_cnt as f64) } else { 0.0 };
+        let (ox, oy, oz) = (cx_sum * inv_n, cy_sum * inv_n, cz_sum * inv_n);
+        let mut vol_m3 = 0.0;
+        for t in &tlist {
+            let (ax, ay, az) = (t.ax - ox, t.ay - oy, t.az - oz);
+            let (bx, by, bz) = (t.bx - ox, t.by - oy, t.bz - oz);
+            let (cx, cy, cz) = (t.cx - ox, t.cy - oy, t.cz - oz);
+            vol_m3 +=
+                (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx))
+                    / 6.0;
         }
         chamber_tris.push(tlist);
         chamber_aabb.push(aabb);
@@ -3805,20 +3820,33 @@ pub fn compute_chamber_overlap_liters_for_positions(mesh: &SimMesh, pos: &[f64])
                 for iy in 0..grid_n {
                     let ry = min_y + ((iy as f64) + 0.613) * dy;
                     ray_z_signed_hits(&chamber_tris[i], chamber_sign[i], rx, ry, &mut hits_a);
-                    if hits_a.len() < 2 {
+                    if hits_a.len() < 2 || hits_a.iter().map(|&(_, d)| d).sum::<i32>() != 0 {
                         continue;
                     }
                     ray_z_signed_hits(&chamber_tris[j], chamber_sign[j], rx, ry, &mut hits_b);
-                    if hits_b.len() < 2 {
+                    if hits_b.len() < 2 || hits_b.iter().map(|&(_, d)| d).sum::<i32>() != 0 {
                         continue;
                     }
                     let mut z_overlap = 0.0;
-                    for ia in (0..hits_a.len() - 1).step_by(2) {
-                        let a0 = hits_a[ia].0;
-                        let a1 = hits_a[ia + 1].0;
-                        for ib in (0..hits_b.len() - 1).step_by(2) {
-                            let lo = a0.max(hits_b[ib].0);
-                            let hi = a1.min(hits_b[ib + 1].0);
+                    let mut wa = 0i32;
+                    for ka in 0..(hits_a.len() - 1) {
+                        wa += hits_a[ka].1;
+                        if wa <= 0 {
+                            continue;
+                        }
+                        let a0 = hits_a[ka].0;
+                        let a1 = hits_a[ka + 1].0;
+                        if a1 <= a0 {
+                            continue;
+                        }
+                        let mut wb = 0i32;
+                        for kb in 0..(hits_b.len() - 1) {
+                            wb += hits_b[kb].1;
+                            if wb <= 0 {
+                                continue;
+                            }
+                            let lo = a0.max(hits_b[kb].0);
+                            let hi = a1.min(hits_b[kb + 1].0);
                             if hi > lo {
                                 z_overlap += hi - lo;
                             }
@@ -3911,11 +3939,12 @@ pub(crate) struct MatSolve {
 
 impl MatSolve {
     fn new(m: &crate::sim::materials::MatParams, dt_sq: f64) -> Self {
+        let cr = newton_ipc::elements::COMP_RATIO;
         Self {
             inv_e_warp: 1.0 / (m.e_warp * dt_sq),
             inv_e_weft: 1.0 / (m.e_weft * dt_sq),
-            inv_e_warp_comp: 1.0 / (m.e_warp * 0.015 * dt_sq),
-            inv_e_weft_comp: 1.0 / (m.e_weft * 0.015 * dt_sq),
+            inv_e_warp_comp: 1.0 / (m.e_warp * cr * dt_sq),
+            inv_e_weft_comp: 1.0 / (m.e_weft * cr * dt_sq),
             inv_g_bias: 1.0 / (m.g_bias * dt_sq),
             inv_g_lock: 1.0 / (m.g_lock * dt_sq),
             sin_lock: m.sin_lock,

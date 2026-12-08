@@ -71,6 +71,8 @@ const ST_DISP_CLAMPED: u32 = 135u;
 const ST_SPEED_CLAMPED: u32 = 136u;
 const ST_OGC_SATURATED: u32 = 137u;
 const ST_OGC_REDETECT_CNT: u32 = 138u;
+const ST_MAX_SEAM_UTIL: u32 = 139u;
+const ST_PEAK_SEAM_UTIL: u32 = 140u;
 
 struct SimUniforms {
     num_verts: u32,
@@ -201,7 +203,7 @@ struct StitchGpu {
     node_b: u32,
     k_stitch: f32,
     slip_gap_m: f32,
-    _p0: f32,
+    seam_break_n_per_cm: f32,
     _p1: f32,
 };
 
@@ -395,6 +397,13 @@ fn hash_cell(ix: i32, iy: i32, iz: i32) -> u32 {
 
 fn poly5(x: f32, c0: f32, c1: f32, c2: f32, c3: f32, c4: f32, c5: f32) -> f32 {
     return clamp((((((c5 * x + c4) * x + c3) * x + c2) * x + c1) * x + c0), 0.0, 1.0);
+}
+
+// Reserved "will rip" color (load >= break strength); matches RIP_RGB in src/ui/colormap.rs
+const RIP_RGB: vec3<f32> = vec3<f32>(1.0, 0.0, 1.0);
+
+fn heat_rgb_cmap(t: f32, cmap: u32) -> vec3<f32> {
+    return select(scalar_to_rgb_cmap(t, cmap), RIP_RGB, t >= 1.0);
 }
 
 fn scalar_to_rgb_cmap(t_in: f32, cmap: u32) -> vec3<f32> {
@@ -1161,7 +1170,7 @@ fn project_cloth_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
         dl = nxt - ed.lambda;
         ed.lambda = nxt;
     } else if (c < 0.0 || ed.comp_lambda > 0.0) {
-        let alpha = 1.0 / (ed.stiffness * 0.015 * u_ed.dt_sq);
+        let alpha = 1.0 / (ed.stiffness * 0.0005 * u_ed.dt_sq);
         let raw = (-c - alpha * ed.comp_lambda) / (wa + wb + alpha);
         let nxt = max(ed.comp_lambda + raw, 0.0);
         dl = nxt - ed.comp_lambda;
@@ -1334,7 +1343,7 @@ fn frame_reset_telemetry() {
     for (var i = 8u; i < 121u; i = i + 1u) {
         atomicStore(&state_atomic[i], 0);
     }
-    for (var j = 132u; j < 140u; j = j + 1u) {
+    for (var j = 132u; j < 144u; j = j + 1u) {
         atomicStore(&state_atomic[j], 0);
     }
     atomicStore(&state_atomic[ST_AABB_MIN_X], 100000000);
@@ -3092,8 +3101,11 @@ fn smooth_seam_failure_metric(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     let n = u_fa.num_stitches;
     if (i >= n) { return; }
-    let raw_t = stitches_fa[i].tension_n_per_cm;
-    atomicMax(&state_atomic_fa[ST_PEAK_SEAM_TENS], bitcast<i32>(max(raw_t, 0.0)));
+    let brk = stitches_fa[i].seam_break_n_per_cm;
+    if (brk <= 0.0) { return; } // JoinedFold continuous cloth: excluded from sewn-seam rip
+    let raw_t = max(stitches_fa[i].tension_n_per_cm, 0.0);
+    atomicMax(&state_atomic_fa[ST_PEAK_SEAM_TENS], bitcast<i32>(raw_t));
+    atomicMax(&state_atomic_fa[ST_PEAK_SEAM_UTIL], bitcast<i32>(raw_t / brk));
     let s = seam_avg_r[i];
     let e = seam_avg_r[i + 1u];
     let nnz = seam_avg_r[n];
@@ -3105,7 +3117,9 @@ fn smooth_seam_failure_metric(@builtin(global_invocation_id) gid: vec3<u32>) {
         let w = bitcast<f32>(seam_avg_r[wt_base + k]);
         avg_st = avg_st + stitches_fa[j].tension_n_per_cm * w;
     }
-    atomicMax(&state_atomic_fa[ST_MAX_SEAM_TENS], bitcast<i32>(max(avg_st, 0.0)));
+    let avg_clamped = max(avg_st, 0.0);
+    atomicMax(&state_atomic_fa[ST_MAX_SEAM_TENS], bitcast<i32>(avg_clamped));
+    atomicMax(&state_atomic_fa[ST_MAX_SEAM_UTIL], bitcast<i32>(avg_clamped / brk));
 }
 
 // ============================================================================
@@ -3131,6 +3145,7 @@ fn build_render_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n = vn4.xyz;
     let strain = vn4.w;
     let tension = render_verts_br[i]._pad;
+    let util = render_verts_br[i].py;
 
     let cm = u_br.color_mode & 0xFFu;
     let cmap = (u_br.color_mode >> 8u) & 0xFFu;
@@ -3148,7 +3163,7 @@ fn build_render_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (cm == 1u) {
         col = scalar_to_rgb_cmap(strain / max(u_br.high_strain, 1.0), cmap);
     } else {
-        col = scalar_to_rgb_cmap(tension / max(u_br.cloth_break * 0.65, 1.0), cmap);
+        col = select(scalar_to_rgb_cmap(min(tension / max(u_br.cloth_break, 1.0), 0.999), cmap), RIP_RGB, util >= 1.0);
     }
 
     render_verts_br[i] = RenderVertexGpu(
@@ -3211,8 +3226,11 @@ fn reduce_chamber_volumes(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn reduce_stitch_telemetry(@builtin(global_invocation_id) gid: vec3<u32>) {
     let s = gid.x;
     if (s >= u_tel.num_stitches) { return; }
-    let t = stitches_r_tel[s].tension_n_per_cm;
-    atomicMax(&state_atomic_tel[ST_MAX_SEAM_TENS], bitcast<i32>(max(t, 0.0)));
+    let brk = stitches_r_tel[s].seam_break_n_per_cm;
+    if (brk <= 0.0) { return; }
+    let t = max(stitches_r_tel[s].tension_n_per_cm, 0.0);
+    atomicMax(&state_atomic_tel[ST_MAX_SEAM_TENS], bitcast<i32>(t));
+    atomicMax(&state_atomic_tel[ST_MAX_SEAM_UTIL], bitcast<i32>(t / brk));
 }
 
 @compute @workgroup_size(64)
@@ -3250,14 +3268,13 @@ fn build_seam_lines(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cm = u_sl.color_mode & 0xFFu;
     let cmap = (u_sl.color_mode >> 8u) & 0xFFu;
     var col = vec3<f32>(se.r, se.g, se.b);
-    if (cm == 2u) {
+    if (cm == 1u || cm == 2u) {
         let t0 = select(0.0, stitches_r_sl[se.stitch0].tension_n_per_cm, se.stitch0 < u_sl.num_stitches);
         let t1 = select(0.0, stitches_r_sl[se.stitch1].tension_n_per_cm, se.stitch1 < u_sl.num_stitches);
-        col = scalar_to_rgb_cmap(((t0 + t1) * 0.5) / max(u_sl.seam_break * 0.8, 1.0), cmap);
-    } else if (cm == 1u) {
-        let t0 = select(0.0, stitches_r_sl[se.stitch0].tension_n_per_cm, se.stitch0 < u_sl.num_stitches);
-        let t1 = select(0.0, stitches_r_sl[se.stitch1].tension_n_per_cm, se.stitch1 < u_sl.num_stitches);
-        col = scalar_to_rgb_cmap(((t0 + t1) * 0.5) / max(u_sl.seam_break, 1.0), cmap);
+        let b0 = select(u_sl.seam_break, stitches_r_sl[se.stitch0].seam_break_n_per_cm, se.stitch0 < u_sl.num_stitches);
+        let b1 = select(u_sl.seam_break, stitches_r_sl[se.stitch1].seam_break_n_per_cm, se.stitch1 < u_sl.num_stitches);
+        let b_eff = select(max(b0, b1), u_sl.cloth_break, b0 <= 0.0 && b1 <= 0.0);
+        col = heat_rgb_cmap(max(t0, t1) / max(b_eff, 1.0), cmap);
     }
 
     let v_idx = idx * 2u;

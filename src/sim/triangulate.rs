@@ -196,6 +196,8 @@ pub fn triangulate_piece_2d(input: TriangulationInput<'_>) -> TriangulationResul
         internal_line_vertex_indices.push(idxs);
     }
 
+    let n_fixed = points.len();
+
     // Bounding box & interior hexagonal Steiner grid
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -421,6 +423,97 @@ pub fn triangulate_piece_2d(input: TriangulationInput<'_>) -> TriangulationResul
             out_tris.push(t.a);
             out_tris.push(t.c);
             out_tris.push(t.b);
+        }
+    }
+
+    if points.len() > n_fixed {
+        // Constrained Laplacian smoothing of interior Steiner vertices + Lawson Delaunay flips
+        // to eliminate skinny boundary-adjacent triangles while keeping all boundary/hole/seam
+        // vertices and constrained edges strictly intact.
+        let n_p = points.len();
+        for _iter in 0..6 {
+            let mut inc: Vec<Vec<usize>> = vec![Vec::new(); n_p];
+            let n_t = out_tris.len() / 3;
+            for t in 0..n_t {
+                inc[out_tris[t * 3]].push(t);
+                inc[out_tris[t * 3 + 1]].push(t);
+                inc[out_tris[t * 3 + 2]].push(t);
+            }
+            for v in n_fixed..n_p {
+                if inc[v].is_empty() { continue; }
+                let mut sx = 0.0;
+                let mut sy = 0.0;
+                let mut cnt = 0.0;
+                for &t in &inc[v] {
+                    for k in 0..3 {
+                        let u = out_tris[t * 3 + k];
+                        if u != v {
+                            sx += points[u].x;
+                            sy += points[u].y;
+                            cnt += 1.0;
+                        }
+                    }
+                }
+                if cnt < 2.0 { continue; }
+                let old = points[v];
+                let cand = Vec2::new(old.x + 0.6 * (sx / cnt - old.x), old.y + 0.6 * (sy / cnt - old.y));
+                let mut ok = true;
+                for &t in &inc[v] {
+                    let a = if out_tris[t * 3] == v { cand } else { points[out_tris[t * 3]] };
+                    let b = if out_tris[t * 3 + 1] == v { cand } else { points[out_tris[t * 3 + 1]] };
+                    let c = if out_tris[t * 3 + 2] == v { cand } else { points[out_tris[t * 3 + 2]] };
+                    if orient2d(a, b, c) <= area_eps {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    points[v] = cand;
+                }
+            }
+            // Lawson Delaunay edge flips on unconstrained interior edges
+            for _flip_pass in 0..4 {
+                let mut edge_adj: BTreeMap<u64, Vec<(usize, usize, usize, usize)>> = BTreeMap::new();
+                for t in 0..n_t {
+                    let (a, b, c) = (out_tris[t * 3], out_tris[t * 3 + 1], out_tris[t * 3 + 2]);
+                    for (u, v, opp) in [(a, b, c), (b, c, a), (c, a, b)] {
+                        let k = edge_key(u, v);
+                        if !constrained_set.contains(&k) {
+                            edge_adj.entry(k).or_default().push((t, u, v, opp));
+                        }
+                    }
+                }
+                let mut touched = vec![false; n_t];
+                let mut flipped = false;
+                for list in edge_adj.values() {
+                    if list.len() != 2 { continue; }
+                    let (t1, u1, v1, o1) = list[0];
+                    let (t2, _, _, o2) = list[1];
+                    if touched[t1] || touched[t2] || o1 == o2 { continue; }
+                    // Check convex quad (o1, u1, o2, v1) and circumcircle test
+                    if orient2d(points[o1], points[o2], points[u1]) * orient2d(points[o1], points[o2], points[v1]) >= -area_eps {
+                        continue;
+                    }
+                    let tri_cur = make_tri(u1, v1, o1, &points);
+                    let dx = points[o2].x - tri_cur.cx;
+                    let dy = points[o2].y - tri_cur.cy;
+                    if dx * dx + dy * dy < tri_cur.r_sq * (1.0 - 1e-6) {
+                        let (mut a1, mut b1, c1) = (o1, o2, u1);
+                        if orient2d(points[a1], points[b1], points[c1]) < 0.0 { std::mem::swap(&mut a1, &mut b1); }
+                        let (mut a2, mut b2, c2) = (o1, o2, v1);
+                        if orient2d(points[a2], points[b2], points[c2]) < 0.0 { std::mem::swap(&mut a2, &mut b2); }
+                        if orient2d(points[a1], points[b1], points[c1]) > area_eps
+                            && orient2d(points[a2], points[b2], points[c2]) > area_eps
+                        {
+                            out_tris[t1 * 3] = a1; out_tris[t1 * 3 + 1] = b1; out_tris[t1 * 3 + 2] = c1;
+                            out_tris[t2 * 3] = a2; out_tris[t2 * 3 + 1] = b2; out_tris[t2 * 3 + 2] = c2;
+                            touched[t1] = true; touched[t2] = true;
+                            flipped = true;
+                        }
+                    }
+                }
+                if !flipped { break; }
+            }
         }
     }
 

@@ -1,10 +1,15 @@
 use eframe::egui::{self, Rect};
 
 use crate::model::geometry::*;
+use crate::model::patch::{
+    compute_seam_bridge_preview, find_patch_for_host_outline, find_seam_bridge_partner,
+    is_derived_patch_stitch_line,
+};
 use crate::model::types::*;
 use crate::ui::editor2d::actions::{
-    commit_pending_seam, delete_handle, delete_selected_pieces, duplicate_piece,
-    finish_internal_line, toggle_side_allowance, toggle_vertex_anchor,
+    commit_pending_seam, compute_active_patch_preview, delete_handle, delete_selected_pieces,
+    duplicate_piece, finish_internal_line, place_reinforcement_patch, toggle_side_allowance,
+    toggle_vertex_anchor,
 };
 use crate::ui::editor2d::canvas::{screen_to_world, world_to_screen};
 use crate::ui::editor2d::hit_test::{
@@ -22,6 +27,7 @@ use crate::ui::status::StatusMsg;
 pub fn update_cursor(
     ui: &egui::Ui,
     response: &egui::Response,
+    project: &InflatableProject,
     state: &PatternEditorState,
     hits: &FrameHits,
 ) {
@@ -64,6 +70,20 @@ pub fn update_cursor(
         | EditorTool::MountWeight => egui::CursorIcon::Crosshair,
         EditorTool::Sew => {
             if hits.edge.is_some() {
+                egui::CursorIcon::PointingHand
+            } else {
+                egui::CursorIcon::Crosshair
+            }
+        }
+        EditorTool::ReinforcementPatch => {
+            let on_linked_pt = matches!(
+                &hits.handle,
+                Some(HoveredHandle::InternalPoint { piece_id, line_id, .. })
+                    if find_patch_for_host_outline(project, piece_id, line_id).is_some()
+            );
+            if on_linked_pt {
+                egui::CursorIcon::Grab
+            } else if hits.edge.is_some() {
                 egui::CursorIcon::PointingHand
             } else {
                 egui::CursorIcon::Crosshair
@@ -219,6 +239,9 @@ pub fn handle_pointer_interactions(
             {
                 let local = Vec2::new(world.x - piece.offset_x, world.y - piece.offset_y);
                 'iline_seg: for iline in &piece.internal_lines {
+                    if is_derived_patch_stitch_line(project, &piece.id, &iline.id) {
+                        continue;
+                    }
                     for iseg in get_internal_line_segments(iline) {
                         for seg in iseg.points.windows(2) {
                             let (a, b) = (seg[0], seg[1]);
@@ -311,6 +334,71 @@ pub fn handle_pointer_interactions(
                 } else {
                     state.drag = Some(DragAction::Pan);
                     state.pre_drag_project = None;
+                }
+            }
+        } else if state.tool == EditorTool::ReinforcementPatch {
+            // Allow dragging existing linked patch outline corners or bodies directly in the Patch tool!
+            let mut started = false;
+            if let Some(HoveredHandle::InternalPoint {
+                piece_id,
+                line_id,
+                pt_idx,
+                ..
+            }) = find_select_handle(project, selection, rect, state.pan, state.zoom, pp, false, false)
+                && find_patch_for_host_outline(project, &piece_id, &line_id).is_some()
+                && let Some(piece) = project.pieces.iter().find(|p| p.id == piece_id).cloned()
+            {
+                selection.select_single(Some(piece_id.clone()));
+                state.pre_drag_project = Some(project.clone());
+                state.drag = Some(DragAction::MoveInternalPoint {
+                    piece_id,
+                    line_id,
+                    pt_idx,
+                    orig_piece: piece,
+                });
+                started = true;
+            }
+            if !started {
+                'patch_body: for piece in project.pieces.iter().rev() {
+                    let local = Vec2::new(world.x - piece.offset_x, world.y - piece.offset_y);
+                    for iline in &piece.internal_lines {
+                        if find_patch_for_host_outline(project, &piece.id, &iline.id).is_none() {
+                            continue;
+                        }
+                        for iseg in get_internal_line_segments(iline) {
+                            for seg in iseg.points.windows(2) {
+                                let (a, b) = (seg[0], seg[1]);
+                                let dx = b.x - a.x;
+                                let dy = b.y - a.y;
+                                let l2 = dx * dx + dy * dy;
+                                let t = if l2 > 1e-12 {
+                                    (((local.x - a.x) * dx + (local.y - a.y) * dy) / l2)
+                                        .clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                let proj = Vec2::new(a.x + dx * t, a.y + dy * t);
+                                let sp = world_to_screen(
+                                    rect,
+                                    state.pan,
+                                    state.zoom,
+                                    piece.offset_x + proj.x,
+                                    piece.offset_y + proj.y,
+                                );
+                                if sp.distance(pp) < 9.0 {
+                                    selection.select_single(Some(piece.id.clone()));
+                                    state.pre_drag_project = Some(project.clone());
+                                    state.drag = Some(DragAction::MoveInternalLine {
+                                        piece_id: piece.id.clone(),
+                                        line_id: iline.id.clone(),
+                                        start_world: world,
+                                        orig_piece: piece.clone(),
+                                    });
+                                    break 'patch_body;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -561,8 +649,14 @@ pub fn handle_pointer_interactions(
                     }
                     *project = propagate_seam_lengths(project, piece_id);
                     let tag_s = tag.map(|t| format!(" · {}", t.label())).unwrap_or_default();
+                    let sync_s = if find_patch_for_host_outline(project, piece_id, line_id).is_some()
+                    {
+                        " · Patch Synced"
+                    } else {
+                        ""
+                    };
                     state.live_resize_label = Some(format!(
-                        "Line Pt ({:.1}, {:.1}) cm · L={len_cm:.1} cm{tag_s}",
+                        "Line Pt ({:.1}, {:.1}) cm · L={len_cm:.1} cm{tag_s}{sync_s}",
                         snapped.x, snapped.y
                     ));
                     out.project_changed = true;
@@ -621,8 +715,14 @@ pub fn handle_pointer_interactions(
                         *p = updated;
                     }
                     *project = propagate_symmetry(project, piece_id);
+                    let sync_s = if find_patch_for_host_outline(project, piece_id, line_id).is_some()
+                    {
+                        " · Patch Synced"
+                    } else {
+                        ""
+                    };
                     state.live_resize_label =
-                        Some(format!("Move Line ({dx:+.1}, {dy:+.1}) cm{tag_s}"));
+                        Some(format!("Move Line ({dx:+.1}, {dy:+.1}) cm{tag_s}{sync_s}"));
                     out.project_changed = true;
                 }
             }
@@ -935,6 +1035,33 @@ pub fn handle_pointer_interactions(
                     )));
                 } else {
                     out.set_status(StatusMsg::info("Click inside a pattern piece to mount a weight."));
+                }
+            }
+            EditorTool::ReinforcementPatch => {
+                if let Some(HoveredHandle::InternalPoint {
+                    piece_id, line_id, ..
+                }) = &hits.handle
+                    && let Some(patch_pid) = find_patch_for_host_outline(project, piece_id, line_id)
+                {
+                    selection.select_single(Some(patch_pid));
+                    out.set_status(StatusMsg::info(
+                        "Selected linked patch — drag any green outline corner to reshape, or use Split (2) / Curve (3).",
+                    ));
+                } else if let Some((preview, _)) = compute_active_patch_preview(
+                    project,
+                    &cache.boundary_sides,
+                    state,
+                    hits,
+                    rect,
+                    pp,
+                    shift_down,
+                    active_guides,
+                ) {
+                    place_reinforcement_patch(project, selection, state, &preview, edit_ctx, out);
+                } else {
+                    out.set_status(StatusMsg::info(
+                        "Click a sewn seam edge to bridge across both pieces, or inside any piece to place a reinforcement patch.",
+                    ));
                 }
             }
         }
@@ -1398,6 +1525,85 @@ fn render_context_menu(
                     ));
                     ui.close();
                 }
+                if find_seam_bridge_partner(project, piece_id, *side_index).is_some()
+                    && ui.button("Bridge Seam with Reinforcement Patch").clicked()
+                {
+                    if let Some(prev) = compute_seam_bridge_preview(
+                        project,
+                        piece_id,
+                        *side_index,
+                        *frac,
+                        &state.patch_spec,
+                    ) {
+                        place_reinforcement_patch(project, selection, state, &prev, edit_ctx, out);
+                    }
+                    ui.close();
+                }
+                // Quick seam construction toggle if this edge belongs to an existing seam
+                if let Some(seam_idx) = project.seams.iter().position(|s| {
+                    s.members.iter().any(|m| {
+                        m.piece_id == *piece_id
+                            && m.kind == SeamMemberKind::Boundary
+                            && m.side_index == Some(*side_index)
+                    })
+                }) {
+                    let sname = project.seams[seam_idx].name.clone();
+                    let cur_c = project.seams[seam_idx].construction;
+                    let join_check =
+                        crate::model::fabrication::check_seam_joinability(project, seam_idx);
+                    ui.separator();
+                    ui.menu_button(format!("Seam Construction ({sname})"), |ui| {
+                        for (opt, label) in [
+                            (SeamConstruction::Auto, "Auto (Reversed on tube self-seams)"),
+                            (
+                                SeamConstruction::TopStitched,
+                                "Top-Stitched / Flat-Felled [TS]",
+                            ),
+                            (
+                                SeamConstruction::Reversed,
+                                "Reversed / Inside-Out — No Top-Stitch [REV]",
+                            ),
+                        ] {
+                            if ui.selectable_label(cur_c == opt, label).clicked() {
+                                edit_ctx.begin_edit(project);
+                                project.seams[seam_idx].construction = opt;
+                                out.project_changed = true;
+                                out.commit_history = true;
+                                out.rebuild_mesh = true;
+                                out.set_status(StatusMsg::info(format!(
+                                    "Set '{sname}' to {}.",
+                                    opt.short_label()
+                                )));
+                                ui.close();
+                            }
+                        }
+                        let can_join = join_check.is_ok();
+                        let join_btn = ui.add_enabled(
+                            can_join,
+                            egui::Button::selectable(
+                                cur_c == SeamConstruction::JoinedFold,
+                                "Joined / Continuous Fold (Merge on Print) [FOLD]",
+                            ),
+                        );
+                        let join_btn = match &join_check {
+                            Ok(_) => join_btn.on_hover_text(
+                                "Merge these two pieces into one continuous cut pattern on SVG/DXF export and treat as continuous cloth in simulation.",
+                            ),
+                            Err(why) => join_btn.on_disabled_hover_text(why),
+                        };
+                        if join_btn.clicked() {
+                            edit_ctx.begin_edit(project);
+                            project.seams[seam_idx].construction = SeamConstruction::JoinedFold;
+                            out.project_changed = true;
+                            out.commit_history = true;
+                            out.rebuild_mesh = true;
+                            out.set_status(StatusMsg::info(format!(
+                                "Marked '{sname}' as Joined / Continuous Fold for print & strength."
+                            )));
+                            ui.close();
+                        }
+                    });
+                }
             }
             EdgeHit::Internal {
                 piece_id,
@@ -1462,6 +1668,23 @@ fn render_context_menu(
             ui.separator();
         }
         any_item = true;
+        if let Some(menu_pos) = state.context_menu_pos
+            && let Some(piece) = project.pieces.iter().find(|p| &p.id == pid).cloned()
+            && !(piece.chamber_in.is_none() && piece.chamber_out.is_none())
+            && ui.button("Place Reinforcement Patch Here").clicked()
+        {
+            let w = screen_to_world(rect, state.pan, state.zoom, menu_pos);
+            let local = Vec2::new(w.x - piece.offset_x, w.y - piece.offset_y);
+            if let Some(prev) = crate::model::patch::compute_interior_patch_preview(
+                project,
+                pid,
+                local,
+                &state.patch_spec,
+            ) {
+                place_reinforcement_patch(project, selection, state, &prev, edit_ctx, out);
+            }
+            ui.close();
+        }
         if ui.button("Duplicate Piece").clicked() {
             duplicate_piece(project, selection, pid, false, edit_ctx, out);
             ui.close();

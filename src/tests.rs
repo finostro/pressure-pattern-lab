@@ -678,6 +678,7 @@ fn ui_cad_helpers_and_chamber_overlap_measurement() {
             },
         ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
 });
     let cleaned = remove_internal_sew_line(&proj, "p1", &lid);
     assert!(cleaned.pieces[0].internal_lines.is_empty());
@@ -831,6 +832,7 @@ fn internal_seams_splits_curves_and_closed_polygons() {
         lock_length: false,
         color: "#2563EB".into(),
         fold_hint: SeamFoldHint::default(),
+        construction: SeamConstruction::Auto,
     }];
 
     // Split open line at midpoint -> 2 segments (15 cm each); seam on side 1 shifts to side 2 if we split seg 0
@@ -905,6 +907,7 @@ fn internal_seams_splits_curves_and_closed_polygons() {
         lock_length: false,
         color: "#0D9488".into(),
         fold_hint: SeamFoldHint::default(),
+        construction: SeamConstruction::Auto,
     }];
 
     // Build 3D mesh: verify stitches are generated AND interior triangles get chamber_out = 2!
@@ -1050,6 +1053,7 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_top".into(),
@@ -1073,6 +1077,7 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_bot".into(),
@@ -1096,6 +1101,7 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -1539,6 +1545,7 @@ fn verify_pouch_motor_niiyama_geometry() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s1".into(),
@@ -1562,6 +1569,7 @@ fn verify_pouch_motor_niiyama_geometry() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s2".into(),
@@ -1585,6 +1593,7 @@ fn verify_pouch_motor_niiyama_geometry() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s3".into(),
@@ -1608,6 +1617,7 @@ fn verify_pouch_motor_niiyama_geometry() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
     let mut mat = fabric_presets()[2].clone();
@@ -1905,6 +1915,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_lc".into(),
@@ -1928,6 +1939,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_top".into(),
@@ -1951,6 +1963,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_bot".into(),
@@ -1974,6 +1987,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_mid".into(),
@@ -2004,6 +2018,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -2258,6 +2273,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_bot".into(),
@@ -2281,6 +2297,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_top".into(),
@@ -2304,6 +2321,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         // Sew Patch C2 (sides 0=B, 1=R, 2=T, 3=L) onto the 4 internal lines of Tube
         Seam {
@@ -2328,6 +2346,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_pr".into(),
@@ -2351,6 +2370,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_pb".into(),
@@ -2374,6 +2394,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_pl".into(),
@@ -2397,6 +2418,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -2588,6 +2610,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     let mut tube = PatternPiece {
@@ -2713,6 +2736,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     let il_r = add_internal_sew_line(
@@ -2759,6 +2783,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: false,
             members: vec![b_mem("piece_332", 10, false), b_mem("piece_332", 11, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_373".into(),
@@ -2767,6 +2792,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: true,
             members: vec![b_mem("piece_332", 2, false), b_mem("piece_185", 0, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_374".into(),
@@ -2775,6 +2801,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: true,
             members: vec![b_mem("piece_332", 0, false), b_mem("piece_156", 0, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_375".into(),
@@ -2783,6 +2810,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: false,
             members: vec![b_mem("piece_332", 1, false), b_mem("piece_332", 3, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_378".into(),
@@ -2791,6 +2819,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: false,
             members: vec![b_mem("piece_332", 7, false), b_mem("piece_332", 6, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_381".into(),
@@ -2799,6 +2828,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: false,
             members: vec![b_mem("piece_332", 8, false), b_mem("piece_332", 9, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_382".into(),
@@ -2807,6 +2837,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             lock_length: false,
             members: vec![b_mem("piece_332", 5, false), b_mem("piece_332", 4, true)],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_391".into(),
@@ -2818,6 +2849,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 b_mem("piece_327", 2, false),
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_392".into(),
@@ -2829,6 +2861,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 b_mem("piece_327", 1, false),
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_393".into(),
@@ -2840,6 +2873,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 b_mem("piece_327", 0, true),
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "s_394".into(),
@@ -2851,6 +2885,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
                 i_mem("piece_332", &il_l, true),
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -4313,6 +4348,7 @@ fn verify_2d_seam_allowance_geometry_and_plotter_export() {
             },
         ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
 });
     set_piece_allowance_sewn_edges_only(&mut proj, 0);
     let cut_sewn = compute_piece_cut_outline(&proj.pieces[0], &proj);
@@ -4620,6 +4656,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: false,
             color: "#D9532F".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_cap_l".into(),
@@ -4631,6 +4668,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#2563EB".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_cap_r".into(),
@@ -4642,6 +4680,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#0D9488".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         let ideal_l = std::f64::consts::PI * r * r * len / 1000.0;
         out.push(("2_horizontal_self_close", p, ideal_l));
@@ -4674,6 +4713,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: false,
             color: "#D9532F".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         // Back right (1) <-> Front left (3)
         p.seams.push(Seam {
@@ -4686,6 +4726,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: false,
             color: "#EA580C".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         // Bottom cap halves
         p.seams.push(Seam {
@@ -4698,6 +4739,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#2563EB".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_bot_b".into(),
@@ -4709,6 +4751,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#3B82F6".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         // Top cap halves
         p.seams.push(Seam {
@@ -4721,6 +4764,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#0D9488".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_top_b".into(),
@@ -4732,6 +4776,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#14B8A6".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         let ideal_l = std::f64::consts::PI * r * r * height / 1000.0;
         out.push(("3_two_panel_split_tube", p, ideal_l));
@@ -4768,6 +4813,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 lock_length: false,
                 color: "#D9532F".into(),
                 fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
             });
             p.seams.push(Seam {
                 id: format!("sb_{i}"),
@@ -4779,6 +4825,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 lock_length: false,
                 color: "#2563EB".into(),
                 fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
             });
             p.seams.push(Seam {
                 id: format!("st_{i}"),
@@ -4790,6 +4837,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 lock_length: false,
                 color: "#0D9488".into(),
                 fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
             });
         }
         let r_eq = (4.0 * w) / (2.0 * std::f64::consts::PI);
@@ -4818,6 +4866,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 lock_length: false,
                 color: "#D9532F".into(),
                             fold_hint: SeamFoldHint::Auto,
+                            construction: SeamConstruction::Auto,
 });
         }
         // Join seg1 top (side 2) <-> seg2 bottom (side 0)
@@ -4831,6 +4880,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: false,
             color: "#9333EA".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_bot".into(),
@@ -4842,6 +4892,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#2563EB".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_top".into(),
@@ -4853,6 +4904,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#0D9488".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         let ideal_l = std::f64::consts::PI * r * r * (2.0 * seg_h) / 1000.0;
         out.push(("5_two_segment_inline", p, ideal_l));
@@ -4881,6 +4933,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: false,
             color: "#D9532F".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_bot".into(),
@@ -4892,6 +4945,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#2563EB".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_top".into(),
@@ -4903,6 +4957,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#0D9488".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         let ideal_l = std::f64::consts::PI * r * r * 46.0 / 1000.0;
         out.push(("6_miter_silnylon_45kpa", p, ideal_l));
@@ -4927,6 +4982,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: false,
             color: "#D9532F".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_bot".into(),
@@ -4938,6 +4994,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#2563EB".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         p.seams.push(Seam {
             id: "s_top".into(),
@@ -4949,6 +5006,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             lock_length: true,
             color: "#0D9488".into(),
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 });
         let ideal_l = std::f64::consts::PI * r * r * h / 1000.0;
         out.push(("7_mid_sim_shock", p, ideal_l));
@@ -5153,6 +5211,7 @@ fn verify_seam_fold_hint_3d_initialization_angles() {
                 lock_length: false,
                 color: "#D9532F".into(),
                 fold_hint: hint,
+                construction: SeamConstruction::Auto,
             }],
             weights: Vec::new(),
             sim_settings: SimSettings::default(),
@@ -6299,6 +6358,7 @@ fn verify_lifting_arm_plotting_exports() {
                 points: vec![Vec2::new(0.0, collar_len), Vec2::new(collar_w, collar_len)],
                 closed: false,
                 point_anchors: Vec::new(),
+                is_fold_line: false,
             });
         }
 
@@ -6335,6 +6395,7 @@ fn verify_lifting_arm_plotting_exports() {
                     points: vec![Vec2::new(-z_h, 0.0), Vec2::new(z_h, 0.0)],
                     closed: false,
                     point_anchors: Vec::new(),
+                    is_fold_line: false,
                 }],
                 chamber_in: Some(2),
                 chamber_out: Some(1),
@@ -6348,6 +6409,7 @@ fn verify_lifting_arm_plotting_exports() {
                 seam_allowance_cm: None,
                 side_seam_allowance_cm: std::collections::BTreeMap::new(),
                 material_override: None,
+        patch_link: None,
             });
         }
 
@@ -6458,6 +6520,7 @@ fn verify_lifting_arm_plotting_exports() {
                 seam_allowance_cm: Some(0.8),
                 side_seam_allowance_cm: std::collections::BTreeMap::new(),
                 material_override: None,
+        patch_link: None,
             }
         };
 
@@ -6502,6 +6565,7 @@ fn verify_lifting_arm_plotting_exports() {
                 seam_allowance_cm: Some(0.0),
                 side_seam_allowance_cm: side_sa,
                 material_override: None,
+        patch_link: None,
             }
         };
 
@@ -6533,6 +6597,7 @@ fn verify_lifting_arm_plotting_exports() {
             color: "#D97706".into(),
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
             members: vec![
                 SeamMember { piece_id: "arm_prox_tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(c1_hole_side_idx), internal_line_id: None, reverse: false },
                 SeamMember { piece_id: "arm_c1_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
@@ -6544,6 +6609,7 @@ fn verify_lifting_arm_plotting_exports() {
             color: "#B45309".into(),
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
             members: vec![
                 SeamMember { piece_id: "arm_c1_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
                 SeamMember { piece_id: "arm_c1_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
@@ -6555,6 +6621,7 @@ fn verify_lifting_arm_plotting_exports() {
             color: "#9333EA".into(),
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
             members: vec![
                 SeamMember { piece_id: "arm_bottom_lens".into(), kind: SeamMemberKind::Boundary, side_index: Some(c2_hole_side_idx), internal_line_id: None, reverse: false },
                 SeamMember { piece_id: "arm_c2_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
@@ -6566,6 +6633,7 @@ fn verify_lifting_arm_plotting_exports() {
             color: "#6D28D9".into(),
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
             members: vec![
                 SeamMember { piece_id: "arm_c2_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
                 SeamMember { piece_id: "arm_c2_port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
@@ -6883,12 +6951,14 @@ fn verify_angled_port_seam_stress() {
             seam_allowance_cm: None,
             side_seam_allowance_cm: std::collections::BTreeMap::new(),
             material_override: None,
+        patch_link: None,
         };
         let port_cap = create_circle_piece(Some("port_cap"), "Port Plug", port_r, 12, c_tube + 16.0, 25.0, Some(1), None);
 
         let seams = vec![
             Seam {
                 id: "s_tube_long".into(), name: "Tube Long".into(), color: "#2563EB".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
                 members: vec![
                     SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
                     SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
@@ -6896,6 +6966,7 @@ fn verify_angled_port_seam_stress() {
             },
             Seam {
                 id: "s_cap_l".into(), name: "Cap L".into(), color: "#2563EB".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
                 members: vec![
                     SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: false },
                     SeamMember { piece_id: "cap_l".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
@@ -6903,6 +6974,7 @@ fn verify_angled_port_seam_stress() {
             },
             Seam {
                 id: "s_cap_r".into(), name: "Cap R".into(), color: "#2563EB".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
                 members: vec![
                     SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
                     SeamMember { piece_id: "cap_r".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
@@ -6910,6 +6982,7 @@ fn verify_angled_port_seam_stress() {
             },
             Seam {
                 id: "s_sleeve_long".into(), name: "Sleeve Long".into(), color: "#EA580C".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
                 members: vec![
                     SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(1), internal_line_id: None, reverse: false },
                     SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(3), internal_line_id: None, reverse: true },
@@ -6917,6 +6990,7 @@ fn verify_angled_port_seam_stress() {
             },
             Seam {
                 id: "s_port_cap".into(), name: "Port Plug".into(), color: "#EA580C".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
                 members: vec![
                     SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(2), internal_line_id: None, reverse: false },
                     SeamMember { piece_id: "port_cap".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
@@ -6924,6 +6998,7 @@ fn verify_angled_port_seam_stress() {
             },
             Seam {
                 id: "s_port_ring".into(), name: "Port Ring".into(), color: "#DB2777".into(), lock_length: true, fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
                 members: vec![
                     SeamMember { piece_id: "tube".into(), kind: SeamMemberKind::Boundary, side_index: Some(4), internal_line_id: None, reverse: false },
                     SeamMember { piece_id: "port_sleeve".into(), kind: SeamMemberKind::Boundary, side_index: Some(0), internal_line_id: None, reverse: true },
@@ -7253,6 +7328,7 @@ mod ui_improvement_tests {
                 lock_length: false,
                 color: "#38bdf8".into(),
                 fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
             },
             Seam {
                 id: "s_missing".into(),
@@ -7276,6 +7352,7 @@ mod ui_improvement_tests {
                 lock_length: false,
                 color: "#38bdf8".into(),
                 fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
             },
             Seam {
                 id: "s_mismatch".into(),
@@ -7299,6 +7376,7 @@ mod ui_improvement_tests {
                 lock_length: false,
                 color: "#38bdf8".into(),
                 fold_hint: SeamFoldHint::Auto,
+                construction: SeamConstruction::Auto,
             },
         ];
 
@@ -7319,6 +7397,20 @@ mod ui_improvement_tests {
             summary.status_text(),
             "Deleted 'SameChamber' (3 seams, 1 weight removed) — Ctrl+Z to undo"
         );
+    }
+
+    #[test]
+    fn heat_rgb_reserves_rip_color_at_break() {
+        use crate::ui::colormap::{RIP_RGB, heat_rgb};
+        for cmap in ColormapKind::ALL {
+            assert_eq!(heat_rgb(1.0, cmap), RIP_RGB);
+            assert_eq!(heat_rgb(3.0, cmap), RIP_RGB);
+            for k in 0..=100 {
+                let c = heat_rgb(k as f32 * 0.0099, cmap);
+                let d: f32 = (0..3).map(|i| (c[i] - RIP_RGB[i]).abs()).sum();
+                assert!(d > 0.5, "{cmap:?} colormap too close to RIP color at t={}", k as f32 * 0.0099);
+            }
+        }
     }
 
     #[test]
@@ -7494,6 +7586,7 @@ fn verify_cross_seam_bending_star_tjunction_and_small_fixes() {
         color: "#FF0000".into(),
         lock_length: false,
         fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
         members: vec![
             SeamMember {
                 piece_id: "pa".into(),
@@ -8549,19 +8642,21 @@ fn verify_contact_thickness_substep_friction_and_air_buoyancy_cpu_and_gpu() {
     let dx_mu0 = slide_distance(0.0, 2);
     let dx_mu5_it2 = slide_distance(0.6, 2);
     let dx_mu5_it6 = slide_distance(0.6, 6);
+    let dx_kin_it2 = slide_distance(0.15, 2);
+    let dx_kin_it6 = slide_distance(0.15, 6);
     println!(
-        "[Item 12 floor+plate friction] slide dx: mu=0 -> {:.4}m | mu=0.6 it=2 -> {:.4}m | mu=0.6 it=6 -> {:.4}m",
-        dx_mu0, dx_mu5_it2, dx_mu5_it6
+        "[Item 12 floor+plate friction] slide dx: mu=0 -> {:.4}m | mu=0.15 it=2/6 -> {:.4}/{:.4}m | mu=0.6 it=2/6 -> {:.4}/{:.4}m",
+        dx_mu0, dx_kin_it2, dx_kin_it6, dx_mu5_it2, dx_mu5_it6
     );
     assert!(
         dx_mu0 > dx_mu5_it2 * 1.4,
         "floor+plate Coulomb friction must strongly decelerate sliding pillow (mu=0: {dx_mu0:.4}m vs mu=0.6: {dx_mu5_it2:.4}m)"
     );
-    let iter_diff = (dx_mu5_it2 - dx_mu5_it6).abs() / dx_mu5_it2.max(1e-6);
+    let kin_diff = (dx_kin_it2 - dx_kin_it6).abs() / dx_kin_it2.max(1e-6);
     assert!(
-        iter_diff < 0.25 && (dx_mu5_it2 - dx_mu5_it6).abs() < 0.01,
-        "once-per-substep Coulomb friction must not compound with XPBD iteration count (it=2: {dx_mu5_it2:.4}m vs it=6: {dx_mu5_it6:.4}m, diff={:.1}%)",
-        iter_diff * 100.0
+        kin_diff < 0.25 && (dx_mu5_it2 - dx_mu5_it6).abs() < 0.01,
+        "once-per-substep Coulomb friction must not compound with XPBD iteration count (mu=0.15 it=2: {dx_kin_it2:.4}m vs it=6: {dx_kin_it6:.4}m, diff={:.1}%; mu=0.6 it=2: {dx_mu5_it2:.4}m vs it=6: {dx_mu5_it6:.4}m)",
+        kin_diff * 100.0
     );
 
     // 3. Hydrostatic internal air weight & Archimedes buoyancy under gravity (CPU + GPU)
@@ -8672,4 +8767,226 @@ fn verify_contact_thickness_substep_friction_and_air_buoyancy_cpu_and_gpu() {
             "GPU compressed air (20 kPa) must fall farther under gravity than 1 kPa air ({mean_y_heavy:.5} vs {mean_y_light:.5} m)"
         );
     }
+}
+
+#[test]
+fn verify_fabrication_auto_join_and_merge_50cm_model_b() {
+    use crate::model::fabrication::{
+        auto_detect_joinable_seams, build_fabrication_project, check_seam_joinability,
+        resolve_seam_construction,
+    };
+    use crate::model::geometry::{compute_piece_cut_outline, get_cut_outline_bounds};
+    use crate::model::plotter::{export_project_to_dxf, export_project_to_svg};
+    use crate::model::storage::parse_project_json;
+    use crate::model::validation::{IssueSeverity, validate_project};
+
+    let raw = std::fs::read_to_string("samples/lifting_arm_50cm_modelB_10deg.json")
+        .expect("read 50cm modelB sample");
+    let mut proj = parse_project_json(&raw).expect("parse 50cm modelB sample");
+    assert_eq!(proj.pieces.len(), 8);
+    assert_eq!(proj.seams.len(), 10);
+
+    // 1. Auto construction resolves cylinder self-seams to Reversed (No Top-Stitch)
+    //    and open multi-piece seams to TopStitched.
+    for s in &proj.seams {
+        let resolved = resolve_seam_construction(&proj, s);
+        if matches!(s.id.as_str(), "s_collar_long" | "s_prox_long" | "s_dist_long") {
+            assert_eq!(
+                resolved,
+                SeamConstruction::Reversed,
+                "Cylinder self-seam '{}' should auto-resolve to Reversed",
+                s.name
+            );
+        } else {
+            assert_eq!(
+                resolved,
+                SeamConstruction::TopStitched,
+                "Open multi-piece seam '{}' should auto-resolve to TopStitched",
+                s.name
+            );
+        }
+    }
+
+    // 2. Auto-detect finds exactly the 2 flat-joinable seams (root collar->proximal tube & bellows pocket hinge)
+    //    and rejects curved 3D miter hinges, 3-way seams, caps, and self-seams.
+    let detected = auto_detect_joinable_seams(&proj);
+    assert_eq!(
+        detected,
+        vec!["s_collar_prox".to_string(), "s_pocket_hinge".to_string()],
+        "Expected exactly s_collar_prox and s_pocket_hinge to be flat-joinable, got {detected:?}"
+    );
+    let top_hinge_idx = proj.seams.iter().position(|s| s.id == "s_top_hinge").unwrap();
+    assert!(
+        check_seam_joinability(&proj, top_hinge_idx).is_err(),
+        "Curved 3D miter hinge must not be flat-joinable"
+    );
+
+    // 3. Mark detected seams JoinedFold and verify non-destructive fabrication build.
+    for sid in &detected {
+        let s = proj.seams.iter_mut().find(|s| s.id == *sid).unwrap();
+        s.construction = SeamConstruction::JoinedFold;
+    }
+    let fab = build_fabrication_project(&proj);
+    assert_eq!(fab.joined_count, 2);
+    assert!(fab.warnings.is_empty(), "Unexpected join warnings: {:?}", fab.warnings);
+    assert_eq!(fab.project.pieces.len(), 6, "8 pieces minus 2 joins = 6 cut pieces");
+    assert_eq!(
+        fab.project.seams.len(),
+        7,
+        "10 seams minus 2 joined seams minus 1 coalesced collar cylinder seam = 7 seams"
+    );
+
+    // Merged pieces must carry fold reference lines (`is_fold_line = true`).
+    let fold_line_count: usize = fab
+        .project
+        .pieces
+        .iter()
+        .flat_map(|p| p.internal_lines.iter())
+        .filter(|l| l.is_fold_line)
+        .count();
+    assert_eq!(fold_line_count, 2, "Expected 2 fold/join reference lines");
+
+    // Validation of merged fabrication project must have zero errors and no new warnings
+    // (the 3-way bellows seams intentionally have excess lens width for billowing, already present in base).
+    let base_warn_targets: Vec<_> = validate_project(&proj)
+        .into_iter()
+        .filter(|i| i.severity == IssueSeverity::Warn)
+        .map(|i| i.target)
+        .collect();
+    let issues = validate_project(&fab.project);
+    let new_issues: Vec<_> = issues
+        .iter()
+        .filter(|i| {
+            i.severity == IssueSeverity::Error
+                || (i.severity == IssueSeverity::Warn && !base_warn_targets.contains(&i.target))
+        })
+        .collect();
+    assert!(
+        new_issues.is_empty(),
+        "Merged fabrication project introduced unexpected validation issues: {new_issues:?}"
+    );
+
+    // Zero cut-outline AABB overlaps after joining.
+    let boxes: Vec<(String, f64, f64, f64, f64)> = fab
+        .project
+        .pieces
+        .iter()
+        .map(|p| {
+            let cut = compute_piece_cut_outline(p, &fab.project);
+            let cb = get_cut_outline_bounds(&cut);
+            (
+                p.id.clone(),
+                p.offset_x + cb.min_x,
+                p.offset_y + cb.min_y,
+                p.offset_x + cb.max_x,
+                p.offset_y + cb.max_y,
+            )
+        })
+        .collect();
+    for i in 0..boxes.len() {
+        for j in (i + 1)..boxes.len() {
+            let a = &boxes[i];
+            let b = &boxes[j];
+            let ox = a.1 < b.3 - 1e-4 && b.1 < a.3 - 1e-4;
+            let oy = a.2 < b.4 - 1e-4 && b.2 < a.4 - 1e-4;
+            assert!(
+                !(ox && oy),
+                "Cut outlines overlap after join between {} and {}",
+                a.0,
+                b.0
+            );
+        }
+    }
+
+    // 4. SVG & DXF export directly from the unjoined project automatically merges JoinedFold seams
+    //    and clearly distinguishes [TS] Top-Stitched, [REV] Reversed, and FOLD_LINES.
+    let svg = export_project_to_svg(&proj);
+    assert_eq!(svg.matches("id=\"cut_").count(), 6, "SVG must have 6 merged outer cut paths");
+    assert!(svg.contains("<g id=\"FOLD_LINES\""), "SVG must include FOLD_LINES layer");
+    assert!(svg.contains("id=\"fold_"), "SVG must emit fold reference path(s)");
+    assert!(svg.contains("[REV]"), "SVG must label Reversed (no top-stitch) seams");
+    assert!(svg.contains("[TS]"), "SVG must label Top-Stitched seams");
+    assert!(svg.contains("Seam Key:"), "SVG must include seam construction legend");
+
+    let dxf = export_project_to_dxf(&proj);
+    assert!(dxf.contains("FOLD_LINES"), "DXF must include FOLD_LINES layer");
+    assert!(dxf.contains("[REV]"), "DXF must tag Reversed seams");
+    assert!(dxf.contains("[TS]"), "DXF must tag Top-Stitched seams");
+}
+
+#[test]
+fn verify_seam_construction_affects_simulation_strength_and_leak() {
+    use crate::model::storage::parse_project_json;
+    use crate::sim::materials::MaterialTable;
+    use crate::sim::mesher::build_sim_mesh;
+    use crate::sim::solver::InflatableSolver;
+
+    let raw = std::fs::read_to_string("samples/tube.json").expect("read tube.json");
+    let mut base = parse_project_json(&raw).expect("parse tube.json");
+    base.material.seam_leak_mm2_per_m = Some(0.2);
+    base.material.seam_slip_n_per_cm = Some(30.0);
+    base.sim_settings.mesh_resolution_cm = 4.0;
+
+    // 1. All seams Reversed (base seam break strength)
+    let mut proj_rev = base.clone();
+    for s in &mut proj_rev.seams {
+        s.construction = SeamConstruction::Reversed;
+    }
+    // 2. All seams TopStitched (~1.25x stronger seam break)
+    let mut proj_ts = base.clone();
+    for s in &mut proj_ts.seams {
+        s.construction = SeamConstruction::TopStitched;
+    }
+    // 3. All seams JoinedFold (continuous cloth: zero seam rip, zero seam slip, zero seam leak)
+    let mut proj_fold = base.clone();
+    for s in &mut proj_fold.seams {
+        s.construction = SeamConstruction::JoinedFold;
+    }
+
+    let mesh_rev = build_sim_mesh(&proj_rev);
+    let mt_rev = MaterialTable::build(&proj_rev, &mesh_rev);
+    let leak_rev = mt_rev.chamber_leak_diam_m(&proj_rev, &mesh_rev, 1);
+    assert!(leak_rev > 0.0, "Sewn seams with seam_leak_mm2_per_m must produce positive leak");
+
+    let mesh_fold = build_sim_mesh(&proj_fold);
+    let mt_fold = MaterialTable::build(&proj_fold, &mesh_fold);
+    assert!(
+        mt_fold.stitch_break_n_per_cm.iter().all(|&b| b == 0.0),
+        "JoinedFold stitches must have stitch_break == 0.0"
+    );
+    assert!(
+        mt_fold.stitch_slip_gap.iter().all(|&g| g == 0.0),
+        "JoinedFold stitches must have zero seam slip"
+    );
+    assert_eq!(
+        mt_fold.chamber_leak_diam_m(&proj_fold, &mesh_fold, 1),
+        0.0,
+        "JoinedFold continuous cloth must have zero sewn-seam micro-leakage"
+    );
+
+    // Run CPU solver briefly on each and verify safety factor ordering:
+    // JoinedFold (99.9, no sewn seams) > TopStitched (~1.25x) > Reversed (1.0x)
+    let run_sf = |p: &InflatableProject| {
+        let mut s = InflatableSolver::new(p);
+        for _ in 0..45 {
+            s.step(1.0 / 60.0, 24, 2);
+        }
+        s.get_telemetry()
+    };
+    let tel_rev = run_sf(&proj_rev);
+    let tel_ts = run_sf(&proj_ts);
+    let tel_fold = run_sf(&proj_fold);
+
+    assert!(
+        tel_ts.seam_safety_factor > tel_rev.seam_safety_factor * 1.15,
+        "TopStitched seam SF ({:.2}x) must exceed Reversed seam SF ({:.2}x)",
+        tel_ts.seam_safety_factor,
+        tel_rev.seam_safety_factor
+    );
+    assert!(
+        tel_fold.seam_safety_factor >= 99.0 && tel_fold.max_seam_tension_n_per_cm == 0.0,
+        "JoinedFold must not report sewn-seam rip tension (got SF={:.2}x, tens={:.2})",
+        tel_fold.seam_safety_factor,
+        tel_fold.max_seam_tension_n_per_cm
+    );
 }

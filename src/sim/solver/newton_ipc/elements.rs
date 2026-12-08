@@ -6,7 +6,11 @@ use super::dense::{dot, norm, project_psd, sub};
 use crate::sim::materials::MatParams;
 use crate::sim::mesher::WovenTriData;
 
-pub const COMP_RATIO: f64 = 0.015;
+/// Small tension-field regularization ratio in compression (0.05% of tensile modulus).
+/// Real thin fabrics cannot sustain significant in-plane compression; a larger floor (e.g. 1.5%)
+/// generates artificial compressive forces strong enough to buckle compressed seams into
+/// mesh-scale sawtooth wrinkles on coarse meshes, while 0.0 leaves slack regions singular.
+pub const COMP_RATIO: f64 = 0.0005;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MemMat {

@@ -3,6 +3,10 @@ use std::f64::consts::PI;
 
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
 
+use crate::model::fabrication::{
+    auto_detect_joinable_seams, build_fabrication_project, check_seam_joinability,
+    effective_seam_break_n_per_cm, resolve_seam_construction,
+};
 use crate::model::geometry::*;
 use crate::model::presets::CHAMBER_COLORS;
 use crate::model::types::*;
@@ -2148,8 +2152,11 @@ fn render_pattern_tab(
             for piece in &project.pieces {
                 let is_sel = selection.is_selected(&piece.id);
                 let is_divider = piece.chamber_in.is_some() && piece.chamber_out.is_some();
+                let is_patch = piece.chamber_in.is_none() && piece.chamber_out.is_none();
                 let dot_col = if is_divider {
                     pal.divider_wall
+                } else if is_patch {
+                    pal.ok
                 } else {
                     project
                         .chambers
@@ -2168,6 +2175,8 @@ fn render_pattern_tab(
                     let mut lbl = piece.name.clone();
                     if is_divider {
                         lbl.push_str(" [Wall]");
+                    } else if is_patch {
+                        lbl.push_str(" [Patch]");
                     }
                     if ui.selectable_label(is_sel, lbl).clicked() {
                         if ui.input(|i| i.modifiers.shift) {
@@ -2293,6 +2302,106 @@ fn render_pattern_tab(
                     .small()
                     .color(pal.warn),
             );
+        } else if project.pieces[idx].chamber_in.is_none()
+            && project.pieces[idx].chamber_out.is_none()
+        {
+            ui.label(
+                RichText::new("Reinforcement patch / strap (unpressurized: Outside / Outside)")
+                    .small()
+                    .color(pal.ok),
+            );
+            if let Some(link) = project.pieces[idx].patch_link.clone() {
+                let (link_desc, cur_stitch) = match &link {
+                    PatchLink::Interior {
+                        host_piece_id,
+                        stitch,
+                        ..
+                    } => {
+                        let hn = project
+                            .pieces
+                            .iter()
+                            .find(|p| p.id == *host_piece_id)
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("host");
+                        (format!("Synced to sew outline on '{hn}'"), *stitch)
+                    }
+                    PatchLink::SeamBridge {
+                        piece_a_id,
+                        piece_b_id,
+                        stitch,
+                        ..
+                    } => {
+                        let na = project
+                            .pieces
+                            .iter()
+                            .find(|p| p.id == *piece_a_id)
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("Piece A");
+                        let nb = project
+                            .pieces
+                            .iter()
+                            .find(|p| p.id == *piece_b_id)
+                            .map(|p| p.name.as_str())
+                            .unwrap_or("Piece B");
+                        (format!("Synced across '{na}' ↔ '{nb}'"), *stitch)
+                    }
+                };
+                ui.label(RichText::new(link_desc).small().color(pal.text_muted));
+                ui.horizontal(|ui| {
+                    ui.label("Stitch:");
+                    let mut next_stitch = cur_stitch;
+                    egui::ComboBox::from_id_salt(format!("linked_patch_stitch_{pid}"))
+                        .selected_text(cur_stitch.label())
+                        .width(96.0)
+                        .show_ui(ui, |ui| {
+                            for st in [
+                                PatchStitchKind::BoxX,
+                                PatchStitchKind::Cross,
+                                PatchStitchKind::PerimeterOnly,
+                            ] {
+                                ui.selectable_value(&mut next_stitch, st, st.label());
+                            }
+                        });
+                    if next_stitch != cur_stitch {
+                        edit_ctx.begin_edit(project);
+                        crate::model::patch::set_linked_patch_stitch(project, &pid, next_stitch);
+                        out.project_changed = true;
+                        out.commit_history = true;
+                        out.rebuild_mesh = true;
+                    }
+                    if ui
+                        .small_button("Unlink")
+                        .on_hover_text("Detach automatic shape synchronization from host sew lines")
+                        .clicked()
+                    {
+                        edit_ctx.begin_edit(project);
+                        project.pieces[idx].patch_link = None;
+                        out.project_changed = true;
+                        out.commit_history = true;
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Tip: drag, split (2), or curve (3) the sew outline on the cloth — patch stays in sync.",
+                    )
+                    .small()
+                    .color(pal.text_weak),
+                );
+            }
+        } else if ui
+            .small_button("Set as Reinforcement Patch (Outside / Outside)")
+            .on_hover_text(
+                "Clear chamber assignments so this piece acts as an unpressurized structural reinforcement layer",
+            )
+            .clicked()
+        {
+            edit_ctx.begin_edit(project);
+            project.pieces[idx].chamber_in = None;
+            project.pieces[idx].chamber_out = None;
+            project.pieces[idx].init3d = None;
+            out.project_changed = true;
+            out.commit_history = true;
+            out.rebuild_mesh = true;
         }
 
         // Exact Numeric Dimensions & Match Perimeter/Edge (P2, P3)
@@ -3733,6 +3842,90 @@ fn render_pattern_tab(
         .id_salt("pat_sec_seams")
         .default_open(true)
         .show(ui, |ui| {
+            // Fabrication & stitch construction toolbar (Auto-Join + Materialize Joined Layout)
+            let joined_count = project
+                .seams
+                .iter()
+                .filter(|s| s.construction == SeamConstruction::JoinedFold)
+                .count();
+            let rev_count = project
+                .seams
+                .iter()
+                .filter(|s| resolve_seam_construction(project, s) == SeamConstruction::Reversed)
+                .count();
+            let ts_count = project
+                .seams
+                .iter()
+                .filter(|s| resolve_seam_construction(project, s) == SeamConstruction::TopStitched)
+                .count();
+
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button("Auto-Join Print Pieces")
+                    .on_hover_text(
+                        "Detect flat-joinable 2-way seams (e.g. root collar to tube, bellows hinge walls) and mark them Joined / Fold for stronger continuous cloth & merged 1:1 plot export.",
+                    )
+                    .clicked()
+                {
+                    let detected = auto_detect_joinable_seams(project);
+                    if detected.is_empty() {
+                        out.set_status(StatusMsg::info(
+                            "No additional flat-joinable seams detected.",
+                        ));
+                    } else {
+                        edit_ctx.begin_edit(project);
+                        let mut names = Vec::new();
+                        for sid in &detected {
+                            if let Some(s) = project.seams.iter_mut().find(|s| s.id == *sid) {
+                                s.construction = SeamConstruction::JoinedFold;
+                                names.push(s.name.clone());
+                            }
+                        }
+                        out.project_changed = true;
+                        out.commit_history = true;
+                        out.rebuild_mesh = true;
+                        out.set_status(StatusMsg::success(format!(
+                            "Marked {} seam(s) as Joined / Fold: {}",
+                            names.len(),
+                            names.join(", ")
+                        )));
+                    }
+                }
+                if ui
+                    .add_enabled(joined_count > 0, egui::Button::new("Materialize Joined Layout").small())
+                    .on_hover_text(
+                        "Preview/apply all Joined / Fold seams directly onto the 2D pattern canvas (Ctrl+Z restores the unjoined 3D simulation layout). SVG/DXF export applies joins automatically even without clicking this.",
+                    )
+                    .on_disabled_hover_text("Mark at least one seam as Joined / Fold (or click Auto-Join Print Pieces) first")
+                    .clicked()
+                {
+                    let fab = build_fabrication_project(project);
+                    if fab.joined_count > 0 {
+                        edit_ctx.begin_edit(project);
+                        *project = fab.project;
+                        state.expanded_seam_id = None;
+                        out.project_changed = true;
+                        out.commit_history = true;
+                        out.rebuild_mesh = true;
+                        out.set_status(StatusMsg::success(format!(
+                            "Merged {} joined seam(s) into {} pieces — Ctrl+Z to restore unjoined simulation layout.",
+                            fab.joined_count,
+                            project.pieces.len()
+                        )));
+                    } else if !fab.warnings.is_empty() {
+                        out.set_status(StatusMsg::warn(fab.warnings.join("; ")));
+                    }
+                }
+            });
+            ui.label(
+                RichText::new(format!(
+                    "FOLD: {joined_count}  ·  TS (top-stitch): {ts_count}  ·  REV (no top-stitch): {rev_count}"
+                ))
+                .small()
+                .color(pal.text_muted),
+            );
+            ui.add_space(2.0);
+
             let pieces_ref = project.pieces.clone();
             let mut seam_to_delete: Option<usize> = None;
 
@@ -3742,6 +3935,8 @@ fn render_pattern_tab(
                 let seam_color = project.seams[si].color.clone();
                 let seam_members_len = project.seams[si].members.len();
                 let seam_fold_hint = project.seams[si].fold_hint;
+                let seam_constr = project.seams[si].construction;
+                let resolved_constr = resolve_seam_construction(project, &project.seams[si]);
                 let mut min_len = f64::INFINITY;
                 let mut max_len = 0.0_f64;
                 for m in &project.seams[si].members {
@@ -3793,6 +3988,41 @@ fn render_pattern_tab(
                             seam_fold_hint.short_label()
                         ));
                     }
+                    let (badge_col, badge_tip) = match resolved_constr {
+                        SeamConstruction::JoinedFold => (
+                            Color32::from_rgb(13, 148, 136),
+                            format!(
+                                "Joined / Continuous Fold — merged into 1 cut piece on SVG/DXF export; continuous cloth strength ({:.0} N/cm, no seam rip/leak).",
+                                project.material.cloth_break_strength_n_per_cm
+                            ),
+                        ),
+                        SeamConstruction::Reversed => (
+                            pal.warn,
+                            format!(
+                                "Reversed / Inside-Out — CANNOT top-stitch (plain seam strength {:.0} N/cm).{}",
+                                effective_seam_break_n_per_cm(&project.material, resolved_constr)
+                                    .unwrap_or(project.material.seam_break_strength_n_per_cm),
+                                if seam_constr.is_auto() { " [Auto: tube self-seam]" } else { "" }
+                            ),
+                        ),
+                        SeamConstruction::TopStitched | SeamConstruction::Auto => (
+                            pal.ok,
+                            format!(
+                                "Top-Stitched / Flat-Felled — accessible flat under machine (~{:.0} N/cm).{}",
+                                effective_seam_break_n_per_cm(&project.material, resolved_constr)
+                                    .unwrap_or(project.material.seam_break_strength_n_per_cm),
+                                if seam_constr.is_auto() { " [Auto]" } else { "" }
+                            ),
+                        ),
+                    };
+                    ui.label(
+                        RichText::new(format!("[{}]", resolved_constr.badge_tag()))
+                            .small()
+                            .monospace()
+                            .strong()
+                            .color(badge_col),
+                    )
+                    .on_hover_text(badge_tip);
                     if mismatch > 0.5 {
                         ui.label(
                             RichText::new(format!("⚠ Δ {mismatch:.1} cm"))
@@ -3939,6 +4169,60 @@ fn render_pattern_tab(
                                 if r.drag_stopped() || r.lost_focus() {
                                     out.commit_history = true;
                                 }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Stitch:").small().color(pal.text_muted));
+                            let mut next_constr = project.seams[si].construction;
+                            let join_check = check_seam_joinability(project, si);
+                            let selected_txt = if next_constr.is_auto() {
+                                format!("Auto ({})", resolved_constr.short_label())
+                            } else {
+                                next_constr.short_label().to_string()
+                            };
+                            egui::ComboBox::from_id_salt(format!("seam_constr_{si}"))
+                                .selected_text(selected_txt)
+                                .width(175.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut next_constr,
+                                        SeamConstruction::Auto,
+                                        "Auto (REV on self-seams, TS else)",
+                                    );
+                                    ui.selectable_value(
+                                        &mut next_constr,
+                                        SeamConstruction::TopStitched,
+                                        "Top-Stitched / Flat-Felled [TS]",
+                                    );
+                                    ui.selectable_value(
+                                        &mut next_constr,
+                                        SeamConstruction::Reversed,
+                                        "Reversed / Inside-Out — No TS [REV]",
+                                    );
+                                    let can_join = join_check.is_ok();
+                                    let join_resp = ui.add_enabled(
+                                        can_join,
+                                        egui::Button::selectable(
+                                            next_constr == SeamConstruction::JoinedFold,
+                                            "Joined / Fold — Merge on Print [FOLD]",
+                                        ),
+                                    );
+                                    let join_resp = match &join_check {
+                                        Ok(_) => join_resp.on_hover_text(
+                                            "Flat-joinable! Merges pieces into 1 continuous cut pattern on SVG/DXF export and removes seam weakness in simulation.",
+                                        ),
+                                        Err(why) => join_resp.on_disabled_hover_text(why),
+                                    };
+                                    if join_resp.clicked() {
+                                        next_constr = SeamConstruction::JoinedFold;
+                                    }
+                                });
+                            if next_constr != project.seams[si].construction {
+                                edit_ctx.begin_edit(project);
+                                project.seams[si].construction = next_constr;
+                                out.project_changed = true;
+                                out.commit_history = true;
+                                out.rebuild_mesh = true;
                             }
                         });
                     });

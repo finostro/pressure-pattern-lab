@@ -1,12 +1,19 @@
 use eframe::egui::Rect;
 
 use crate::model::geometry::*;
+use crate::model::patch::{
+    PatchPlacementPreview, apply_patch_preview, compute_interior_patch_preview,
+    compute_seam_bridge_preview,
+};
 use crate::model::presets::SEAM_COLORS;
 use crate::model::types::*;
 use crate::model::validation::delete_pieces;
 use crate::ui::editor2d::PatternEditorState;
 use crate::ui::editor2d::canvas::{screen_to_world, world_to_screen};
-use crate::ui::editor2d::hit_test::HoveredHandle;
+use crate::ui::editor2d::hit_test::{
+    EDGE_HIT_RADIUS_PX, EdgeHit, FrameHits, HoveredHandle, find_closest_edge_hit, find_piece_at,
+};
+use crate::ui::editor2d::snap::{SNAP_RADIUS_PX, SnapCtx, SnapGuide, apply_snap_local};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 
@@ -86,6 +93,7 @@ pub fn commit_pending_seam(
         lock_length: project.global_lock_seam_lengths,
         color,
         fold_hint,
+        construction: SeamConstruction::Auto,
     };
     project.seams.push(seam);
     out.project_changed = true;
@@ -359,6 +367,7 @@ pub fn duplicate_piece(
         c.id = gen_id("piece");
         c.name = format!("{} Copy", src.name);
         c.symmetry_link = None;
+        c.patch_link = None;
         let b = get_piece_bounds(&src);
         c.offset_x += b.width + 4.0;
         c
@@ -506,4 +515,143 @@ pub fn align_selected_pieces(
     out.project_changed = true;
     out.commit_history = true;
     out.set_status(StatusMsg::info("Aligned selected pieces."));
+}
+
+/// Shared WYSIWYG resolver for the Reinforcement Patch tool (used by both `paint.rs` and `tools.rs`).
+/// If the pointer is near a boundary edge belonging to a seam, snaps to corner/midpoint and returns
+/// a seam-bridging preview across both joined pieces; otherwise returns an interior patch preview
+/// on the hovered piece. Returns `(preview, snap_label)`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_active_patch_preview(
+    project: &InflatableProject,
+    boundary_sides: &std::collections::HashMap<String, Vec<BoundarySide>>,
+    state: &PatternEditorState,
+    hits: &FrameHits,
+    rect: Rect,
+    pointer_pos: eframe::egui::Pos2,
+    shift_down: bool,
+    active_guides: &mut Vec<SnapGuide>,
+) -> Option<(PatchPlacementPreview, String)> {
+    let effective_snap = project.snap_to_grid && !shift_down && project.grid_size_cm > 0.0;
+    let effective_center_snap = state.snap_to_center && !shift_down;
+    let effective_vertex_snap = state.snap_to_vertices && !shift_down;
+
+    // 1. Check boundary edge hit (prefers bridging a seam when hovering near a sewn boundary!)
+    let edge_hit = hits.edge.clone().or_else(|| {
+        find_closest_edge_hit(
+            project,
+            boundary_sides,
+            rect,
+            state.pan,
+            state.zoom,
+            pointer_pos,
+            false,
+            EDGE_HIT_RADIUS_PX * 1.15,
+        )
+    });
+    if let Some(EdgeHit::Boundary {
+        piece_id,
+        side_index,
+        frac,
+        side_length_cm,
+        ..
+    }) = edge_hit
+    {
+        let px_per_cm = state.zoom.max(0.1) as f64;
+        let corner_tol_frac = ((SNAP_RADIUS_PX as f64) * 1.4 / (side_length_cm.max(0.1) * px_per_cm))
+            .clamp(0.03, 0.18);
+        let mid_tol_frac = ((SNAP_RADIUS_PX as f64) / (side_length_cm.max(0.1) * px_per_cm))
+            .clamp(0.02, 0.12);
+        let (eff_frac, snap_tag) = if !shift_down && effective_vertex_snap && frac <= corner_tol_frac {
+            (0.0, "Corner".to_string())
+        } else if !shift_down && effective_vertex_snap && (1.0 - frac) <= corner_tol_frac {
+            (1.0, "Corner".to_string())
+        } else if !shift_down && effective_center_snap && (frac - 0.5).abs() <= mid_tol_frac {
+            (0.5, "Midpoint".to_string())
+        } else {
+            (frac, format!("{:.0}%", frac * 100.0))
+        };
+        if let Some(prev) = compute_seam_bridge_preview(
+            project,
+            &piece_id,
+            side_index,
+            eff_frac,
+            &state.patch_spec,
+        ) {
+            return Some((prev, snap_tag));
+        }
+    }
+
+    // 2. Fall back to single-piece interior patch centered at the snapped pointer
+    let pid = hits
+        .piece_id
+        .clone()
+        .or_else(|| find_piece_at(project, rect, state.pan, state.zoom, pointer_pos))?;
+    let piece = project.pieces.iter().find(|p| p.id == pid)?;
+    // Avoid nesting a new patch inside an existing unpressurized patch unless no other piece hit
+    let world = screen_to_world(rect, state.pan, state.zoom, pointer_pos);
+    let raw_local = Vec2::new(world.x - piece.offset_x, world.y - piece.offset_y);
+    let sctx = SnapCtx {
+        grid_enabled: effective_snap,
+        grid_size_cm: project.grid_size_cm,
+        center_enabled: effective_center_snap,
+        vertex_enabled: effective_vertex_snap,
+        bypass: shift_down,
+        zoom_px_per_cm: state.zoom,
+        all_pieces: &project.pieces,
+        active_piece: Some(piece),
+        exclude_vertex: None,
+    };
+    let (snapped, tag) = apply_snap_local(raw_local, piece, &sctx, active_guides);
+    let prev = compute_interior_patch_preview(project, &pid, snapped, &state.patch_spec)?;
+    let tag_s = tag.map(|t| t.label().to_string()).unwrap_or_default();
+    Some((prev, tag_s))
+}
+
+/// Commit a reinforcement patch preview into the project with full undo support.
+pub fn place_reinforcement_patch(
+    project: &mut InflatableProject,
+    selection: &mut Selection,
+    state: &PatternEditorState,
+    preview: &PatchPlacementPreview,
+    edit_ctx: &mut EditCtx,
+    out: &mut UiOutcome,
+) -> bool {
+    edit_ctx.begin_edit(project);
+    let Some(res) = apply_patch_preview(project, preview, &state.patch_spec) else {
+        out.set_status(StatusMsg::warn("Could not place reinforcement patch here."));
+        return false;
+    };
+    selection.select_single(Some(res.patch_piece_id.clone()));
+    out.project_changed = true;
+    out.commit_history = true;
+    out.rebuild_mesh = true;
+    if let Some(sname) = &preview.seam_name {
+        out.set_status(StatusMsg::success(format!(
+            "Added '{}' bridging '{}' ({:.1}×{:.1} cm, {}, {} seams) — Ctrl+Z to undo.",
+            res.patch_name,
+            sname,
+            preview.effective_width_cm,
+            preview.effective_height_cm,
+            state.patch_spec.stitch.label(),
+            res.seams_created,
+        )));
+    } else {
+        let host_name = res
+            .host_piece_ids
+            .first()
+            .and_then(|id| project.pieces.iter().find(|p| &p.id == id))
+            .map(|p| p.name.as_str())
+            .unwrap_or("piece");
+        out.set_status(StatusMsg::success(format!(
+            "Added '{}' on '{}' ({:.1}×{:.1} cm, {}, {} seams) — Ctrl+Z to undo.",
+            res.patch_name,
+            host_name,
+            preview.effective_width_cm,
+            preview.effective_height_cm,
+            state.patch_spec.stitch.label(),
+            res.seams_created,
+        )));
+    }
+    true
 }

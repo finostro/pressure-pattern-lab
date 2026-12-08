@@ -59,6 +59,7 @@ fn seam(id: &str, a: (&str, usize, bool), b: (&str, usize, bool)) -> Seam {
         lock_length: false,
         members: vec![member(a), member(b)],
         fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
     }
 }
 

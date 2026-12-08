@@ -28,7 +28,7 @@ const HASH_HEADER_U32S: usize = HASH_BUCKETS + (HASH_BUCKETS + 1) + HASH_BUCKETS
 const VT_SIDE_SLOTS: usize = 32;
 const EE_SIDE_SLOTS: usize = 32;
 const STATE_F32_COUNT: usize = 136; // [0..8] plate state, [8..40] live sealed P (Pa), [40..72] live sealed T (K), [72..104] live sealed m (kg), [104..136] live sealed flow_accum (kg/frame)
-const STATE_ATOMIC_COUNT: usize = 140; // [128..140] failure & contact telemetry
+const STATE_ATOMIC_COUNT: usize = 144; // [128..144] failure, seam util & contact telemetry
 const DISPATCH_ALIGN: usize = 256;
 
 const VOL_FIXED_SCALE: f64 = 1_000_000.0;
@@ -284,7 +284,7 @@ struct StitchGpu {
     node_b: u32,
     k_stitch: f32,
     slip_gap_m: f32,
-    _p0: f32,
+    seam_break_n_per_cm: f32,
     _p1: f32,
 }
 
@@ -809,6 +809,8 @@ pub struct GpuInflatableSolver {
     mat_buf: wgpu::Buffer,
     last_max_seam_tension: f64,
     last_peak_seam_tension: f64,
+    last_max_seam_util: f64,
+    last_peak_seam_util: f64,
     last_bend_angle_deg: f64,
     last_volumes: Vec<ChamberVolumeInfo>,
     last_weight_centroids: Vec<[f64; 3]>,
@@ -1446,7 +1448,7 @@ impl GpuInflatableSolver {
                 node_b: nb,
                 k_stitch: mat_table.stitch_k[s] as f32,
                 slip_gap_m: mat_table.stitch_slip_gap[s] as f32,
-                _p0: 0.0,
+                seam_break_n_per_cm: mat_table.stitch_break_n_per_cm[s] as f32,
                 _p1: 0.0,
             })
             .collect();
@@ -2867,6 +2869,8 @@ impl GpuInflatableSolver {
             mat_buf,
             last_max_seam_tension: 0.0,
             last_peak_seam_tension: 0.0,
+            last_max_seam_util: 0.0,
+            last_peak_seam_util: 0.0,
             last_bend_angle_deg: 0.0,
             last_volumes,
             last_weight_centroids: Vec::new(),
@@ -3307,7 +3311,12 @@ impl GpuInflatableSolver {
                 .stitch_slip_gap
                 .iter()
                 .zip(&self.mat_table.stitch_slip_gap)
-                .any(|(a, b)| (a - b).abs() > 1e-9);
+                .any(|(a, b)| (a - b).abs() > 1e-9)
+            || new_table
+                .stitch_break_n_per_cm
+                .iter()
+                .zip(&self.mat_table.stitch_break_n_per_cm)
+                .any(|(a, b)| (a - b).abs() > 1e-6);
         self.mat_table = new_table;
         if stitches_changed && !self.mesh.seam_stitches.is_empty() {
             let stitches_up: Vec<StitchGpu> = self
@@ -3327,7 +3336,7 @@ impl GpuInflatableSolver {
                     node_b: nb,
                     k_stitch: self.mat_table.stitch_k[s] as f32,
                     slip_gap_m: self.mat_table.stitch_slip_gap[s] as f32,
-                    _p0: 0.0,
+                    seam_break_n_per_cm: self.mat_table.stitch_break_n_per_cm[s] as f32,
                     _p1: 0.0,
                 })
                 .collect();
@@ -3658,7 +3667,7 @@ impl GpuInflatableSolver {
                     node_b: nb,
                     k_stitch: self.mat_table.stitch_k[s] as f32,
                     slip_gap_m: self.mat_table.stitch_slip_gap[s] as f32,
-                    _p0: 0.0,
+                    seam_break_n_per_cm: self.mat_table.stitch_break_n_per_cm[s] as f32,
                     _p1: 0.0,
                 })
                 .collect();
@@ -3747,6 +3756,8 @@ impl GpuInflatableSolver {
         self.last_peak_cloth_util = 0.0;
         self.last_max_seam_tension = 0.0;
         self.last_peak_seam_tension = 0.0;
+        self.last_max_seam_util = 0.0;
+        self.last_peak_seam_util = 0.0;
         self.last_bend_angle_deg = 0.0;
         self.backtrack_count = 0;
         self.last_step_backtracked = false;
@@ -4211,8 +4222,6 @@ impl GpuInflatableSolver {
 
         let seam_k = 1.2e6;
         let seam_alpha = 1.0 / (seam_k * dt_sq);
-        let bend_stride = (substeps / 6).max(1);
-        let dt_bend = dt * (bend_stride as f64);
         let use_ortho = self.material.is_orthotropic();
         let e_warp = (self.material.tensile_stiffness_n_per_mm * 1000.0).max(15_000.0);
         let t_m = (self.material.thickness_mm * 1e-3).clamp(3e-5, 5e-3);
@@ -4220,7 +4229,7 @@ impl GpuInflatableSolver {
             .max(2.0e-6 * self.material.bending_factor);
         let bend_k = (b_phys * ov.bend_boost).max(0.0);
         let bend_alpha = if bend_k > 1e-12 {
-            1.0 / (bend_k * dt_bend * dt_bend)
+            1.0 / (bend_k * dt_sq)
         } else {
             1e30
         };
@@ -4287,8 +4296,8 @@ impl GpuInflatableSolver {
             inv_mass_scale: inv_mass_scale as f32,
             inv_e_warp: (1.0 / (e_warp * dt_sq)) as f32,
             inv_e_weft: (1.0 / (e_weft * dt_sq)) as f32,
-            inv_e_warp_comp: (1.0 / (e_warp * 0.015 * dt_sq)) as f32,
-            inv_e_weft_comp: (1.0 / (e_weft * 0.015 * dt_sq)) as f32,
+            inv_e_warp_comp: (1.0 / (e_warp * crate::sim::solver::newton_ipc::elements::COMP_RATIO * dt_sq)) as f32,
+            inv_e_weft_comp: (1.0 / (e_weft * crate::sim::solver::newton_ipc::elements::COMP_RATIO * dt_sq)) as f32,
             inv_g_bias: (1.0 / (g_bias * dt_sq)) as f32,
             inv_g_lock: (1.0 / (g_lock * dt_sq)) as f32,
             sin_lock: sin_lock as f32,
@@ -4523,7 +4532,6 @@ impl GpuInflatableSolver {
         let wg_e = n_e.div_ceil(64);
 
         let use_ortho = self.material.is_orthotropic();
-        let bend_stride = (substeps / 6).max(1);
         let damp_stride = (substeps / 6).max(1);
         let contact_allowed = self.settings.contact_enabled
             && (!self.settings.settle_before_contact
@@ -4840,8 +4848,8 @@ impl GpuInflatableSolver {
                         }
                     }
 
-                    // 3c. Isometric bending resistance (strided ~6/frame)
-                    if it == 0 && (sub % bend_stride == 0) && !self.bend_color_slots.is_empty() {
+                    // 3c. Isometric bending resistance (every substep)
+                    if it == 0 && !self.bend_color_slots.is_empty() {
                         pass.set_pipeline(&self.pipelines.project_bending_pairs);
                         pass.set_bind_group(0, &self.bg_bends, &[]);
                         for slot in &self.bend_color_slots {
@@ -5235,6 +5243,8 @@ impl GpuInflatableSolver {
         self.last_peak_cloth_tension = f32::from_bits(atomic_vals[129] as u32) as f64;
         self.last_peak_seam_tension = f32::from_bits(atomic_vals[130] as u32) as f64;
         self.last_peak_cloth_util = f32::from_bits(atomic_vals[131] as u32) as f64;
+        self.last_max_seam_util = f32::from_bits(atomic_vals[139] as u32) as f64;
+        self.last_peak_seam_util = f32::from_bits(atomic_vals[140] as u32) as f64;
         self.last_total_contact_force_n =
             (atomic_vals[132].max(0) as f64) / (1000.0 * (frame_substeps.max(1) as f64));
         self.last_max_contact_pressure_kpa = f32::from_bits(atomic_vals[133].max(0) as u32) as f64;
@@ -5764,8 +5774,8 @@ impl GpuInflatableSolver {
         } else {
             99.9
         };
-        let seam_sf = if self.last_max_seam_tension > 1e-4 {
-            (self.material.seam_break_strength_n_per_cm / self.last_max_seam_tension).min(99.9)
+        let seam_sf = if self.last_max_seam_util > 1e-6 {
+            (1.0 / self.last_max_seam_util).min(99.9)
         } else {
             99.9
         };
@@ -5775,8 +5785,8 @@ impl GpuInflatableSolver {
         } else {
             99.9
         };
-        let peak_seam_sf = if self.last_peak_seam_tension > 1e-4 {
-            (self.material.seam_break_strength_n_per_cm / self.last_peak_seam_tension).min(99.9)
+        let peak_seam_sf = if self.last_peak_seam_util > 1e-6 {
+            (1.0 / self.last_peak_seam_util).min(99.9)
         } else {
             99.9
         };

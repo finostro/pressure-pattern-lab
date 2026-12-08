@@ -18,7 +18,7 @@ use crate::sim::mesher::{
 };
 use crate::sim::solver::BoundWeight;
 use crate::sim::{InflatableSolver, SimTelemetry};
-use crate::ui::colormap::{ColormapKind, parse_hex_color32, parse_hex_rgb, scalar_to_rgb_with};
+use crate::ui::colormap::{ColormapKind, RIP_RGB, heat_rgb, parse_hex_color32, parse_hex_rgb, scalar_to_rgb_with};
 use crate::ui::outcome::{Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
@@ -370,9 +370,8 @@ struct ClothUniforms {
 struct LineUniforms {
     mvp: mat4x4<f32>,
     depth_bias: f32,
-    _pad0: f32,
-    _pad1: f32,
-    _pad2: f32,
+    half_width_px: f32,
+    vp_px: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_cloth: ClothUniforms;
@@ -459,6 +458,41 @@ fn vs_line(v: LineIn) -> LineOut {
     return out;
 }
 
+// Screen-space wide segment: one instance per (a, b) vertex pair, 6 vertices per quad.
+@vertex
+fn vs_wide_line(
+    @builtin(vertex_index) vid: u32,
+    @location(0) a_pos: vec3<f32>,
+    @location(1) a_col: vec3<f32>,
+    @location(2) b_pos: vec3<f32>,
+    @location(3) b_col: vec3<f32>,
+) -> LineOut {
+    var corners = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
+    let c = corners[vid];
+    let is_b = (c & 1u) == 1u;
+    let side = select(1.0, -1.0, (c & 2u) == 2u);
+    let ca = u_line.mvp * vec4<f32>(a_pos, 1.0);
+    let cb = u_line.mvp * vec4<f32>(b_pos, 1.0);
+    let half_vp = 0.5 * u_line.vp_px;
+    let sa = ca.xy / max(ca.w, 1e-6) * half_vp;
+    let sb = cb.xy / max(cb.w, 1e-6) * half_vp;
+    let d = sb - sa;
+    let len = length(d);
+    let dir = select(vec2<f32>(1.0, 0.0), d / len, len > 1e-6);
+    let nrm = vec2<f32>(-dir.y, dir.x);
+    var clip = select(ca, cb, is_b);
+    clip = vec4<f32>(clip.xy + nrm * side * u_line.half_width_px / half_vp * clip.w, clip.z, clip.w);
+    clip.z = clip.z - u_line.depth_bias * clip.w;
+    var out: LineOut;
+    out.clip_pos = clip;
+    out.col = select(a_col, b_col, is_b);
+    // Zero-length segments (hidden/highlight placeholders) collapse to zero area
+    if (len <= 1e-6) {
+        out.clip_pos = select(ca, cb, is_b);
+    }
+    return out;
+}
+
 @fragment
 fn fs_line(inp: LineOut) -> @location(0) vec4<f32> {
     return vec4<f32>(inp.col, 1.0);
@@ -484,7 +518,8 @@ struct ClothUniformsGpu {
 struct LineUniformsGpu {
     mvp: [f32; 16],
     depth_bias: f32,
-    _pad: [f32; 3],
+    half_width_px: f32,
+    vp_px: [f32; 2],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -535,7 +570,8 @@ pub struct WgpuViewportResources {
     cloth_translucent_front_pipe: wgpu::RenderPipeline,
     cloth_wire_pipe: wgpu::RenderPipeline,
     line_depth_pipe: wgpu::RenderPipeline,
-    line_overlay_pipe: wgpu::RenderPipeline,
+    wide_line_depth_pipe: wgpu::RenderPipeline,
+    wide_line_overlay_pipe: wgpu::RenderPipeline,
 
     u_cloth_opaque: wgpu::Buffer,
     bg_cloth_opaque: wgpu::BindGroup,
@@ -831,45 +867,61 @@ impl WgpuViewportResources {
             cache: None,
         });
 
-        let line_overlay_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("line_overlay_pipe"),
-            layout: Some(&pipe_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_line"),
-                compilation_options: Default::default(),
-                buffers: &[Some(line_vbuf_layout)],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_line"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: depth_format,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: msaa_samples,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
-        });
+        let wide_line_vbuf_layout = wgpu::VertexBufferLayout {
+            array_stride: 2 * std::mem::size_of::<LineVertexGpu>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
+                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
+                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 24, shader_location: 2 },
+                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 36, shader_location: 3 },
+            ],
+        };
+        let make_wide_line_pipe = |label: &str, depth_write: bool, compare: wgpu::CompareFunction| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipe_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_wide_line"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wide_line_vbuf_layout.clone())],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_line"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: depth_format,
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(compare),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: msaa_samples,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let wide_line_depth_pipe =
+            make_wide_line_pipe("wide_line_depth_pipe", true, wgpu::CompareFunction::Less);
+        let wide_line_overlay_pipe =
+            make_wide_line_pipe("wide_line_overlay_pipe", false, wgpu::CompareFunction::Always);
 
         let make_ubuf = |label: &str, bytes: &[u8]| -> (wgpu::Buffer, wgpu::BindGroup) {
             let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -927,7 +979,8 @@ impl WgpuViewportResources {
             cloth_translucent_front_pipe,
             cloth_wire_pipe,
             line_depth_pipe,
-            line_overlay_pipe,
+            wide_line_depth_pipe,
+            wide_line_overlay_pipe,
             u_cloth_opaque,
             bg_cloth_opaque,
             u_cloth_translucent,
@@ -1000,8 +1053,13 @@ struct PendingIndices {
     translucent_wire: Vec<u32>,
 }
 
+/// Half width (logical points) of 3D seam strips.
+const SEAM_HALF_WIDTH_PT: f32 = 1.5;
+
 struct ViewportPaintCallback {
     mvp: [f32; 16],
+    vp_px: [f32; 2],
+    pixels_per_point: f32,
     preview_mat: [f32; 16],
     preview_v_range: (u32, u32),
     eye: [f32; 3],
@@ -1063,18 +1121,19 @@ impl egui_wgpu::CallbackTrait for ViewportPaintCallback {
             )),
         );
 
-        let write_lu = |buf: &wgpu::Buffer, bias: f32| {
+        let write_lu = |buf: &wgpu::Buffer, bias: f32, half_width_pt: f32| {
             let u = LineUniformsGpu {
                 mvp: self.mvp,
                 depth_bias: bias,
-                _pad: [0.0; 3],
+                half_width_px: half_width_pt * self.pixels_per_point,
+                vp_px: self.vp_px,
             };
             queue.write_buffer(buf, 0, bytemuck::bytes_of(&u));
         };
-        write_lu(&res.u_line_grid, 0.0);
-        write_lu(&res.u_line_seam, 0.0008);
-        write_lu(&res.u_line_hl, 0.0015);
-        write_lu(&res.u_line_outline, 0.0012);
+        write_lu(&res.u_line_grid, 0.0, 0.0);
+        write_lu(&res.u_line_seam, 0.0008, SEAM_HALF_WIDTH_PT);
+        write_lu(&res.u_line_hl, 0.0015, SEAM_HALF_WIDTH_PT + 0.5);
+        write_lu(&res.u_line_outline, 0.0012, 0.0);
 
         if let Some(upd) = &self.updated_indices
             && res.index_cache_key != Some(upd.key)
@@ -1292,10 +1351,10 @@ impl egui_wgpu::CallbackTrait for ViewportPaintCallback {
         if res.active_seam_vert_count > 0
             && let Some(seam_vbo) = &res.active_seam_vbo
         {
-            render_pass.set_pipeline(&res.line_depth_pipe);
+            render_pass.set_pipeline(&res.wide_line_depth_pipe);
             render_pass.set_bind_group(0, &res.bg_line_seam, &[]);
             render_pass.set_vertex_buffer(0, seam_vbo.slice(..));
-            render_pass.draw(0..res.active_seam_vert_count, 0..1);
+            render_pass.draw(0..6, 0..res.active_seam_vert_count / 2);
         }
 
         // 4. Selection / Hover piece boundary outlines (V6)
@@ -1310,10 +1369,10 @@ impl egui_wgpu::CallbackTrait for ViewportPaintCallback {
         if res.active_hl_vert_count > 0
             && let Some(hl_vbo) = &res.active_hl_vbo
         {
-            render_pass.set_pipeline(&res.line_overlay_pipe);
+            render_pass.set_pipeline(&res.wide_line_overlay_pipe);
             render_pass.set_bind_group(0, &res.bg_line_hl, &[]);
             render_pass.set_vertex_buffer(0, hl_vbo.slice(..));
-            render_pass.draw(0..res.active_hl_vert_count, 0..1);
+            render_pass.draw(0..6, 0..res.active_hl_vert_count / 2);
         }
     }
 }
@@ -1710,8 +1769,9 @@ fn build_cpu_geometry(
             ColorMode3D::Strain => {
                 scalar_to_rgb_with(solver.vert_strain[i] as f32 / high_strain, colormap)
             }
+            ColorMode3D::Tension if solver.vert_util[i] >= 1.0 => RIP_RGB,
             ColorMode3D::Tension => scalar_to_rgb_with(
-                solver.vert_tension_n_per_cm[i] as f32 / (cloth_break * 0.65),
+                (solver.vert_tension_n_per_cm[i] as f32 / cloth_break).min(0.999),
                 colormap,
             ),
         };
@@ -1732,7 +1792,8 @@ fn build_cpu_geometry(
     let mut seam_verts = Vec::new();
     let mut hl_verts = Vec::new();
     if show_seams || highlighted_seam_idx.is_some() {
-        let seam_break = project.material.seam_break_strength_n_per_cm.max(10.0) as f32;
+        let seam_break_default = project.material.seam_break_strength_n_per_cm.max(10.0) as f32;
+        let cloth_break_default = project.material.cloth_break_strength_n_per_cm.max(10.0) as f32;
         for se in &solver.mesh.seam_render_edges {
             let is_hl = highlighted_seam_idx == Some(se.seam_idx);
             if !show_seams && !is_hl {
@@ -1771,7 +1832,7 @@ fn build_cpu_geometry(
                 continue;
             }
             let col = match color_mode {
-                ColorMode3D::Tension => {
+                ColorMode3D::Tension | ColorMode3D::Strain => {
                     let t0 = solver
                         .stitch_tension_n_per_cm
                         .get(se.stitch_idx0)
@@ -1782,20 +1843,24 @@ fn build_cpu_geometry(
                         .get(se.stitch_idx1)
                         .copied()
                         .unwrap_or(0.0);
-                    scalar_to_rgb_with(((t0 + t1) * 0.5) as f32 / (seam_break * 0.8), colormap)
-                }
-                ColorMode3D::Strain => {
-                    let t0 = solver
-                        .stitch_tension_n_per_cm
+                    let b0 = solver
+                        .mat_table
+                        .stitch_break_n_per_cm
                         .get(se.stitch_idx0)
                         .copied()
-                        .unwrap_or(0.0);
-                    let t1 = solver
-                        .stitch_tension_n_per_cm
+                        .unwrap_or(seam_break_default as f64) as f32;
+                    let b1 = solver
+                        .mat_table
+                        .stitch_break_n_per_cm
                         .get(se.stitch_idx1)
                         .copied()
-                        .unwrap_or(0.0);
-                    scalar_to_rgb_with(((t0 + t1) * 0.5) as f32 / seam_break, colormap)
+                        .unwrap_or(seam_break_default as f64) as f32;
+                    let b_eff = if b0 <= 0.0 && b1 <= 0.0 {
+                        cloth_break_default
+                    } else {
+                        b0.max(b1).max(1.0)
+                    };
+                    heat_rgb(t0.max(t1) as f32 / b_eff, colormap)
                 }
                 ColorMode3D::Chamber => solver
                     .mesh
@@ -2770,6 +2835,11 @@ pub fn render_viewport_3d(
         rect,
         ViewportPaintCallback {
             mvp: mvp.to_cols_array(),
+            vp_px: [
+                rect.width() * painter.pixels_per_point(),
+                rect.height() * painter.pixels_per_point(),
+            ],
+            pixels_per_point: painter.pixels_per_point(),
             preview_mat: preview_mat.to_cols_array(),
             preview_v_range,
             eye: eye.to_array(),
@@ -3323,10 +3393,10 @@ fn render_legend(
         ),
         ColorMode3D::Tension => (
             "Membrane Tension",
-            (project.material.cloth_break_strength_n_per_cm * 0.65).max(1.0) as f32,
+            project.material.cloth_break_strength_n_per_cm.max(1.0) as f32,
             " N/cm",
             telemetry.max_cloth_tension_n_per_cm as f32,
-            (project.material.seam_break_strength_n_per_cm * 0.8).max(1.0) as f32,
+            project.material.seam_break_strength_n_per_cm.max(1.0) as f32,
         ),
         ColorMode3D::Chamber => unreachable!(),
     };
@@ -3374,22 +3444,42 @@ fn render_legend(
                         );
                         if color_mode == ColorMode3D::Tension {
                             bar_resp.on_hover_text(format!(
-                                "Membrane scale = 0.65× cloth break ({:.0} N/cm)\nSeam scale = 0.80× seam break ({:.0} N/cm)",
+                                "Membrane scale = cloth break ({:.0} N/cm)\nSeam scale = seam break ({:.0} N/cm)\nMagenta = at/above break strength (will rip)",
                                 project.material.cloth_break_strength_n_per_cm,
                                 project.material.seam_break_strength_n_per_cm
                             ));
                         }
+                        // Tension mode reserves the right end of the bar for the "will rip" color
+                        let rip_w = if color_mode == ColorMode3D::Tension { 26.0 } else { 0.0 };
+                        let grad_rect = Rect::from_min_max(
+                            bar_rect.min,
+                            Pos2::new(bar_rect.max.x - rip_w, bar_rect.max.y),
+                        );
                         let segs = 36;
-                        let seg_w = bar_rect.width() / (segs as f32);
+                        let seg_w = grad_rect.width() / (segs as f32);
                         for s in 0..segs {
                             let t = (s as f32 + 0.5) / (segs as f32);
                             let rgb = scalar_to_rgb_with(t, *colormap);
                             let col = theme::rgb_f32_to_color32(rgb);
                             let sr = Rect::from_min_size(
-                                Pos2::new(bar_rect.min.x + (s as f32) * seg_w, bar_rect.min.y),
-                                EguiVec2::new(seg_w + 0.6, bar_rect.height()),
+                                Pos2::new(grad_rect.min.x + (s as f32) * seg_w, grad_rect.min.y),
+                                EguiVec2::new(seg_w + 0.6, grad_rect.height()),
                             );
                             ui.painter().rect_filled(sr, 0.0, col);
+                        }
+                        if rip_w > 0.0 {
+                            let rr = Rect::from_min_max(
+                                Pos2::new(grad_rect.max.x + 2.0, bar_rect.min.y),
+                                bar_rect.max,
+                            );
+                            ui.painter().rect_filled(rr, 0.0, theme::rgb_f32_to_color32(RIP_RGB));
+                            ui.painter().text(
+                                rr.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "RIP",
+                                theme::font_mono_small(),
+                                egui::Color32::WHITE,
+                            );
                         }
                         ui.painter().rect_stroke(
                             bar_rect,
@@ -3398,9 +3488,13 @@ fn render_legend(
                             egui::StrokeKind::Outside,
                         );
 
-                        // Live peak marker on bar
-                        let peak_frac = (live_peak / scale_max.max(1e-4)).clamp(0.0, 1.0);
-                        let peak_x = bar_rect.min.x + peak_frac * bar_rect.width();
+                        // Live peak marker on bar (inside the RIP block when at/above break)
+                        let peak_x = if rip_w > 0.0 && live_peak >= scale_max {
+                            bar_rect.max.x - rip_w * 0.5
+                        } else {
+                            grad_rect.min.x
+                                + (live_peak / scale_max.max(1e-4)).clamp(0.0, 1.0) * grad_rect.width()
+                        };
                         ui.painter().line_segment(
                             [
                                 Pos2::new(peak_x, bar_rect.min.y - 2.0),
@@ -3408,7 +3502,7 @@ fn render_legend(
                             ],
                             Stroke::new(2.0, pal.notch),
                         );
-                        if live_peak > scale_max {
+                        if rip_w == 0.0 && live_peak > scale_max {
                             // Over-range ▲ cap
                             ui.painter().text(
                                 Pos2::new(bar_rect.max.x + 1.0, bar_rect.center().y),
@@ -3427,6 +3521,10 @@ fn render_legend(
                         };
                         let (tick_rect, _) =
                             ui.allocate_exact_size(EguiVec2::new(bar_w, 14.0), egui::Sense::hover());
+                        let tick_rect = Rect::from_min_max(
+                            tick_rect.min,
+                            Pos2::new(tick_rect.max.x - rip_w, tick_rect.max.y),
+                        );
                         for &f in tick_fracs {
                             let val = scale_max * f;
                             let lbl = if color_mode == ColorMode3D::Strain {
@@ -3508,7 +3606,7 @@ fn render_legend(
                             ui.add_space(2.0);
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "Seams: % of break ({seam_max:.0} N/cm)"
+                                    "Seams: % of break ({seam_max:.0} N/cm), magenta = rip"
                                 ))
                                 .small()
                                 .color(pal.text_muted),

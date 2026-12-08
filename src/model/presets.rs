@@ -79,6 +79,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     let lower_tube = PatternPiece {
@@ -138,6 +139,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     let mut upper_cap = create_circle_piece(
@@ -260,6 +262,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_lower_tube_close".into(),
@@ -283,6 +286,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_upper_cap".into(),
@@ -306,6 +310,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_lower_cap".into(),
@@ -329,6 +334,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_back_knee".into(),
@@ -352,6 +358,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_pocket_hinge".into(),
@@ -375,6 +382,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_upper_pocket_3way".into(),
@@ -405,6 +413,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "seam_lower_pocket_3way".into(),
@@ -435,6 +444,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -709,6 +719,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s2".into(),
@@ -732,6 +743,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s3".into(),
@@ -755,6 +767,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s4".into(),
@@ -778,6 +791,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s5".into(),
@@ -801,6 +815,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s6".into(),
@@ -824,6 +839,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s7".into(),
@@ -854,6 +870,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s8".into(),
@@ -884,6 +901,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s9".into(),
@@ -914,6 +932,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ref_s10".into(),
@@ -944,6 +963,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -1035,6 +1055,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ps_1".into(),
@@ -1058,6 +1079,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ps_2".into(),
@@ -1081,6 +1103,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "ps_3".into(),
@@ -1104,6 +1127,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -1215,6 +1239,7 @@ pub fn create_horizontal_cantilever_tube_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "cs_root".into(),
@@ -1238,6 +1263,7 @@ pub fn create_horizontal_cantilever_tube_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
         Seam {
             id: "cs_tip".into(),
@@ -1261,6 +1287,7 @@ pub fn create_horizontal_cantilever_tube_preset() -> InflatableProject {
                 },
             ],
                     fold_hint: SeamFoldHint::Auto,
+                    construction: SeamConstruction::Auto,
 },
     ];
 
@@ -1458,6 +1485,7 @@ pub fn create_lifting_arm_120cm_with_params(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     // Distal Boom Tube (Chamber 1) with mirror smooth centered cosine miter cut
@@ -1539,6 +1567,7 @@ pub fn create_lifting_arm_120cm_with_params(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     // Root Cap (fixed base) & Tip Cap (2 kg payload)
@@ -1649,6 +1678,7 @@ pub fn create_lifting_arm_120cm_with_params(
             seam_allowance_cm: None,
             side_seam_allowance_cm: std::collections::BTreeMap::new(),
             material_override: None,
+        patch_link: None,
         }
     };
     let mut prox_wall = make_miter_segment_wall(
@@ -1704,6 +1734,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_root_cap".into(),
@@ -1727,6 +1758,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_collar_prox".into(),
@@ -1750,6 +1782,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_prox_long".into(),
@@ -1773,6 +1806,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_dist_long".into(),
@@ -1796,6 +1830,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_tip_cap".into(),
@@ -1819,6 +1854,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_top_hinge".into(),
@@ -1842,6 +1878,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_pocket_hinge".into(),
@@ -1865,6 +1902,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_prox_pocket_3way".into(),
@@ -1895,6 +1933,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
         Seam {
             id: "s_dist_pocket_3way".into(),
@@ -1925,6 +1964,7 @@ pub fn create_lifting_arm_120cm_with_params(
                 },
             ],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         },
     ];
 
@@ -2161,6 +2201,7 @@ pub fn create_lifting_arm_50cm_with_params(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     let mut dist_verts = vec![PatternVertex {
@@ -2226,6 +2267,7 @@ pub fn create_lifting_arm_50cm_with_params(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     };
 
     let ct0 = theta0.cos();
@@ -2318,6 +2360,7 @@ pub fn create_lifting_arm_50cm_with_params(
             seam_allowance_cm: None,
             side_seam_allowance_cm: std::collections::BTreeMap::new(),
             material_override: None,
+        patch_link: None,
         }
     };
     let mut prox_wall = make_miter_segment_wall(

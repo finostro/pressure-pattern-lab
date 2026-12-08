@@ -116,6 +116,14 @@ pub fn scalar_to_rgb_with(t: f32, cmap: ColormapKind) -> [f32; 3] {
     }
 }
 
+/// Reserved "will rip" color (load ≥ break strength); absent from all colormaps.
+pub const RIP_RGB: [f32; 3] = [1.0, 0.0, 1.0];
+
+/// Like `scalar_to_rgb_with`, but `t >= 1` (at or above break) maps to `RIP_RGB`.
+pub fn heat_rgb(t: f32, cmap: ColormapKind) -> [f32; 3] {
+    if t >= 1.0 { RIP_RGB } else { scalar_to_rgb_with(t, cmap) }
+}
+
 /// Default colormap helper (Turbo).
 pub fn scalar_to_rgb(t: f32) -> [f32; 3] {
     turbo_rgb(t)

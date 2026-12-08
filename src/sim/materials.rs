@@ -1,4 +1,5 @@
-use crate::model::types::{FabricMaterial, InflatableProject};
+use crate::model::fabrication::{effective_seam_break_n_per_cm, resolve_seam_construction};
+use crate::model::types::{FabricMaterial, InflatableProject, SeamConstruction};
 use crate::sim::mesher::SimMesh;
 
 /// Solver-ready constants of one fabric. Index 0 of a `MaterialTable` is always `project.material`.
@@ -16,6 +17,8 @@ pub struct MatParams {
     /// Strip break strengths in N/cm.
     pub s_warp: f64,
     pub s_weft: f64,
+    /// Base plain-seam break strength in N/cm.
+    pub seam_break_n_per_cm: f64,
     pub gsm_kg: f64,
     /// Flexural rigidity (N·m) for curvature that bends warp / weft yarns.
     pub b_warp: f64,
@@ -58,6 +61,7 @@ impl MatParams {
             toe_ratio: m.toe_ratio(),
             s_warp: m.cloth_break_strength_n_per_cm.max(1.0),
             s_weft: m.weft_break_strength(),
+            seam_break_n_per_cm: m.seam_break_strength_n_per_cm.max(1.0),
             gsm_kg: (m.areal_density_gsm * 1e-3).max(0.04),
             b_warp: bending_rigidity(e_warp, m, m.bending_factor),
             b_weft: bending_rigidity(e_warp, m, m.weft_bending()),
@@ -93,6 +97,9 @@ pub struct MaterialTable {
     pub stitch_k: Vec<f64>,
     /// Per-stitch slip yield onset gap in meters (`0.0` = linear elastic).
     pub stitch_slip_gap: Vec<f64>,
+    /// Per-stitch effective seam break strength in N/cm (`0.0` = `JoinedFold` continuous cloth,
+    /// excluded from seam rip/slip/leak checks).
+    pub stitch_break_n_per_cm: Vec<f64>,
 }
 
 impl MaterialTable {
@@ -200,20 +207,50 @@ impl MaterialTable {
 
         let mut stitch_k = Vec::with_capacity(mesh.seam_stitches.len());
         let mut stitch_slip_gap = Vec::with_capacity(mesh.seam_stitches.len());
+        let mut stitch_break_n_per_cm = Vec::with_capacity(mesh.seam_stitches.len());
+        let piece_mat_for_range = |r_idx: usize| -> &FabricMaterial {
+            mesh.piece_ranges
+                .get(r_idx)
+                .and_then(|r| project.pieces.get(r.piece_idx))
+                .and_then(|p| p.material_override.as_ref())
+                .unwrap_or(&project.material)
+        };
         for st in &mesh.seam_stitches {
-            let ma = &mats[mat_of_range(mesh.vert_piece_idx[st.v_a])];
-            let mb = &mats[mat_of_range(mesh.vert_piece_idx[st.v_b])];
-            let k_line = (2.0 * ma.seam_k_per_m * mb.seam_k_per_m)
-                / (ma.seam_k_per_m + mb.seam_k_per_m).max(1.0);
-            let k_st = (k_line * st.spacing_m.max(1e-4) * st.stiffness_scale.max(0.1)).max(1.0);
-            let slip = match (ma.seam_slip_gap_m > 0.0, mb.seam_slip_gap_m > 0.0) {
-                (true, true) => ma.seam_slip_gap_m.min(mb.seam_slip_gap_m),
-                (true, false) => ma.seam_slip_gap_m,
-                (false, true) => mb.seam_slip_gap_m,
-                (false, false) => 0.0,
+            let ra = mesh.vert_piece_idx[st.v_a];
+            let rb = mesh.vert_piece_idx[st.v_b];
+            let ma = &mats[mat_of_range(ra)];
+            let mb = &mats[mat_of_range(rb)];
+            let resolved = project
+                .seams
+                .get(st.seam_idx)
+                .map(|s| resolve_seam_construction(project, s))
+                .unwrap_or(SeamConstruction::Reversed);
+
+            let (k_st, slip, eff_break) = if resolved == SeamConstruction::JoinedFold {
+                // Continuous cloth across a print-joined fold: rigid weld, zero seam slip,
+                // excluded from sewn-seam rip checks (cloth membrane check still applies).
+                let k_line = ma.seam_k_per_m.max(mb.seam_k_per_m).max(6.0e7);
+                let k_st = (k_line * st.spacing_m.max(1e-4) * st.stiffness_scale.max(0.1)).max(1.0);
+                (k_st, 0.0, 0.0)
+            } else {
+                let k_line = (2.0 * ma.seam_k_per_m * mb.seam_k_per_m)
+                    / (ma.seam_k_per_m + mb.seam_k_per_m).max(1.0);
+                let k_st = (k_line * st.spacing_m.max(1e-4) * st.stiffness_scale.max(0.1)).max(1.0);
+                let slip = match (ma.seam_slip_gap_m > 0.0, mb.seam_slip_gap_m > 0.0) {
+                    (true, true) => ma.seam_slip_gap_m.min(mb.seam_slip_gap_m),
+                    (true, false) => ma.seam_slip_gap_m,
+                    (false, true) => mb.seam_slip_gap_m,
+                    (false, false) => 0.0,
+                };
+                let ba = effective_seam_break_n_per_cm(piece_mat_for_range(ra), resolved)
+                    .unwrap_or(ma.seam_break_n_per_cm);
+                let bb = effective_seam_break_n_per_cm(piece_mat_for_range(rb), resolved)
+                    .unwrap_or(mb.seam_break_n_per_cm);
+                (k_st, slip, ba.min(bb).max(1.0))
             };
             stitch_k.push(k_st);
             stitch_slip_gap.push(slip);
+            stitch_break_n_per_cm.push(eff_break);
         }
 
         Self {
@@ -226,6 +263,7 @@ impl MaterialTable {
             range_mat,
             stitch_k,
             stitch_slip_gap,
+            stitch_break_n_per_cm,
         }
     }
 
@@ -255,7 +293,10 @@ impl MaterialTable {
                     || (r.chamber_out == Some(chamber_id) && r.chamber_in.is_none())
             })
         };
-        for st in &mesh.seam_stitches {
+        for (s_idx, st) in mesh.seam_stitches.iter().enumerate() {
+            if self.stitch_break_n_per_cm.get(s_idx).copied().unwrap_or(1.0) <= 0.0 {
+                continue; // JoinedFold continuous cloth has zero sewn-seam micro-leakage
+            }
             let ra = mesh.vert_piece_idx[st.v_a];
             let rb = mesh.vert_piece_idx[st.v_b];
             if touches_ext(ra) || touches_ext(rb) {
@@ -513,5 +554,42 @@ impl FailureAvgKernel {
             max_st = max_st.max(ts);
         }
         max_st
+    }
+
+    /// Evaluate length-averaged and peak sewn-seam tension and strength utilization,
+    /// excluding continuous-cloth `JoinedFold` stitches (`stitch_break[i] <= 0.0`).
+    ///
+    /// Returns `(avg_max_tens, avg_max_util, peak_tens, peak_util)`.
+    pub fn max_seam_averaged_with_util(
+        &self,
+        stitch_tens: &[f64],
+        stitch_break: &[f64],
+    ) -> (f64, f64, f64, f64) {
+        let n_s = stitch_tens.len();
+        let mut avg_max_t = 0.0_f64;
+        let mut avg_max_u = 0.0_f64;
+        let mut peak_t = 0.0_f64;
+        let mut peak_u = 0.0_f64;
+        for i in 0..n_s {
+            let brk = stitch_break.get(i).copied().unwrap_or(0.0);
+            if brk <= 0.0 {
+                continue;
+            }
+            let rt = stitch_tens[i].max(0.0);
+            peak_t = peak_t.max(rt);
+            peak_u = peak_u.max(rt / brk);
+
+            let s = self.seam_offsets[i] as usize;
+            let e = self.seam_offsets[i + 1] as usize;
+            let mut ts = 0.0_f64;
+            for k in s..e {
+                let j = self.seam_nbrs[k] as usize;
+                let w = self.seam_weights[k] as f64;
+                ts += stitch_tens[j] * w;
+            }
+            avg_max_t = avg_max_t.max(ts);
+            avg_max_u = avg_max_u.max(ts / brk);
+        }
+        (avg_max_t, avg_max_u, peak_t, peak_u)
     }
 }

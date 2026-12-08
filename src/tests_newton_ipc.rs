@@ -352,6 +352,7 @@ fn barlow_cylinder(p_kpa: f64, res_cm: f64) -> InflatableProject {
         lock_length: false,
         members: vec![a, b],
         fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
     };
     let seams = vec![
         seam("s_long", 0, member("cyl_tube", 1, false), member("cyl_tube", 3, true)),
@@ -659,6 +660,7 @@ fn niiyama_pouch(res_cm: f64) -> InflatableProject {
             lock_length: false,
             members: vec![member("pt", a, false), member("pb", b, true)],
             fold_hint: SeamFoldHint::Auto,
+            construction: SeamConstruction::Auto,
         })
         .collect();
     let mut mat = fabric_presets()[2].clone();
@@ -1532,3 +1534,32 @@ fn newton_debug_element_timing() {
     time("assemble grad (par)", &|| m.assemble(x, &ld, &[], &pat, false, false).e);
     time("assemble H (par)", &|| m.assemble(x, &ld, &[], &pat, true, false).e);
 }
+
+fn max_init_seam_gap_cm(proj: &InflatableProject, seam: &str) -> f64 {
+    let m = InflatableSolver::new(proj).mesh;
+    let p = |v: usize| [m.init_positions[v * 3], m.init_positions[v * 3 + 1], m.init_positions[v * 3 + 2]];
+    m.seam_stitches
+        .iter()
+        .filter(|st| m.seam_names[st.seam_idx] == seam)
+        .map(|st| dense::norm(dense::sub(p(st.v_a), p(st.v_b))) * 100.0)
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn uniform_piece_scale_keeps_3d_seams_closed() {
+    let load = |f: &str| crate::model::storage::parse_project_json(&std::fs::read_to_string(f).unwrap()).unwrap();
+    let mut proj = load("samples/lifting_arm_50cm_modelB_10deg.json");
+    for p in &mut proj.pieces {
+        *p = crate::model::geometry::scale_piece_uniform(p, 1.2);
+    }
+    for seam in ["Root Cap Seam", "Tip Cap Seam", "Collar-to-Proximal Seam"] {
+        let g = max_init_seam_gap_cm(&proj, seam);
+        assert!(g < 0.3, "{seam}: init gap {g:.2} cm after scaling");
+    }
+    let a = load("samples/lifting_arm_50cm_modelA_22deg.json");
+    for seam in ["Root Cap Seam", "Tip Cap Seam", "Collar-to-Proximal Seam"] {
+        let g = max_init_seam_gap_cm(&a, seam);
+        assert!(g < 0.3, "modelA {seam}: init gap {g:.2} cm");
+    }
+}
+

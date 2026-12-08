@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::model::fabrication::{build_fabrication_project, resolve_seam_construction};
 use crate::model::geometry::*;
 use crate::model::types::*;
 
@@ -96,9 +97,17 @@ fn compute_plot_bounds(project: &InflatableProject) -> PlotBoundsMm {
 }
 
 /// Export the project's 2D pattern pieces (with seam allowance cut lines, sew lines,
-/// internal sew lines, alignment notches, grainlines, and 1:1 scale bar) to an exact
-/// 1:1 physical-scale SVG document (`1 SVG user unit = 1 mm`).
+/// internal sew lines, fold/join lines, alignment notches, grainlines, top-stitch/reversed
+/// seam guide, and 1:1 scale bar) to an exact 1:1 physical-scale SVG document (`1 SVG user unit = 1 mm`).
+///
+/// Any seams marked `SeamConstruction::JoinedFold` are automatically merged non-destructively
+/// into continuous cut pieces with dashed fold/reference lines.
 pub fn export_project_to_svg(project: &InflatableProject) -> String {
+    let fab = build_fabrication_project(project);
+    export_prepared_project_to_svg(&fab.project)
+}
+
+fn export_prepared_project_to_svg(project: &InflatableProject) -> String {
     let b = compute_plot_bounds(project);
     let to_svg_x = |wx_cm: f64| -> f64 { (wx_cm - b.min_x_cm) * 10.0 + b.margin_mm };
     let to_svg_y = |wy_cm: f64| -> f64 { (b.max_y_cm - wy_cm) * 10.0 + b.margin_mm };
@@ -107,6 +116,7 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
     let mut cut_holes_svg = String::new();
     let mut sew_line_svg = String::new();
     let mut internal_sew_svg = String::new();
+    let mut fold_lines_svg = String::new();
     let mut notches_svg = String::new();
     let mut grain_svg = String::new();
     let mut labels_svg = String::new();
@@ -204,7 +214,7 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
             }
         }
 
-        // 4. Internal Sew Lines (INTERNAL_SEW_LINES)
+        // 4. Internal Sew Lines (INTERNAL_SEW_LINES) & Continuous Fold/Join Lines (FOLD_LINES)
         for iline in &piece.internal_lines {
             if iline.points.len() >= 2 {
                 let mut d = String::new();
@@ -220,12 +230,29 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
                 if iline.closed && iline.points.len() >= 3 {
                     d.push_str(" Z");
                 }
-                let _ = writeln!(
-                    internal_sew_svg,
-                    "    <path id=\"iline_{}_{}\" d=\"{d}\" />",
-                    xml_escape(&piece.id),
-                    xml_escape(&iline.id)
-                );
+                if iline.is_fold_line {
+                    let _ = writeln!(
+                        fold_lines_svg,
+                        "    <path id=\"fold_{}_{}\" d=\"{d}\" />",
+                        xml_escape(&piece.id),
+                        xml_escape(&iline.id)
+                    );
+                    let mid = iline.points[iline.points.len() / 2];
+                    let fx = to_svg_x(piece.offset_x + mid.x);
+                    let fy = to_svg_y(piece.offset_y + mid.y) - 2.2;
+                    let _ = writeln!(
+                        labels_svg,
+                        "    <text x=\"{fx:.2}\" y=\"{fy:.2}\" fill=\"#0F766E\" text-anchor=\"middle\" font-size=\"2.7\" font-weight=\"bold\">{}</text>",
+                        xml_escape(&iline.name)
+                    );
+                } else {
+                    let _ = writeln!(
+                        internal_sew_svg,
+                        "    <path id=\"iline_{}_{}\" d=\"{d}\" />",
+                        xml_escape(&piece.id),
+                        xml_escape(&iline.id)
+                    );
+                }
             }
         }
 
@@ -335,6 +362,8 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
 
     for (si, seam) in project.seams.iter().enumerate() {
         let seam_tag = format!("S{}", si + 1);
+        let resolved_constr = resolve_seam_construction(project, seam);
+        let constr_tag = resolved_constr.badge_tag();
         let col = if seam.color.starts_with('#') {
             seam.color.as_str()
         } else {
@@ -385,7 +414,9 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
                 continue;
             }
 
-            // Colored dashed sew-line overlay for this seam edge
+            // Colored seam-line overlay styled by construction type:
+            // - TopStitched: long-dash primary line + fine 3.5 mm inset parallel top-stitch track
+            // - Reversed (No Top-Stitch): bold short-dot/dash line (single track)
             let mut d = String::new();
             for (i, p) in pts.iter().enumerate() {
                 let sx = to_svg_x(piece.offset_x + p.x);
@@ -396,10 +427,44 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
                     let _ = write!(d, " L {sx:.3} {sy:.3}");
                 }
             }
+            let (sw, dash) = match resolved_constr {
+                SeamConstruction::Reversed => ("0.95", "1.8,1.8"),
+                _ => ("0.70", "4.5,1.6"),
+            };
             let _ = writeln!(
                 seam_guide_svg,
-                "    <path d=\"{d}\" fill=\"none\" stroke=\"{col}\" stroke-width=\"0.70\" stroke-dasharray=\"4.0,1.8\" />"
+                "    <path d=\"{d}\" fill=\"none\" stroke=\"{col}\" stroke-width=\"{sw}\" stroke-dasharray=\"{dash}\" />"
             );
+            // Draw parallel inner top-stitch track (3.5 mm inside sew line) for TopStitched outer boundary seams
+            if resolved_constr == SeamConstruction::TopStitched
+                && m.kind == SeamMemberKind::Boundary
+                && !is_hole
+                && pts.len() >= 2
+            {
+                let inset_cm = 0.35;
+                let mut d_ts = String::new();
+                for i in 0..pts.len() {
+                    let prev = pts[i.saturating_sub(1)];
+                    let next = pts[(i + 1).min(pts.len() - 1)];
+                    let tx = next.x - prev.x;
+                    let ty = next.y - prev.y;
+                    let tl = tx.hypot(ty).max(1e-9);
+                    // CCW outer boundary -> inward normal is (-ty/tl, tx/tl)
+                    let in_x = -ty / tl;
+                    let in_y = tx / tl;
+                    let sx = to_svg_x(piece.offset_x + pts[i].x + in_x * inset_cm);
+                    let sy = to_svg_y(piece.offset_y + pts[i].y + in_y * inset_cm);
+                    if i == 0 {
+                        let _ = write!(d_ts, "M {sx:.3} {sy:.3}");
+                    } else {
+                        let _ = write!(d_ts, " L {sx:.3} {sy:.3}");
+                    }
+                }
+                let _ = writeln!(
+                    seam_guide_svg,
+                    "    <path d=\"{d_ts}\" fill=\"none\" stroke=\"{col}\" stroke-width=\"0.35\" stroke-dasharray=\"2.2,1.6\" opacity=\"0.80\" />"
+                );
+            }
 
             // Stitch direction arrowhead centered at midpoint
             let (mid_local, tang_world) = polyline_mid_tangent(&pts, m.reverse);
@@ -458,9 +523,9 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
                 (lx, ly, anchor)
             };
             let badge_txt = if length_cm >= 12.0 {
-                format!("{seam_tag} {short_name}")
+                format!("{seam_tag} [{constr_tag}] {short_name}")
             } else {
-                seam_tag.clone()
+                format!("{seam_tag} [{constr_tag}]")
             };
             let _ = writeln!(
                 seam_guide_svg,
@@ -498,11 +563,17 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
         xml_escape(&project.name),
         xml_escape(&project.material.name)
     );
+    let _ = writeln!(
+        labels_svg,
+        "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-size=\"2.9\" fill=\"#475569\">Seam Key: [TS] Top-Stitch / Flat-Fell (double track) | [REV] Reversed / Inside-Out (NO top-stitch) | Dash-Dot = Fold / Joined Cloth</text>",
+        bar_x0,
+        bar_y + 5.5
+    );
 
     format!(
         r##"<?xml version="1.0" encoding="UTF-8"?>
 <!-- InflataCAD 1:1 Plotter Export (Units: millimeters, 1 user unit = 1 mm) -->
-<!-- Layers: CUT_OUTER (red solid), CUT_HOLES (red solid), SEW_LINE (blue dashed), INTERNAL_SEW_LINES (magenta dashed), ALIGNMENT_NOTCHES (orange), SEAM_GUIDE (color-coded seam edges, arrows & IDs) -->
+<!-- Layers: CUT_OUTER (red solid), CUT_HOLES (red solid), SEW_LINE (blue dashed), FOLD_LINES (teal dash-dot), INTERNAL_SEW_LINES (magenta dashed), ALIGNMENT_NOTCHES (orange), SEAM_GUIDE (color-coded [TS] top-stitched vs [REV] reversed seams) -->
 <svg xmlns="http://www.w3.org/2000/svg"
      width="{w:.3}mm" height="{h:.3}mm"
      viewBox="0 0 {w:.3} {h:.3}">
@@ -514,6 +585,8 @@ pub fn export_project_to_svg(project: &InflatableProject) -> String {
 {sew_line_svg}  </g>
   <g id="SEAM_GUIDE" fill="none">
 {seam_guide_svg}  </g>
+  <g id="FOLD_LINES" fill="none" stroke="#0F766E" stroke-width="0.45" stroke-dasharray="7.0,2.5,1.5,2.5">
+{fold_lines_svg}  </g>
   <g id="INTERNAL_SEW_LINES" fill="none" stroke="#DB2777" stroke-width="0.32" stroke-dasharray="2.0,1.5">
 {internal_sew_svg}  </g>
   <g id="ALIGNMENT_NOTCHES" fill="none" stroke="#EA580C" stroke-width="0.35">
@@ -574,9 +647,18 @@ fn write_dxf_text(out: &mut String, layer: &str, x_mm: f64, y_mm: f64, height_mm
 }
 
 /// Export the project's 2D pattern pieces (with seam allowance cut lines, sew lines,
-/// internal sew lines, alignment notches, grainlines, and 1:1 scale bar) to an AutoCAD R12
-/// (`AC1009`) ASCII DXF file in physical millimeters (`1 DXF unit = 1 mm`).
+/// internal sew lines, fold/join lines, alignment notches, grainlines, seam construction tags,
+/// and 1:1 scale bar) to an AutoCAD R12 (`AC1009`) ASCII DXF file in physical millimeters
+/// (`1 DXF unit = 1 mm`).
+///
+/// Any seams marked `SeamConstruction::JoinedFold` are automatically merged non-destructively
+/// into continuous cut pieces with fold/reference lines on the `FOLD_LINES` layer.
 pub fn export_project_to_dxf(project: &InflatableProject) -> String {
+    let fab = build_fabrication_project(project);
+    export_prepared_project_to_dxf(&fab.project)
+}
+
+fn export_prepared_project_to_dxf(project: &InflatableProject) -> String {
     let b = compute_plot_bounds(project);
     let mut out = String::with_capacity(16_384);
 
@@ -587,15 +669,16 @@ pub fn export_project_to_dxf(project: &InflatableProject) -> String {
     );
 
     // TABLES section with dedicated cutter/plotter layers
-    let _ = write!(out, "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n7\n");
+    let _ = write!(out, "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n8\n");
     let layers = [
         ("CUT_OUTER", 1),    // Red: Outer cut boundary (with seam allowance)
         ("CUT_HOLES", 1),    // Red: Inner hole cut boundary
         ("SEW_LINE", 5),     // Blue: Original pattern sew/stitch line
+        ("FOLD_LINES", 4),   // Cyan: Continuous fabric fold / joined seam reference lines
         ("INTERNAL_SEW", 6), // Magenta: Internal sew lines
         ("NOTCHES", 30),     // Orange: Tailor's alignment notches
         ("GRAINLINE", 3),    // Green: Fabric warp grain direction
-        ("LABELS", 7),       // White/Black: Piece annotations & 100mm scale bar
+        ("LABELS", 7),       // White/Black: Piece annotations, [TS]/[REV] tags & 100mm scale bar
     ];
     for (name, color) in layers {
         let _ = write!(
@@ -657,16 +740,32 @@ pub fn export_project_to_dxf(project: &InflatableProject) -> String {
             }
         }
 
-        // 4. Internal Sew Lines (INTERNAL_SEW)
+        // 4. Internal Sew Lines (INTERNAL_SEW) & Fold/Join Lines (FOLD_LINES)
         for iline in &piece.internal_lines {
+            let layer = if iline.is_fold_line {
+                "FOLD_LINES"
+            } else {
+                "INTERNAL_SEW"
+            };
             write_dxf_polyline(
                 &mut out,
-                "INTERNAL_SEW",
+                layer,
                 &iline.points,
                 piece.offset_x,
                 piece.offset_y,
                 iline.closed && iline.points.len() >= 3,
             );
+            if iline.is_fold_line && iline.points.len() >= 2 {
+                let mid = iline.points[iline.points.len() / 2];
+                write_dxf_text(
+                    &mut out,
+                    "LABELS",
+                    (piece.offset_x + mid.x) * 10.0,
+                    (piece.offset_y + mid.y) * 10.0 + 2.0,
+                    2.8,
+                    &iline.name,
+                );
+            }
         }
 
         // 5. Alignment Notches (NOTCHES)
@@ -724,6 +823,33 @@ pub fn export_project_to_dxf(project: &InflatableProject) -> String {
         );
     }
 
+    // 6b. Seam construction tags ([TS] Top-Stitched vs [REV] Reversed / No Top-Stitch)
+    for (si, seam) in project.seams.iter().enumerate() {
+        let resolved = resolve_seam_construction(project, seam);
+        let tag = format!("S{} [{}]", si + 1, resolved.badge_tag());
+        for m in &seam.members {
+            let Some(piece) = project.pieces.iter().find(|p| p.id == m.piece_id) else {
+                continue;
+            };
+            if m.kind != SeamMemberKind::Boundary {
+                continue;
+            }
+            let Some(side_idx) = m.side_index else {
+                continue;
+            };
+            let Some(side) = get_boundary_sides(piece)
+                .into_iter()
+                .find(|s| s.side_index == side_idx)
+            else {
+                continue;
+            };
+            let inset = if side.is_full_loop { 0.0 } else { 1.4 };
+            let lx = (piece.offset_x + side.midpoint.x - side.normal.x * inset) * 10.0;
+            let ly = (piece.offset_y + side.midpoint.y - side.normal.y * inset) * 10.0;
+            write_dxf_text(&mut out, "LABELS", lx, ly, 2.8, &tag);
+        }
+    }
+
     // 7. 100 mm (10.0 cm) 1:1 Calibration Scale Bar below pieces
     let scale_x_cm = b.min_x_cm;
     let scale_y_cm = b.min_y_cm - 4.0;
@@ -741,7 +867,10 @@ pub fn export_project_to_dxf(project: &InflatableProject) -> String {
         scale_x_cm * 10.0,
         scale_y_cm * 10.0 - 5.0,
         3.5,
-        &format!("100 mm (10.0 cm) 1:1 Scale Check - {}", project.name),
+        &format!(
+            "100 mm (10.0 cm) 1:1 Scale Check - {} | [TS]=Top-Stitch [REV]=Reversed(No TS) FOLD_LINES=Joined",
+            project.name
+        ),
     );
 
     let _ = write!(out, "0\nENDSEC\n0\nEOF\n");
@@ -749,22 +878,34 @@ pub fn export_project_to_dxf(project: &InflatableProject) -> String {
 }
 
 /// Writes a 1:1 plotter file (`.svg` or `.dxf`, determined by path extension) to disk.
+/// Automatically joins any seams marked `SeamConstruction::JoinedFold` non-destructively.
 pub fn save_plotter_file(path: &Path, project: &InflatableProject) -> Result<String, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("svg")
         .to_ascii_lowercase();
+    let fab = build_fabrication_project(project);
     let (content, fmt_label) = if ext == "dxf" {
-        (export_project_to_dxf(project), "DXF (1:1 mm)")
+        (export_prepared_project_to_dxf(&fab.project), "DXF (1:1 mm)")
     } else {
-        (export_project_to_svg(project), "SVG (1:1 mm)")
+        (export_prepared_project_to_svg(&fab.project), "SVG (1:1 mm)")
     };
     std::fs::write(path, content).map_err(|e| format!("Plot export write error: {e}"))?;
+    let join_note = if fab.joined_count > 0 {
+        format!(", {} joined seam(s) merged", fab.joined_count)
+    } else {
+        String::new()
+    };
+    let warn_note = if fab.warnings.is_empty() {
+        String::new()
+    } else {
+        format!(" [{} warning(s)]", fab.warnings.len())
+    };
     Ok(format!(
-        "Exported {fmt_label} plot ({} pieces, default +{:.2} cm allowance) to {}",
-        project.pieces.len(),
-        project.default_seam_allowance_cm,
+        "Exported {fmt_label} plot ({} pieces{join_note}, default +{:.2} cm allowance) to {}{warn_note}",
+        fab.project.pieces.len(),
+        fab.project.default_seam_allowance_cm,
         path.display()
     ))
 }

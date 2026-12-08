@@ -82,7 +82,8 @@ pub fn validate_project(project: &InflatableProject) -> Vec<ValidationIssue> {
         }
     }
 
-    // 4. Seams: fewer than 2 members, missing piece refs, length mismatch > 0.5 cm
+    // 4. Seams: fewer than 2 members, missing piece refs, length mismatch > 0.5 cm, duplicates
+    let mut seen_seam_sigs: HashMap<Vec<(String, u8, usize, String)>, usize> = HashMap::new();
     for (idx, s) in project.seams.iter().enumerate() {
         let seam_label = format!("Seam #{}", idx + 1);
         if s.members.len() < 2 {
@@ -94,6 +95,35 @@ pub fn validate_project(project: &InflatableProject) -> Vec<ValidationIssue> {
                 ),
                 target: IssueTarget::Seam(s.id.clone()),
             });
+        }
+
+        let mut sig: Vec<(String, u8, usize, String)> = s
+            .members
+            .iter()
+            .map(|m| {
+                (
+                    m.piece_id.clone(),
+                    match m.kind {
+                        crate::model::types::SeamMemberKind::Boundary => 0,
+                        crate::model::types::SeamMemberKind::Internal => 1,
+                    },
+                    m.side_index.unwrap_or(0),
+                    m.internal_line_id.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        sig.sort();
+        if let Some(&prev_idx) = seen_seam_sigs.get(&sig) {
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Warn,
+                message: format!(
+                    "{seam_label} duplicates Seam #{} (identical edges).",
+                    prev_idx + 1
+                ),
+                target: IssueTarget::Seam(s.id.clone()),
+            });
+        } else if !sig.is_empty() {
+            seen_seam_sigs.insert(sig, idx);
         }
 
         let mut min_len = f64::INFINITY;
@@ -130,6 +160,64 @@ pub fn validate_project(project: &InflatableProject) -> Vec<ValidationIssue> {
                     max_len
                 ),
                 target: IssueTarget::Seam(s.id.clone()),
+            });
+        }
+
+        if s.construction == crate::model::types::SeamConstruction::JoinedFold {
+            if let Err(reason) = crate::model::fabrication::check_seam_joinability(project, idx) {
+                issues.push(ValidationIssue {
+                    severity: IssueSeverity::Warn,
+                    message: format!(
+                        "{seam_label} is marked Joined / Fold, but cannot be flat-joined: {reason}."
+                    ),
+                    target: IssueTarget::Seam(s.id.clone()),
+                });
+            }
+        }
+    }
+
+    // 5. Detect reinforcement patches accidentally assigned to their host's chamber
+    // (sewn exclusively onto internal lines of pieces already in the same chamber)
+    for p in &project.pieces {
+        let Some(cid) = p.chamber_in else {
+            continue;
+        };
+        if p.chamber_out.is_some() {
+            continue;
+        }
+        let mut seam_count = 0usize;
+        let mut all_same_chamber_internal = true;
+        for s in &project.seams {
+            if !s.members.iter().any(|m| m.piece_id == p.id) {
+                continue;
+            }
+            seam_count += 1;
+            let others: Vec<_> = s.members.iter().filter(|m| m.piece_id != p.id).collect();
+            if others.is_empty() {
+                all_same_chamber_internal = false;
+                break;
+            }
+            for om in others {
+                let host_same_ch = piece_map
+                    .get(om.piece_id.as_str())
+                    .is_some_and(|hp| hp.chamber_in == Some(cid) || hp.chamber_out == Some(cid));
+                if om.kind != crate::model::types::SeamMemberKind::Internal || !host_same_ch {
+                    all_same_chamber_internal = false;
+                    break;
+                }
+            }
+            if !all_same_chamber_internal {
+                break;
+            }
+        }
+        if seam_count >= 2 && all_same_chamber_internal {
+            issues.push(ValidationIssue {
+                severity: IssueSeverity::Warn,
+                message: format!(
+                    "Piece '{}' is sewn onto internal lines of Chamber {cid} while also assigned to Chamber {cid}. If it is a reinforcement patch, set In/Out to Outside/Outside so it does not add unbalanced pressure.",
+                    p.name
+                ),
+                target: IssueTarget::Piece(p.id.clone()),
             });
         }
     }
@@ -194,9 +282,43 @@ pub fn delete_pieces(project: &mut InflatableProject, piece_ids: &[String]) -> D
         return summary;
     }
 
+    let mut host_lines_to_remove: Vec<(String, String)> = Vec::new();
     for p in &project.pieces {
         if id_set.contains(p.id.as_str()) {
             summary.removed_names.push(p.name.clone());
+            // When deleting a linked reinforcement patch, also remove its managed sew lines on host cloth
+            match &p.patch_link {
+                Some(crate::model::types::PatchLink::Interior {
+                    host_piece_id,
+                    host_outline_line_id,
+                    host_stitch_line_ids,
+                    ..
+                }) => {
+                    host_lines_to_remove.push((host_piece_id.clone(), host_outline_line_id.clone()));
+                    for lid in host_stitch_line_ids {
+                        host_lines_to_remove.push((host_piece_id.clone(), lid.clone()));
+                    }
+                }
+                Some(crate::model::types::PatchLink::SeamBridge {
+                    piece_a_id,
+                    outline_a_line_id,
+                    stitch_a_line_ids,
+                    piece_b_id,
+                    outline_b_line_id,
+                    stitch_b_line_ids,
+                    ..
+                }) => {
+                    host_lines_to_remove.push((piece_a_id.clone(), outline_a_line_id.clone()));
+                    for lid in stitch_a_line_ids {
+                        host_lines_to_remove.push((piece_a_id.clone(), lid.clone()));
+                    }
+                    host_lines_to_remove.push((piece_b_id.clone(), outline_b_line_id.clone()));
+                    for lid in stitch_b_line_ids {
+                        host_lines_to_remove.push((piece_b_id.clone(), lid.clone()));
+                    }
+                }
+                None => {}
+            }
         }
     }
     if summary.removed_names.is_empty() {
@@ -205,6 +327,28 @@ pub fn delete_pieces(project: &mut InflatableProject, piece_ids: &[String]) -> D
 
     project.pieces.retain(|p| !id_set.contains(p.id.as_str()));
     for p in &mut project.pieces {
+        if !host_lines_to_remove.is_empty() {
+            p.internal_lines.retain(|l| {
+                !host_lines_to_remove
+                    .iter()
+                    .any(|(hp, hl)| hp == &p.id && hl == &l.id)
+            });
+        }
+        if let Some(link) = &p.patch_link {
+            let host_deleted = match link {
+                crate::model::types::PatchLink::Interior { host_piece_id, .. } => {
+                    id_set.contains(host_piece_id.as_str())
+                }
+                crate::model::types::PatchLink::SeamBridge {
+                    piece_a_id,
+                    piece_b_id,
+                    ..
+                } => id_set.contains(piece_a_id.as_str()) || id_set.contains(piece_b_id.as_str()),
+            };
+            if host_deleted {
+                p.patch_link = None;
+            }
+        }
         if p.symmetry_link
             .as_ref()
             .is_some_and(|l| id_set.contains(l.target_piece_id.as_str()))

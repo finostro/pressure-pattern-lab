@@ -511,6 +511,7 @@ pub fn create_rectangle_piece(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     }
 }
 
@@ -559,6 +560,7 @@ pub fn create_circle_piece(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     }
 }
 
@@ -619,6 +621,7 @@ pub fn create_half_disc_piece(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     }
 }
 
@@ -687,6 +690,7 @@ pub fn create_lens_piece(
         seam_allowance_cm: None,
         side_seam_allowance_cm: std::collections::BTreeMap::new(),
         material_override: None,
+        patch_link: None,
     }
 }
 
@@ -1354,6 +1358,52 @@ pub fn scale_init3d(hint: &Option<Init3DHint>, factor: f64) -> Option<Init3DHint
     })
 }
 
+/// Returns a hint that places local 2D point `q + (sx, sy)` where `hint` placed `q`.
+pub fn shift_init3d_local(hint: &Option<Init3DHint>, sx: f64, sy: f64) -> Option<Init3DHint> {
+    let mut h = hint.clone()?;
+    match &mut h {
+        Init3DHint::Cylinder {
+            radius_cm,
+            origin_cm,
+            angle_offset_rad,
+            y_sign,
+            ..
+        } => {
+            *angle_offset_rad -= sx / radius_cm.max(0.05);
+            origin_cm[1] -= *y_sign as f64 * sy;
+        }
+        Init3DHint::CylinderX {
+            radius_cm,
+            origin_cm,
+            angle_offset_rad,
+            x_sign,
+            wrap_y,
+            ..
+        } => {
+            let r = radius_cm.max(0.05);
+            if *wrap_y {
+                *angle_offset_rad -= sy / r;
+                origin_cm[0] -= *x_sign as f64 * sx;
+            } else {
+                *angle_offset_rad -= sx / r;
+                origin_cm[0] -= *x_sign as f64 * sy;
+            }
+        }
+        Init3DHint::Plane {
+            origin_cm,
+            axis_x,
+            axis_y,
+            ..
+        } => {
+            for k in 0..3 {
+                origin_cm[k] -= sx * axis_x[k] + sy * axis_y[k];
+            }
+        }
+        Init3DHint::LensCurved { .. } => {}
+    }
+    Some(h)
+}
+
 pub fn scale_piece_xy(piece: &PatternPiece, factor_x: f64, factor_y: f64) -> PatternPiece {
     let fx = factor_x.clamp(0.05, 20.0);
     let fy = factor_y.clamp(0.05, 20.0);
@@ -1390,7 +1440,9 @@ pub fn scale_piece_xy(piece: &PatternPiece, factor_x: f64, factor_y: f64) -> Pat
         }
     }
     if is_uniform {
-        next.init3d = scale_init3d(&next.init3d, fx);
+        // 2D scales about the centroid but `scale_init3d` scales about the local origin.
+        let scaled = scale_init3d(&next.init3d, fx);
+        next.init3d = shift_init3d_local(&scaled, c.x * (1.0 - fx), c.y * (1.0 - fy));
         match &mut next.parametric {
             ParametricMeta::Circle { radius, .. } => *radius *= fx,
             ParametricMeta::HalfDisc { radius, .. } => *radius *= fx,
@@ -1530,6 +1582,7 @@ pub fn apply_symmetry_transform(
                         .collect(),
                     closed: l.closed,
                     point_anchors: l.point_anchors.clone(),
+                    is_fold_line: l.is_fold_line,
                 })
                 .collect();
             next.parametric = ParametricMeta::Polygon;
@@ -1583,6 +1636,7 @@ pub fn apply_symmetry_transform(
                         .collect(),
                     closed: l.closed,
                     point_anchors: l.point_anchors.clone(),
+                    is_fold_line: l.is_fold_line,
                 })
                 .collect();
             next.parametric = ParametricMeta::Polygon;
@@ -1636,6 +1690,7 @@ pub fn apply_symmetry_transform(
                         .collect(),
                     closed: l.closed,
                     point_anchors: l.point_anchors.clone(),
+                    is_fold_line: l.is_fold_line,
                 })
                 .collect();
             next.parametric = ParametricMeta::Polygon;
@@ -1677,6 +1732,7 @@ pub fn create_symmetry_copy(source: &PatternPiece, mode: SymmetryMode) -> Patter
     });
     copy.init3d = None;
     copy.is_base = None;
+    copy.patch_link = None;
     copy
 }
 
@@ -2016,6 +2072,8 @@ pub fn propagate_symmetry(
             }
         }
     }
+    let changed_ids: Vec<String> = visited_pieces.into_iter().collect();
+    crate::model::patch::sync_linked_patches(&mut next, &changed_ids);
     next
 }
 
@@ -2284,6 +2342,7 @@ pub fn add_internal_sew_line_ex(
         points,
         closed: eff_closed,
         point_anchors,
+        is_fold_line: false,
     });
     id
 }
@@ -2642,7 +2701,7 @@ pub fn translate_internal_line(
     next
 }
 
-fn ensure_internal_point_anchors(line: &mut InternalSewLine) {
+pub(crate) fn ensure_internal_point_anchors(line: &mut InternalSewLine) {
     let n = line.points.len();
     if line.point_anchors.len() != n {
         line.point_anchors = (0..n)

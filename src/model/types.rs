@@ -296,6 +296,10 @@ pub struct InternalSewLine {
     /// while non-anchor points act as smooth curve control points within a segment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub point_anchors: Vec<bool>,
+    /// True when this line marks a continuous fabric fold/join reference line (no seam/stitching)
+    /// created by joining two pieces for printing/fabrication.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_fold_line: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -474,6 +478,64 @@ pub enum Init3DHint {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PatchStitchKind {
+    BoxX,
+    Cross,
+    PerimeterOnly,
+}
+
+impl PatchStitchKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BoxX => "Box-X",
+            Self::Cross => "Cross (+)",
+            Self::PerimeterOnly => "Perimeter",
+        }
+    }
+}
+
+/// Live parametric link between a reinforcement patch piece and the internal sew lines
+/// on its host cloth piece(s), keeping the patch shape, stitch lines, and seams synchronized
+/// whenever either the host sew lines or the patch piece is edited.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case")]
+pub enum PatchLink {
+    #[serde(rename_all = "camelCase")]
+    Interior {
+        host_piece_id: String,
+        host_outline_line_id: String,
+        stitch: PatchStitchKind,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        host_stitch_line_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        patch_stitch_line_ids: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SeamBridge {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        bridged_seam_id: String,
+        piece_a_id: String,
+        side_a_index: usize,
+        side_a_reverse: bool,
+        outline_a_line_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stitch_a_line_ids: Vec<String>,
+        piece_b_id: String,
+        side_b_index: usize,
+        side_b_reverse: bool,
+        outline_b_line_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stitch_b_line_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        patch_stitch_a_line_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        patch_stitch_b_line_ids: Vec<String>,
+        stitch: PatchStitchKind,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BendRole {
     Upper,
@@ -516,6 +578,9 @@ pub struct PatternPiece {
     /// Optional per-piece fabric (falls back to `project.material`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material_override: Option<FabricMaterial>,
+    /// Optional live reinforcement-patch link to host cloth internal sew line(s)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_link: Option<PatchLink>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +657,56 @@ impl SeamFoldHint {
     }
 }
 
+/// Fabrication / sewing construction method for a seam.
+///
+/// Controls three things consistently across the 2D editor, 1:1 plotter export, and 3D solver:
+/// - **Printing / pattern layout**: `JoinedFold` merges the two flat-compatible pieces into one
+///   continuous cut pattern with a fold/reference line (eliminating the physical seam).
+/// - **Sewing sequence & machine access**: distinguishes open seams that can be flat-felled /
+///   top-stitched (`TopStitched`) from blind/closing seams that must be sewn right-sides-together
+///   and reversed (`Reversed`, e.g., long cylinder tube seams).
+/// - **Simulation seam strength**: `JoinedFold` behaves as continuous cloth (no seam rip, slip,
+///   or micro-leakage); `TopStitched` carries a ~25% strength bonus over plain `Reversed` lockstitch
+///   (capped at cloth break strength).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SeamConstruction {
+    /// Automatically infer from seam topology: self-seams (rolling a piece into a closed tube/sleeve)
+    /// resolve to `Reversed`; open multi-piece seams resolve to `TopStitched`.
+    #[default]
+    Auto,
+    /// Open seam accessible flat under the machine — can be pressed & top-stitched / flat-felled.
+    TopStitched,
+    /// Blind / closing seam sewn inside-out and reversed — cannot be top-stitched (e.g. long tube seam).
+    Reversed,
+    /// Continuous cloth / fold: pieces are joined into one cut piece on export (no physical seam).
+    JoinedFold,
+}
+
+impl SeamConstruction {
+    pub fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::TopStitched => "Top-Stitched",
+            Self::Reversed => "Reversed (No TS)",
+            Self::JoinedFold => "Joined / Fold",
+        }
+    }
+
+    pub fn badge_tag(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::TopStitched => "TS",
+            Self::Reversed => "REV",
+            Self::JoinedFold => "FOLD",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Seam {
@@ -602,6 +717,8 @@ pub struct Seam {
     pub color: String,
     #[serde(default, skip_serializing_if = "SeamFoldHint::is_auto")]
     pub fold_hint: SeamFoldHint,
+    #[serde(default, skip_serializing_if = "SeamConstruction::is_auto")]
+    pub construction: SeamConstruction,
 }
 
 fn default_valve_orifice_mm() -> f64 {

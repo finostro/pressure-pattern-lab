@@ -789,6 +789,10 @@ impl InflatableSolver {
 
         self.newton_write_stress(st, ld);
         self.compute_vertex_normals();
+        if !self.mesh.chamber_surfaces.is_empty() {
+            self.cached_overlap_liters = self.compute_chamber_overlap_liters();
+        }
+        self.last_health = self.evaluate_health(false);
         self.last_convergence_residual = st.residual;
         self.step_count += 1;
         st.written = self.positions.clone();

@@ -36,7 +36,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"),
     ("Ctrl+1 / 2 / 3", "Switch Workspace (Pattern / Simulate / Split)"),
     ("Space", "Play / Pause simulation"),
-    ("1 – 6 (in 2D view)", "Select / Split / Curve / Sew Line / Sew / Weight"),
+    ("1 – 7 (in 2D view)", "Select / Split / Curve / Sew Line / Sew / Weight / Patch"),
     ("Shift (in 2D view)", "Bypass snap · Shift+Click/Drag multi-select"),
     ("Ctrl (2D resize / 3D gizmo)", "2D Free aspect resize · 3D Gizmo snap (0.5 cm / 15°)"),
     ("F", "2D Sew: Flip edge direction · 3D: Frame selection/all"),
@@ -727,6 +727,7 @@ impl InflataCadApp {
                 (egui::Key::Num4, EditorTool::DrawInternalLine),
                 (egui::Key::Num5, EditorTool::Sew),
                 (egui::Key::Num6, EditorTool::MountWeight),
+                (egui::Key::Num7, EditorTool::ReinforcementPatch),
             ];
             for (k, t) in tool_keys {
                 if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k)) && self.editor2d.tool != t {
@@ -860,7 +861,7 @@ impl InflataCadApp {
                 if ui
                     .button("Export 1:1 SVG Plotter File (*.svg)…")
                     .on_hover_text(
-                        "Export 1:1 physical-scale SVG (mm) with CUT_OUTER, SEW_LINE, and ALIGNMENT_NOTCHES",
+                        "Export 1:1 physical-scale SVG (mm): automatically merges Joined/Fold seams, adds FOLD_LINES, and labels [TS] Top-Stitched vs [REV] Reversed seams",
                     )
                     .clicked()
                 {
@@ -870,7 +871,7 @@ impl InflataCadApp {
                 if ui
                     .button("Export 1:1 DXF Cutter/CAD File (*.dxf)…")
                     .on_hover_text(
-                        "Export AutoCAD R12 1:1 metric DXF (mm) with layered cut/sew/notch geometry",
+                        "Export AutoCAD R12 1:1 metric DXF (mm): automatically merges Joined/Fold seams, adds FOLD_LINES layer, and tags [TS] vs [REV] seams",
                     )
                     .clicked()
                 {
