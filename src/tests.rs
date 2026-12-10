@@ -8166,34 +8166,43 @@ mod ui_improvement_tests {
         let mut wf = FileWorkflowState::default();
         assert_eq!(
             wf.window_title("Knee Actuator"),
-            "Knee Actuator — InflataCAD"
+            "Knee Actuator — Pressure Pattern Lab"
         );
-        assert_eq!(wf.window_title(""), "Untitled — InflataCAD");
+        assert_eq!(wf.window_title(""), "Untitled — Pressure Pattern Lab");
 
         wf.mark_dirty();
         assert!(wf.is_dirty);
         assert_eq!(
             wf.window_title("Knee Actuator"),
-            "Knee Actuator* — InflataCAD"
+            "Knee Actuator* — Pressure Pattern Lab"
         );
 
         wf.on_opened(PathBuf::from("/tmp/my_pouch.json"));
         assert!(!wf.is_dirty);
-        assert_eq!(wf.window_title("Ignored"), "my_pouch.json — InflataCAD");
+        assert_eq!(
+            wf.window_title("Ignored"),
+            "my_pouch.json — Pressure Pattern Lab"
+        );
 
         wf.mark_dirty();
-        assert_eq!(wf.window_title("Ignored"), "my_pouch.json* — InflataCAD");
+        assert_eq!(
+            wf.window_title("Ignored"),
+            "my_pouch.json* — Pressure Pattern Lab"
+        );
 
         wf.on_saved(PathBuf::from("/tmp/my_pouch_v2.json"));
         assert!(!wf.is_dirty);
-        assert_eq!(wf.window_title("Ignored"), "my_pouch_v2.json — InflataCAD");
+        assert_eq!(
+            wf.window_title("Ignored"),
+            "my_pouch_v2.json — Pressure Pattern Lab"
+        );
 
         wf.on_new_or_preset();
         assert!(wf.current_path.is_none());
         assert!(!wf.is_dirty);
         assert_eq!(
             wf.window_title("Simple Pillow"),
-            "Simple Pillow — InflataCAD"
+            "Simple Pillow — Pressure Pattern Lab"
         );
     }
 
@@ -10092,5 +10101,138 @@ fn verify_seam_construction_affects_simulation_strength_and_leak() {
         "JoinedFold must not report sewn-seam rip tension (got SF={:.2}x, tens={:.2})",
         tel_fold.seam_safety_factor,
         tel_fold.max_seam_tension_n_per_cm
+    );
+}
+
+#[test]
+fn verify_safety_factor_coloring_and_pressure_slider_prefs() {
+    use crate::ui::colormap::{RIP_RGB, safety_factor_rgb};
+    use crate::ui::prefs::UiPrefs;
+    use crate::ui::viewport3d::ColorMode3D;
+
+    assert_eq!(ColorMode3D::SafetyFactor.as_u32(), 3);
+
+    // SF <= 1.0 -> RIP magenta
+    assert_eq!(safety_factor_rgb(1.0), RIP_RGB);
+    assert_eq!(safety_factor_rgb(1.5), RIP_RGB);
+
+    // High SF (>= 5x) is cool blue-dominant; SF = 3x is green-dominant; SF = 1.5x is warm red/orange-dominant
+    let c_hi = safety_factor_rgb(0.0);
+    let c_3x = safety_factor_rgb(1.0 / 3.0);
+    let c_15x = safety_factor_rgb(2.0 / 3.0);
+    assert!(
+        c_hi[2] > c_hi[0] && c_hi[2] > c_hi[1],
+        "SF>=5x should be cool blue: {c_hi:?}"
+    );
+    assert!(
+        c_3x[1] > c_3x[0] && c_3x[1] > c_3x[2],
+        "SF=3x should be green: {c_3x:?}"
+    );
+    assert!(
+        c_15x[0] > c_15x[1] && c_15x[1] > c_15x[2],
+        "SF=1.5x should be amber/orange: {c_15x:?}"
+    );
+
+    // Default configurable pressure slider bounds: 0..50 kPa
+    let prefs = UiPrefs::default();
+    assert_eq!(prefs.pressure_slider_min_kpa, 0.0);
+    assert_eq!(prefs.pressure_slider_max_kpa, 50.0);
+}
+
+#[test]
+fn verify_nice_max_gore_field_snapshot_and_finite_plate() {
+    use crate::model::geometry::{create_gore_piece, get_boundary_sides, get_piece_bounds};
+    use crate::model::presets::create_simple_pillow_preset;
+    use crate::sim::InflatableSolver;
+    use crate::ui::colormap::nice_max;
+
+    // 1. nice_max clean legend ticks
+    assert_eq!(nice_max(0.0), 1.0);
+    assert!((nice_max(0.85) - 1.0).abs() < 1e-9);
+    assert!((nice_max(1.2) - 2.0).abs() < 1e-9);
+    assert!((nice_max(2.1) - 2.5).abs() < 1e-9);
+    assert!((nice_max(3.4) - 5.0).abs() < 1e-9);
+    assert!((nice_max(6.0) - 10.0).abs() < 1e-9);
+    assert!((nice_max(14.0) - 20.0).abs() < 1e-9);
+
+    // 2. Gore primitive geometry: 2 pole anchors -> 2 equal curved sewable sides
+    let gore = create_gore_piece(None, "Gore 1", 60.0, 6, 12, 0.0, 0.0, Some(1), None);
+    let sides = get_boundary_sides(&gore);
+    assert_eq!(
+        sides.len(),
+        2,
+        "Gore should have exactly 2 sewable curved sides"
+    );
+    assert!(
+        (sides[0].length_cm - sides[1].length_cm).abs() < 1e-3,
+        "Left and right gore sides must have equal arc length ({} vs {})",
+        sides[0].length_cm,
+        sides[1].length_cm
+    );
+    let gb = get_piece_bounds(&gore);
+    let expected_w = std::f64::consts::PI * 60.0 / 6.0;
+    let expected_h = std::f64::consts::PI * 60.0 / 2.0;
+    assert!(
+        (gb.width - expected_w).abs() < 0.5,
+        "Gore width {}",
+        gb.width
+    );
+    assert!(
+        (gb.height - expected_h).abs() < 0.5,
+        "Gore height {}",
+        gb.height
+    );
+
+    // 3. Field snapshot + per-seam loads + finite press plate footprint
+    let mut proj_full = create_simple_pillow_preset();
+    proj_full.chambers[0].pressure_kpa = 8.0;
+    proj_full.sim_settings.floor_enabled = true;
+    proj_full.sim_settings.press_plate_enabled = true;
+    proj_full.sim_settings.press_plate_load_n = 40.0;
+    proj_full.sim_settings.press_plate_size_cm = 0.0; // full-width plate
+
+    let mut proj_small = proj_full.clone();
+    proj_small.sim_settings.press_plate_size_cm = 12.0; // localized 12x12 cm plate
+
+    let mut solver_full = InflatableSolver::new(&proj_full);
+    let mut solver_small = InflatableSolver::new(&proj_small);
+    for _ in 0..90 {
+        solver_full.step(1.0 / 60.0, 18, 2);
+        solver_small.step(1.0 / 60.0, 18, 2);
+    }
+
+    let tel_full = solver_full.get_telemetry();
+    let tel_small = solver_small.get_telemetry();
+    assert!(
+        tel_full.plate_force_n > 10.0 && tel_small.plate_force_n > 10.0,
+        "Both plates should support the applied load: full={:.1} N, small={:.1} N",
+        tel_full.plate_force_n,
+        tel_small.plate_force_n
+    );
+    assert!(
+        tel_small.plate_contact_area_cm2 <= 12.0 * 12.0 * 1.8
+            && tel_small.plate_contact_area_cm2 > 0.0,
+        "Finite 12x12 cm plate contact area should stay bounded: {:.1} cm²",
+        tel_small.plate_contact_area_cm2
+    );
+
+    let snap = solver_full.capture_field_snapshot(&proj_full, 1);
+    assert_eq!(snap.positions.len(), solver_full.mesh.num_vertices * 3);
+    assert_eq!(snap.vert_strain_pct.len(), solver_full.mesh.num_vertices);
+    assert_eq!(snap.seam_loads.len(), proj_full.seams.len());
+    assert!(
+        snap.strain_p99_pct > 0.0,
+        "Inflated pillow should have positive p99 strain"
+    );
+    assert!(
+        snap.seam_loads
+            .iter()
+            .any(|s| s.peak_n_per_cm > 0.5 && s.mean_n_per_cm > 0.1),
+        "Per-seam telemetry must report positive peak & mean load"
+    );
+    assert!(
+        !snap.weakest_point.is_empty() && snap.weakest_point != "—",
+        "Weakest point label must be populated, got '{}'",
+        snap.weakest_point
     );
 }

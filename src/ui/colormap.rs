@@ -51,7 +51,7 @@ pub fn parse_hex_rgb(hex: &str) -> [f32; 3] {
     match parse_hex_rgb_checked(hex) {
         Some(rgb) => rgb,
         None => {
-            eprintln!("InflataCAD: invalid hex color '{hex}', using magenta fallback");
+            eprintln!("Pressure Pattern Lab: invalid hex color '{hex}', using magenta fallback");
             [1.0, 0.0, 1.0]
         }
     }
@@ -199,7 +199,71 @@ pub fn heat_rgb(t: f32, cmap: ColormapKind) -> [f32; 3] {
     }
 }
 
+#[inline]
+fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let f = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * f,
+        a[1] + (b[1] - a[1]) * f,
+        a[2] + (b[2] - a[2]) * f,
+    ]
+}
+
+/// Engineering Safety Factor colormap from local utilization `util = 1.0 / SF`.
+/// Matches `safety_factor_rgb` in `src/sim/gpu_shaders.wgsl` bit-for-bit:
+/// - `util >= 1.0` (`SF <= 1.0`): magenta `RIP_RGB` (will rip)
+/// - `0.6667..1.0` (`SF 1.5 -> 1.0`): amber/orange -> crimson red (marginal -> break)
+/// - `0.50..0.6667` (`SF 2.0 -> 1.5`): yellow -> amber/orange
+/// - `0.3333..0.50` (`SF 3.0 -> 2.0`): emerald green -> yellow
+/// - `0.20..0.3333` (`SF 5.0 -> 3.0`): cool teal-blue -> emerald green
+/// - `0.0..0.20` (`SF >= 5.0`): deep blue -> cool teal-blue (high margin)
+pub fn safety_factor_rgb(util: f32) -> [f32; 3] {
+    if util >= 1.0 {
+        return RIP_RGB;
+    }
+    let u = util.max(0.0);
+    const DEEP_BLUE: [f32; 3] = [0.10, 0.34, 0.64];
+    const TEAL_BLUE: [f32; 3] = [0.12, 0.54, 0.78];
+    const GREEN: [f32; 3] = [0.16, 0.78, 0.35];
+    const YELLOW: [f32; 3] = [0.95, 0.85, 0.16];
+    const ORANGE: [f32; 3] = [0.97, 0.55, 0.10];
+    const RED: [f32; 3] = [0.90, 0.14, 0.14];
+
+    if u < 0.20 {
+        lerp_rgb(DEEP_BLUE, TEAL_BLUE, u / 0.20)
+    } else if u < (1.0 / 3.0) {
+        lerp_rgb(TEAL_BLUE, GREEN, (u - 0.20) / ((1.0 / 3.0) - 0.20))
+    } else if u < 0.50 {
+        lerp_rgb(GREEN, YELLOW, (u - (1.0 / 3.0)) / (0.50 - (1.0 / 3.0)))
+    } else if u < (2.0 / 3.0) {
+        lerp_rgb(YELLOW, ORANGE, (u - 0.50) / ((2.0 / 3.0) - 0.50))
+    } else {
+        lerp_rgb(ORANGE, RED, (u - (2.0 / 3.0)) / (1.0 - (2.0 / 3.0)))
+    }
+}
+
 /// Default colormap helper (Turbo).
 pub fn scalar_to_rgb(t: f32) -> [f32; 3] {
     turbo_rgb(t)
+}
+
+/// Round a positive upper bound up to a clean legend tick (`1, 2, 2.5, 5, 10 × 10^k`).
+pub fn nice_max(v: f64) -> f64 {
+    if !(v.is_finite() && v > 0.0) {
+        return 1.0;
+    }
+    let e = 10.0_f64.powf(v.log10().floor());
+    let m = v / e;
+    let n = if m <= 1.0 {
+        1.0
+    } else if m <= 2.0 {
+        2.0
+    } else if m <= 2.5 {
+        2.5
+    } else if m <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    n * e
 }

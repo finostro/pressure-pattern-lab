@@ -1,7 +1,8 @@
 use eframe::egui::{self, Pos2, Rect, RichText};
 
 use crate::model::geometry::{
-    create_circle_piece, create_half_disc_piece, create_lens_piece, create_rectangle_piece,
+    create_circle_piece, create_gore_piece, create_half_disc_piece, create_lens_piece,
+    create_rectangle_piece,
 };
 use crate::model::patch::{PatchShape, PatchStitchPattern};
 use crate::model::types::{InflatableProject, SeamFoldHint, fabric_presets};
@@ -186,6 +187,16 @@ pub fn render_toolbar(
                 piece_to_add = Some(create_regular_polygon_piece("Hexagon", 14.0, 6, default_ch));
                 ui.close();
             }
+            if ui
+                .button("Balloon Gore (6-Gore, Ø60 cm)")
+                .on_hover_text("Spherical balloon gore with 2 curved sewable edges between south & north poles")
+                .clicked()
+            {
+                piece_to_add = Some(create_gore_piece(
+                    None, "Gore", 60.0, 6, 12, 0.0, 0.0, default_ch, None,
+                ));
+                ui.close();
+            }
         });
 
         ui.separator();
@@ -256,6 +267,10 @@ pub fn render_toolbar(
             out.project_changed = true;
             out.commit_history = true;
         }
+        ui.checkbox(&mut state.show_stress_overlay, "Stress on 2D")
+            .on_hover_text(
+                "Project the live 3D Strain / Tension / Safety Factor heatmap onto the flat 2D pieces (uses Safety Factor when 3D is in Chamber mode)",
+            );
         if ui
             .button("Fit")
             .on_hover_text("Fit all pattern pieces into view (Home / Ctrl+0)")

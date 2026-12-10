@@ -14,5 +14,8 @@ pub use mesher::{
     plane_center_cm, plane_origin_from_center_cm, rotate_init3d_hint, translate_init3d_hint,
 };
 pub use pneumatics::{ChamberGasState, ValveAction};
-pub use solver::{InflatableSolver, SimTelemetry, compute_chamber_overlap_liters_for_positions};
+pub use solver::{
+    InflatableSolver, SeamLoadSummary, SimFieldSnapshot, SimTelemetry,
+    compute_chamber_overlap_liters_for_positions,
+};
 pub use solver_method::SolverMethod;

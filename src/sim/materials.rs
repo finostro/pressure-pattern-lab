@@ -100,6 +100,9 @@ pub struct MaterialTable {
     /// Per-stitch effective seam break strength in N/cm (`0.0` = `JoinedFold` continuous cloth,
     /// excluded from seam rip/slip/leak checks).
     pub stitch_break_n_per_cm: Vec<f64>,
+    /// Per-stitch minimum adjacent cloth break strength in N/cm (warp/weft across both pieces),
+    /// used when evaluating `JoinedFold` continuous-cloth folds in Tension / Safety Factor views.
+    pub stitch_cloth_break_n_per_cm: Vec<f64>,
 }
 
 impl MaterialTable {
@@ -215,6 +218,7 @@ impl MaterialTable {
         let mut stitch_k = Vec::with_capacity(mesh.seam_stitches.len());
         let mut stitch_slip_gap = Vec::with_capacity(mesh.seam_stitches.len());
         let mut stitch_break_n_per_cm = Vec::with_capacity(mesh.seam_stitches.len());
+        let mut stitch_cloth_break_n_per_cm = Vec::with_capacity(mesh.seam_stitches.len());
         let piece_mat_for_range = |r_idx: usize| -> &FabricMaterial {
             mesh.piece_ranges
                 .get(r_idx)
@@ -255,9 +259,15 @@ impl MaterialTable {
                     .unwrap_or(mb.seam_break_n_per_cm);
                 (k_st, slip, ba.min(bb).max(1.0))
             };
+            let cloth_brk = ma
+                .s_warp
+                .min(ma.s_weft)
+                .min(mb.s_warp.min(mb.s_weft))
+                .max(1.0);
             stitch_k.push(k_st);
             stitch_slip_gap.push(slip);
             stitch_break_n_per_cm.push(eff_break);
+            stitch_cloth_break_n_per_cm.push(cloth_brk);
         }
 
         Self {
@@ -271,6 +281,7 @@ impl MaterialTable {
             stitch_k,
             stitch_slip_gap,
             stitch_break_n_per_cm,
+            stitch_cloth_break_n_per_cm,
         }
     }
 

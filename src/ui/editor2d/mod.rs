@@ -19,7 +19,8 @@ use crate::model::types::{
     BoundarySide, InflatableProject, PatternPiece, SeamConstruction, SeamFoldHint, SeamMember,
     SeamMemberKind, Vec2,
 };
-use crate::ui::colormap::parse_hex_color32;
+use crate::sim::{SimFieldSnapshot, SimMesh};
+use crate::ui::colormap::{ColormapKind, parse_hex_color32};
 use crate::ui::editor2d::actions::{
     commit_pending_seam, delete_handle, delete_selected_pieces, finish_internal_line,
 };
@@ -36,6 +37,17 @@ use crate::ui::editor2d::tools::{handle_pointer_interactions, update_cursor};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
+use crate::ui::viewport3d::ColorMode3D;
+
+/// Live 3D simulation field projected onto the 2D flat pattern pieces.
+pub struct PatternStressOverlay<'a> {
+    pub mesh: &'a SimMesh,
+    pub snapshot: &'a SimFieldSnapshot,
+    pub color_mode: ColorMode3D,
+    pub colormap: ColormapKind,
+    pub high_strain_pct: f64,
+    pub cloth_break_n_per_cm: f64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorTool {
@@ -190,6 +202,7 @@ pub struct PatternEditorState {
     pub snap_to_center: bool,
     pub snap_to_vertices: bool,
     pub show_stitch_links: bool,
+    pub show_stress_overlay: bool,
     pub pending_sew_members: Vec<SeamMember>,
     pub pending_sew_fold_hint: SeamFoldHint,
     pub patch_spec: PatchSpec,
@@ -214,6 +227,7 @@ impl Default for PatternEditorState {
             snap_to_center: true,
             snap_to_vertices: true,
             show_stitch_links: true,
+            show_stress_overlay: false,
             pending_sew_members: Vec::new(),
             pending_sew_fold_hint: SeamFoldHint::Auto,
             patch_spec: PatchSpec::default(),
@@ -337,6 +351,7 @@ impl PatternEditorState {
 }
 
 /// Clean orchestrator for the 2D Pattern CAD Editor (E0, < 160 lines).
+#[allow(clippy::too_many_arguments)]
 pub fn render_pattern_editor_2d(
     ui: &mut egui::Ui,
     project: &mut InflatableProject,
@@ -345,6 +360,7 @@ pub fn render_pattern_editor_2d(
     highlighted_seam_id: Option<&str>,
     state: &mut PatternEditorState,
     canvas_focused: bool,
+    stress_overlay: Option<PatternStressOverlay<'_>>,
 ) -> UiOutcome {
     let mut out = UiOutcome::default();
     let mut edit_ctx = EditCtx::default();
@@ -545,6 +561,7 @@ pub fn render_pattern_editor_2d(
         &mut active_guides,
         box_rect,
         hint_hud_rect.max.y,
+        stress_overlay.as_ref(),
     );
     paint_snap_guides(&cctx, &active_guides);
 

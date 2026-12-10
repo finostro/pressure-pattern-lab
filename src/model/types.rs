@@ -436,6 +436,10 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Init3DHint {
@@ -807,6 +811,9 @@ pub struct SimSettings {
     pub floor_enabled: bool,
     pub press_plate_enabled: bool,
     pub press_plate_load_n: f64,
+    /// Optional square press-plate footprint width in cm (`0.0` = full-width infinite plate).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub press_plate_size_cm: f64,
     pub mesh_resolution_cm: f64,
     pub gravity_enabled: bool,
     pub stabilize_base: bool,
@@ -842,6 +849,7 @@ impl Default for SimSettings {
             floor_enabled: false,
             press_plate_enabled: false,
             press_plate_load_n: 50.0,
+            press_plate_size_cm: 0.0,
             mesh_resolution_cm: 3.0,
             gravity_enabled: false,
             stabilize_base: true,

@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2 as EguiVec2};
 
 use crate::model::geometry::*;
 use crate::model::types::*;
-use crate::ui::colormap::parse_hex_color32;
+use crate::ui::colormap::{RIP_RGB, parse_hex_color32, safety_factor_rgb, scalar_to_rgb_with};
 use crate::ui::editor2d::actions::compute_active_patch_preview;
 use crate::ui::editor2d::canvas::{
     CanvasCtx, paint_clamped_pill, paint_dashed_segment, paint_dashed_segment_phase, paint_diamond,
@@ -12,9 +12,94 @@ use crate::ui::editor2d::hit_test::{
     EdgeHit, FrameHits, HoveredHandle, RESIZE_HANDLE_OFFSET_PX, resize_handle_positions,
 };
 use crate::ui::editor2d::snap::{SNAP_RADIUS_PX, SnapCtx, SnapGuide, apply_snap_local};
-use crate::ui::editor2d::{Editor2DCache, EditorTool, PatternEditorState};
+use crate::ui::editor2d::{Editor2DCache, EditorTool, PatternEditorState, PatternStressOverlay};
 use crate::ui::outcome::Selection;
 use crate::ui::theme;
+use crate::ui::viewport3d::ColorMode3D;
+
+fn paint_piece_stress_overlay(
+    ctx: &CanvasCtx<'_>,
+    piece: &PatternPiece,
+    ov: &PatternStressOverlay<'_>,
+) {
+    let Some(range) = ov.mesh.piece_ranges.iter().find(|r| r.piece_id == piece.id) else {
+        return;
+    };
+    let n_local = range.vert_end.saturating_sub(range.vert_start);
+    if n_local < 3 || range.tri_end <= range.tri_start {
+        return;
+    }
+    let snap = ov.snapshot;
+    if snap.vert_strain_pct.len() < range.vert_end
+        || snap.vert_tension_n_per_cm.len() < range.vert_end
+        || snap.vert_util.len() < range.vert_end
+    {
+        return;
+    }
+
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.reserve(n_local);
+    mesh.indices.reserve((range.tri_end - range.tri_start) * 3);
+
+    let high_strain = ov.high_strain_pct.max(1.0) as f32;
+    let cloth_break = ov.cloth_break_n_per_cm.max(1.0) as f32;
+    let effective_mode = match ov.color_mode {
+        ColorMode3D::Chamber => ColorMode3D::SafetyFactor,
+        other => other,
+    };
+
+    for vi in range.vert_start..range.vert_end {
+        let u_cm = ov.mesh.rest_uv[vi * 2] * 100.0;
+        let v_cm = ov.mesh.rest_uv[vi * 2 + 1] * 100.0;
+        let pos = ctx.world_to_screen(piece.offset_x + u_cm, piece.offset_y + v_cm);
+        let strain = snap.vert_strain_pct[vi];
+        let tension = snap.vert_tension_n_per_cm[vi];
+        let util = snap.vert_util[vi];
+        let rgb = match effective_mode {
+            ColorMode3D::Strain => scalar_to_rgb_with(strain / high_strain, ov.colormap),
+            ColorMode3D::Tension => {
+                if util >= 1.0 {
+                    RIP_RGB
+                } else {
+                    scalar_to_rgb_with((tension / cloth_break).min(0.999), ov.colormap)
+                }
+            }
+            ColorMode3D::SafetyFactor | ColorMode3D::Chamber => safety_factor_rgb(util),
+        };
+        let color = Color32::from_rgba_unmultiplied(
+            (rgb[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (rgb[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (rgb[2].clamp(0.0, 1.0) * 255.0) as u8,
+            215,
+        );
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
+    }
+
+    for t in range.tri_start..range.tri_end {
+        let i0 = ov.mesh.triangles[t * 3];
+        let i1 = ov.mesh.triangles[t * 3 + 1];
+        let i2 = ov.mesh.triangles[t * 3 + 2];
+        if i0 >= range.vert_start
+            && i0 < range.vert_end
+            && i1 >= range.vert_start
+            && i1 < range.vert_end
+            && i2 >= range.vert_start
+            && i2 < range.vert_end
+        {
+            mesh.indices.push((i0 - range.vert_start) as u32);
+            mesh.indices.push((i1 - range.vert_start) as u32);
+            mesh.indices.push((i2 - range.vert_start) as u32);
+        }
+    }
+
+    if !mesh.indices.is_empty() {
+        ctx.painter.add(egui::Shape::mesh(mesh));
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn paint_scene(
@@ -32,6 +117,7 @@ pub fn paint_scene(
     active_guides: &mut Vec<SnapGuide>,
     box_select_rect: Option<Rect>,
     hint_bar_bottom: f32,
+    stress_overlay: Option<&PatternStressOverlay<'_>>,
 ) {
     let pal = ctx.palette;
     let time_s = ui.input(|i| i.time) as f32;
@@ -152,8 +238,13 @@ pub fn paint_scene(
             }
         }
 
-        // Piece interior fill
+        // Piece interior fill (and optional live 3D stress/strain heatmap overlay)
         paint_filled_polygon(ctx.painter, &screen_pts, chamber_col);
+        if state.show_stress_overlay
+            && let Some(ov) = stress_overlay
+        {
+            paint_piece_stress_overlay(ctx, piece, ov);
+        }
 
         // Cutout holes (real translucent dark/light hole fill, theme-aware — A1)
         if let Some(holes) = &piece.holes {

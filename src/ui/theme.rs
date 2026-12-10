@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, FontId, TextStyle};
 
-/// Semantic color palette for InflataCAD (supports both Dark and Light themes).
+/// Semantic color palette for Pressure Pattern Lab (supports both Dark and Light themes).
 pub struct Palette {
     pub dark: bool,
     pub panel_fill: Color32,

@@ -135,6 +135,11 @@ struct SimUniforms {
     inv_substeps: f32,
     ogc_flags: u32, // bit 0: use_ogc, bit 1: use_global_clamps, bit 2: contact_allowed
 
+    plate_half_size_m: f32,
+    plate_cx: f32,
+    plate_cz: f32,
+    _plate_pad: f32,
+
     p_table: array<vec4<f32>, 8>,
     ch_colors: array<vec4<f32>, 32>,
 };
@@ -204,7 +209,7 @@ struct StitchGpu {
     k_stitch: f32,
     slip_gap_m: f32,
     seam_break_n_per_cm: f32,
-    _p1: f32,
+    cloth_break_n_per_cm: f32,
 };
 
 struct EdgeGpu {
@@ -404,6 +409,30 @@ const RIP_RGB: vec3<f32> = vec3<f32>(1.0, 0.0, 1.0);
 
 fn heat_rgb_cmap(t: f32, cmap: u32) -> vec3<f32> {
     return select(scalar_to_rgb_cmap(t, cmap), RIP_RGB, t >= 1.0);
+}
+
+// Engineering Safety Factor colormap from local utilization `util = 1.0 / SF`.
+// Matches `safety_factor_rgb` in `src/ui/colormap.rs` bit-for-bit.
+fn safety_factor_rgb(util: f32) -> vec3<f32> {
+    if (util >= 1.0) { return RIP_RGB; }
+    let u = max(util, 0.0);
+    let deep_blue = vec3<f32>(0.10, 0.34, 0.64);
+    let teal_blue = vec3<f32>(0.12, 0.54, 0.78);
+    let green = vec3<f32>(0.16, 0.78, 0.35);
+    let yellow = vec3<f32>(0.95, 0.85, 0.16);
+    let orange = vec3<f32>(0.97, 0.55, 0.10);
+    let red = vec3<f32>(0.90, 0.14, 0.14);
+    if (u < 0.20) {
+        return mix(deep_blue, teal_blue, clamp(u / 0.20, 0.0, 1.0));
+    } else if (u < 0.33333334) {
+        return mix(teal_blue, green, clamp((u - 0.20) / (0.33333334 - 0.20), 0.0, 1.0));
+    } else if (u < 0.50) {
+        return mix(green, yellow, clamp((u - 0.33333334) / (0.50 - 0.33333334), 0.0, 1.0));
+    } else if (u < 0.6666667) {
+        return mix(yellow, orange, clamp((u - 0.50) / (0.6666667 - 0.50), 0.0, 1.0));
+    } else {
+        return mix(orange, red, clamp((u - 0.6666667) / (1.0 - 0.6666667), 0.0, 1.0));
+    }
 }
 
 fn scalar_to_rgb_cmap(t_in: f32, cmap: u32) -> vec3<f32> {
@@ -1424,7 +1453,9 @@ fn plate_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= u_con.num_verts) { return; }
     let p4 = pos_rw_con[i];
     let py = state_f32[0];
-    if (p4.y > py) {
+    let half = u_con.plate_half_size_m;
+    let in_fp = (half <= 1e-6) || (abs(p4.x - u_con.plate_cx) <= half && abs(p4.z - u_con.plate_cz) <= half);
+    if (p4.y > py && in_fp) {
         let pen = p4.y - py;
         let wv = p4.w * u_con.inv_mass_scale;
         if (wv > 1e-10) {
@@ -1457,7 +1488,9 @@ fn plate_clamp_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= u_con.num_verts) { return; }
     let p4 = pos_rw_con[i];
     let py = state_f32[0];
-    if (p4.y > py) {
+    let half = u_con.plate_half_size_m;
+    let in_fp = (half <= 1e-6) || (abs(p4.x - u_con.plate_cx) <= half && abs(p4.z - u_con.plate_cz) <= half);
+    if (p4.y > py && in_fp) {
         let dp_n = p4.y - py;
         var nx = p4.x;
         var nz = p4.z;
@@ -3162,6 +3195,8 @@ fn build_render_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     } else if (cm == 1u) {
         col = scalar_to_rgb_cmap(strain / max(u_br.high_strain, 1.0), cmap);
+    } else if (cm == 3u) {
+        col = safety_factor_rgb(util);
     } else {
         col = select(scalar_to_rgb_cmap(min(tension / max(u_br.cloth_break, 1.0), 0.999), cmap), RIP_RGB, util >= 1.0);
     }
@@ -3268,13 +3303,21 @@ fn build_seam_lines(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cm = u_sl.color_mode & 0xFFu;
     let cmap = (u_sl.color_mode >> 8u) & 0xFFu;
     var col = vec3<f32>(se.r, se.g, se.b);
-    if (cm == 1u || cm == 2u) {
+    if (cm == 1u || cm == 2u || cm == 3u) {
         let t0 = select(0.0, stitches_r_sl[se.stitch0].tension_n_per_cm, se.stitch0 < u_sl.num_stitches);
         let t1 = select(0.0, stitches_r_sl[se.stitch1].tension_n_per_cm, se.stitch1 < u_sl.num_stitches);
         let b0 = select(u_sl.seam_break, stitches_r_sl[se.stitch0].seam_break_n_per_cm, se.stitch0 < u_sl.num_stitches);
         let b1 = select(u_sl.seam_break, stitches_r_sl[se.stitch1].seam_break_n_per_cm, se.stitch1 < u_sl.num_stitches);
-        let b_eff = select(max(b0, b1), u_sl.cloth_break, b0 <= 0.0 && b1 <= 0.0);
-        col = heat_rgb_cmap(max(t0, t1) / max(b_eff, 1.0), cmap);
+        let c0 = select(u_sl.cloth_break, stitches_r_sl[se.stitch0].cloth_break_n_per_cm, se.stitch0 < u_sl.num_stitches);
+        let c1 = select(u_sl.cloth_break, stitches_r_sl[se.stitch1].cloth_break_n_per_cm, se.stitch1 < u_sl.num_stitches);
+        let eff0 = select(b0, c0, b0 <= 0.0);
+        let eff1 = select(b1, c1, b1 <= 0.0);
+        let u_seam = max(t0 / max(eff0, 1.0), t1 / max(eff1, 1.0));
+        if (cm == 3u) {
+            col = safety_factor_rgb(u_seam);
+        } else {
+            col = heat_rgb_cmap(u_seam, cmap);
+        }
     }
 
     let v_idx = idx * 2u;

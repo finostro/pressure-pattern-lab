@@ -12,11 +12,11 @@ use crate::model::presets::CHAMBER_COLORS;
 use crate::model::types::*;
 use crate::model::validation::{IssueTarget, ValidationIssue, delete_pieces};
 use crate::sim::{
-    Init3DKind, SimMesh, SimTelemetry, ValveAction, default_init3d_hint_for_kind,
+    Init3DKind, SimFieldSnapshot, SimMesh, SimTelemetry, ValveAction, default_init3d_hint_for_kind,
     euler_deg_to_plane_axes, infer_piece_init3d_hint, init3d_kind, piece_init_centroid_cm,
     plane_axes_to_euler_deg, plane_center_cm, plane_origin_from_center_cm,
 };
-use crate::ui::colormap::parse_hex_color32;
+use crate::ui::colormap::{parse_hex_color32, safety_factor_rgb};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
@@ -40,6 +40,12 @@ pub struct InspectorState {
     pub active_valve_chamber_idx: usize,
     /// Pending material preset overwrite confirmation when current material was modified (L10)
     pub pending_material_preset: Option<FabricMaterial>,
+    /// Configurable pressure slider lower bound (kPa, default 0.0)
+    pub pressure_slider_min_kpa: f64,
+    /// Configurable pressure slider upper bound (kPa, default 50.0)
+    pub pressure_slider_max_kpa: f64,
+    /// Logarithmic pressure slider toggle (spans low-pressure balloons to high-pressure actuators)
+    pub pressure_slider_log: bool,
 }
 
 impl Default for InspectorState {
@@ -59,6 +65,9 @@ impl Default for InspectorState {
             pending_pose_snapshot: None,
             active_valve_chamber_idx: 0,
             pending_material_preset: None,
+            pressure_slider_min_kpa: 0.0,
+            pressure_slider_max_kpa: 50.0,
+            pressure_slider_log: false,
         }
     }
 }
@@ -221,6 +230,7 @@ pub fn render_pattern_inspector_panel(
     selection: &mut Selection,
     issues: &[ValidationIssue],
     state: &mut InspectorState,
+    field_snapshot: Option<&SimFieldSnapshot>,
 ) -> UiOutcome {
     let mut out = UiOutcome::default();
     let mut edit_ctx = EditCtx::default();
@@ -246,6 +256,7 @@ pub fn render_pattern_inspector_panel(
                 selection,
                 issues,
                 state,
+                field_snapshot,
                 &mut edit_ctx,
                 &mut out,
             );
@@ -268,6 +279,8 @@ pub fn render_sim_inspector_panel(
     hidden_piece_ids: &mut HashSet<String>,
     hidden_chamber_ids: &mut HashSet<i32>,
     telemetry: &SimTelemetry,
+    field_snapshot: Option<&SimFieldSnapshot>,
+    is_settled: bool,
     issues: &[ValidationIssue],
     pose_edit_enabled: bool,
     show_compact_piece_picker: bool,
@@ -420,6 +433,8 @@ pub fn render_sim_inspector_panel(
                 hidden_piece_ids,
                 hidden_chamber_ids,
                 telemetry,
+                field_snapshot,
+                is_settled,
                 issues,
                 pose_edit_enabled,
                 show_compact_piece_picker,
@@ -481,6 +496,8 @@ fn render_simulate_tab(
     hidden_piece_ids: &mut HashSet<String>,
     hidden_chamber_ids: &mut HashSet<i32>,
     tel: &SimTelemetry,
+    field_snapshot: Option<&SimFieldSnapshot>,
+    is_settled: bool,
     issues: &[ValidationIssue],
     pose_edit_enabled: bool,
     show_compact_piece_picker: bool,
@@ -522,6 +539,38 @@ fn render_simulate_tab(
                     "1.5 cm averaged — Cloth SF: {:.2}× · Seam SF: {:.2}×\nRaw nodal peak SF: {:.2}×",
                     tel.cloth_safety_factor, tel.seam_safety_factor, tel.peak_nodal_safety_factor
                 ));
+                ui.end_row();
+
+                if let Some(snap) = field_snapshot
+                    && !snap.weakest_point.is_empty()
+                    && snap.weakest_point != "—"
+                {
+                    ui.label("Weakest Point:");
+                    ui.label(
+                        RichText::new(&snap.weakest_point)
+                            .small()
+                            .strong()
+                            .color(if tel.overall_safety_factor < 1.5 {
+                                col
+                            } else {
+                                pal.text_primary
+                            }),
+                    );
+                    ui.end_row();
+                }
+
+                ui.label("State:");
+                ui.label(
+                    RichText::new(if is_settled {
+                        "✔ Settled (equilibrium)"
+                    } else if tel.step_count == 0 {
+                        "Idle"
+                    } else {
+                        "● Settling…"
+                    })
+                    .small()
+                    .color(if is_settled { pal.ok } else { pal.text_muted }),
+                );
                 ui.end_row();
 
                 ui.label("Design Stress (1.5 cm):");
@@ -930,31 +979,90 @@ fn render_simulate_tab(
                 }
             });
 
-            // Unified Air Reservoir slider: 0–1000 kPa logarithmic (B6 + L8 Grid)
-            egui::Grid::new("reservoir_grid")
-                .num_columns(2)
-                .spacing([8.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label(RichText::new("Air Reservoir:").small().strong())
-                        .on_hover_text("Supply tank gauge pressure for Hold-to-Inflate solenoid valves");
-                    let resp = ui.add(
-                        egui::Slider::new(
-                            &mut project.sim_settings.reservoir_pressure_kpa,
-                            0.0..=1000.0,
-                        )
-                        .logarithmic(true)
-                        .suffix(" kPa"),
+            // Configurable Pressure Slider Range (defaults to 0..50 kPa; non-clamping so out-of-range
+            // values remain intact and widening the panel gives proportionally finer slider control)
+            if !state.pressure_slider_min_kpa.is_finite() {
+                state.pressure_slider_min_kpa = 0.0;
+            }
+            if !state.pressure_slider_max_kpa.is_finite() {
+                state.pressure_slider_max_kpa = 50.0;
+            }
+            if state.pressure_slider_max_kpa < state.pressure_slider_min_kpa + 1.0 {
+                state.pressure_slider_max_kpa = state.pressure_slider_min_kpa + 1.0;
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Slider Range:").small().color(pal.text_muted))
+                    .on_hover_text(
+                        "Configure min & max pressure (kPa) for the reservoir and chamber sliders. Widen this panel for finer drag resolution.",
                     );
-                    if resp.changed() {
-                        edit_ctx.begin_edit(project);
-                        out.project_changed = true;
-                        out.live_sim_update = true;
-                    }
-                    if resp.drag_stopped() {
-                        out.commit_history = true;
-                    }
-                    ui.end_row();
-                });
+                let min_resp = ui.add(
+                    egui::DragValue::new(&mut state.pressure_slider_min_kpa)
+                        .range(-95.0..=999.0)
+                        .speed(0.5)
+                        .fixed_decimals(0)
+                        .suffix(" kPa"),
+                );
+                if min_resp.changed()
+                    && state.pressure_slider_min_kpa > state.pressure_slider_max_kpa - 1.0
+                {
+                    state.pressure_slider_max_kpa = (state.pressure_slider_min_kpa + 1.0).min(1000.0);
+                }
+                ui.label(RichText::new("–").small().color(pal.text_muted));
+                let max_resp = ui.add(
+                    egui::DragValue::new(&mut state.pressure_slider_max_kpa)
+                        .range(-94.0..=1000.0)
+                        .speed(0.5)
+                        .fixed_decimals(0)
+                        .suffix(" kPa"),
+                );
+                if max_resp.changed()
+                    && state.pressure_slider_max_kpa < state.pressure_slider_min_kpa + 1.0
+                {
+                    state.pressure_slider_min_kpa = (state.pressure_slider_max_kpa - 1.0).max(-95.0);
+                }
+                let is_default_range = (state.pressure_slider_min_kpa - 0.0).abs() < 1e-6
+                    && (state.pressure_slider_max_kpa - 50.0).abs() < 1e-6;
+                if !is_default_range
+                    && ui
+                        .small_button("0–50")
+                        .on_hover_text("Reset pressure slider range to 0–50 kPa")
+                        .clicked()
+                {
+                    state.pressure_slider_min_kpa = 0.0;
+                    state.pressure_slider_max_kpa = 50.0;
+                }
+                ui.checkbox(&mut state.pressure_slider_log, "Log")
+                    .on_hover_text(
+                        "Use logarithmic slider scale (finer precision at low balloon pressures 0.05–5 kPa)",
+                    );
+            });
+            let p_min = state.pressure_slider_min_kpa;
+            let p_max = state.pressure_slider_max_kpa.max(p_min + 1.0);
+
+            // Air Reservoir slider (uses configurable range and scales with panel width)
+            ui.label(RichText::new("Air Reservoir:").small().strong())
+                .on_hover_text("Supply tank gauge pressure for Hold-to-Inflate solenoid valves");
+            ui.horizontal(|ui| {
+                let value_box_w = 78.0;
+                ui.spacing_mut().slider_width = (ui.available_width() - value_box_w).max(80.0);
+                let resp = ui.add(
+                    egui::Slider::new(
+                        &mut project.sim_settings.reservoir_pressure_kpa,
+                        p_min..=p_max,
+                    )
+                    .clamping(egui::SliderClamping::Never)
+                    .max_decimals(2)
+                    .suffix(" kPa"),
+                );
+                if resp.changed() {
+                    edit_ctx.begin_edit(project);
+                    out.project_changed = true;
+                    out.live_sim_update = true;
+                }
+                if resp.drag_stopped() {
+                    out.commit_history = true;
+                }
+            });
 
             if !project.chambers.is_empty() {
                 state.active_valve_chamber_idx =
@@ -992,6 +1100,7 @@ fn render_simulate_tab(
                     },
                 ));
                 frame.show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let dot_col = parse_hex_color32(&ch_color, 255);
                         let (r, dot_resp) =
@@ -1056,17 +1165,33 @@ fn render_simulate_tab(
                         });
                     });
 
-                    // B7: Always display setpoint & live pressure separately!
+                    // B7: Always display setpoint & live pressure separately, plus psi & cm H₂O!
                     let is_sealed = project.chambers[ci].sealed;
-                    ui.horizontal(|ui| {
+                    let ref_p = if is_sealed {
+                        live_p
+                    } else {
+                        project.chambers[ci].pressure_kpa
+                    };
+                    let ref_psi = ref_p / 6.894_757;
+                    let ref_cmh2o = ref_p * 10.197_16;
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "Set {:.1} kPa · Live {:.1} kPa",
+                                "Set {:.2} kPa · Live {:.2} kPa",
                                 project.chambers[ci].pressure_kpa, live_p
                             ))
                             .small()
                             .monospace()
                             .color(if is_sealed { pal.warn } else { pal.text_muted }),
+                        )
+                        .on_hover_text(format!(
+                            "{ref_p:.3} kPa = {ref_psi:.3} psi = {ref_cmh2o:.1} cm H₂O"
+                        ));
+                        ui.label(
+                            RichText::new(format!("({ref_psi:.2} psi · {ref_cmh2o:.0} cmH₂O)"))
+                                .small()
+                                .monospace()
+                                .color(pal.text_weak),
                         );
                         if is_sealed {
                             ui.label(
@@ -1086,14 +1211,20 @@ fn render_simulate_tab(
                         }
                     });
 
-                    // Unified Chamber Pressure Slider -95..250 kPa (vacuum to high pressure)
+                    // Chamber Pressure Slider (configurable range, linear or log scale)
                     ui.horizontal(|ui| {
+                        let value_box_w = 78.0;
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - value_box_w).max(80.0);
                         let mut sp = project.chambers[ci].pressure_kpa;
-                        let resp = ui.add(
-                            egui::Slider::new(&mut sp, -95.0..=250.0)
-                                .suffix(" kPa")
-                                .step_by(0.5),
-                        );
+                        let mut slider = egui::Slider::new(&mut sp, p_min..=p_max)
+                            .clamping(egui::SliderClamping::Never)
+                            .max_decimals(2)
+                            .suffix(" kPa");
+                        if state.pressure_slider_log && p_min >= 0.0 {
+                            slider = slider.logarithmic(true).smallest_positive(0.05);
+                        }
+                        let resp = ui.add(slider);
                         if resp.changed() {
                             edit_ctx.begin_edit(project);
                             project.chambers[ci].pressure_kpa = sp;
@@ -1364,6 +1495,67 @@ fn render_simulate_tab(
                         if r.drag_stopped() {
                             out.commit_history = true;
                         }
+                        ui.end_row();
+
+                        ui.label("Plate Size:").on_hover_text(
+                            "Square plate footprint width in cm (0 = full-width infinite plate)",
+                        );
+                        let rs = ui.add(
+                            egui::DragValue::new(&mut project.sim_settings.press_plate_size_cm)
+                                .range(0.0..=250.0)
+                                .speed(0.5)
+                                .fixed_decimals(1)
+                                .suffix(" cm"),
+                        );
+                        if rs.changed() {
+                            edit_ctx.begin_edit(project);
+                            out.project_changed = true;
+                            out.live_sim_update = true;
+                        }
+                        if rs.drag_stopped() {
+                            out.commit_history = true;
+                        }
+                        ui.end_row();
+
+                        let loaded_h_cm = ((tel.press_plate_y - tel.floor_y).max(0.0)) * 100.0;
+                        let mean_kpa = if tel.plate_contact_area_cm2 > 1e-3 {
+                            (tel.plate_force_n / (tel.plate_contact_area_cm2 * 1e-4)) * 1e-3
+                        } else {
+                            0.0
+                        };
+                        ui.label("Plate Force:");
+                        ui.label(
+                            RichText::new(format!(
+                                "{:.1} N (target {:.1} N / {:.1} kg)",
+                                tel.plate_force_n,
+                                project.sim_settings.press_plate_load_n,
+                                project.sim_settings.press_plate_load_n / 9.81
+                            ))
+                            .small()
+                            .monospace(),
+                        );
+                        ui.end_row();
+
+                        ui.label("Contact Area:");
+                        ui.label(
+                            RichText::new(format!(
+                                "{:.0} cm² (mean {mean_kpa:.2} kPa)",
+                                tel.plate_contact_area_cm2
+                            ))
+                            .small()
+                            .monospace(),
+                        );
+                        ui.end_row();
+
+                        ui.label("Height:");
+                        ui.label(
+                            RichText::new(format!(
+                                "{loaded_h_cm:.1} cm (unloaded {:.1} cm)",
+                                tel.plate_unloaded_height_cm
+                            ))
+                            .small()
+                            .monospace(),
+                        );
                         ui.end_row();
                     });
             }
@@ -2082,12 +2274,14 @@ fn render_simulate_tab(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_pattern_tab(
     ui: &mut egui::Ui,
     project: &mut InflatableProject,
     selection: &mut Selection,
     issues: &[ValidationIssue],
     state: &mut InspectorState,
+    field_snapshot: Option<&SimFieldSnapshot>,
     edit_ctx: &mut EditCtx,
     out: &mut UiOutcome,
 ) {
@@ -4067,6 +4261,47 @@ fn render_pattern_tab(
 
                 if row_resp.response.hovered() {
                     out.highlighted_seam_id = Some(Some(seam_id.clone()));
+                }
+
+                // Live per-seam load readout & utilization bar (when simulation has run)
+                if let Some(sl) = field_snapshot.and_then(|s| s.seam_loads.get(si))
+                    && sl.peak_n_per_cm > 0.05
+                {
+                    let pct = (sl.max_util * 100.0).max(0.0);
+                    let u_col = theme::rgb_f32_to_color32(safety_factor_rgb(sl.max_util as f32));
+                    ui.indent(format!("seam_load_bar_{si}"), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "peak {:.1} · mean {:.1} N/cm · {:.0}%{}",
+                                    sl.peak_n_per_cm,
+                                    sl.mean_n_per_cm,
+                                    pct,
+                                    if sl.is_joined_fold { " cloth" } else { " seam" }
+                                ))
+                                .small()
+                                .monospace()
+                                .color(if sl.max_util >= 1.0 {
+                                    pal.err
+                                } else if sl.max_util >= 0.67 {
+                                    pal.warn
+                                } else {
+                                    pal.text_muted
+                                }),
+                            );
+                        });
+                        let bar_w = ui.available_width().max(40.0);
+                        let (bar_r, _) =
+                            ui.allocate_exact_size(egui::vec2(bar_w, 4.0), egui::Sense::hover());
+                        ui.painter()
+                            .rect_filled(bar_r, 2.0, pal.sparkline_grid);
+                        let fill_w = (bar_r.width() * (sl.max_util as f32).clamp(0.0, 1.0)).max(2.0);
+                        let fill_r = egui::Rect::from_min_size(
+                            bar_r.min,
+                            egui::vec2(fill_w, bar_r.height()),
+                        );
+                        ui.painter().rect_filled(fill_r, 2.0, u_col);
+                    });
                 }
 
                 if is_expanded {

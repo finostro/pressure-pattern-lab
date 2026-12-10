@@ -95,6 +95,11 @@ pub struct UiPrefs {
     pub editor_snap_to_center: bool,
     pub editor_snap_to_vertices: bool,
     pub show_stitch_links: bool,
+    pub show_2d_stress_overlay: bool,
+    pub auto_pause_on_settle: bool,
+    pub pressure_slider_log: bool,
+    pub pressure_slider_min_kpa: f64,
+    pub pressure_slider_max_kpa: f64,
 }
 
 impl Default for UiPrefs {
@@ -117,16 +122,21 @@ impl Default for UiPrefs {
             editor_snap_to_center: true,
             editor_snap_to_vertices: true,
             show_stitch_links: true,
+            show_2d_stress_overlay: false,
+            auto_pause_on_settle: false,
+            pressure_slider_log: false,
+            pressure_slider_min_kpa: 0.0,
+            pressure_slider_max_kpa: 50.0,
         }
     }
 }
 
 impl UiPrefs {
-    pub fn config_path() -> Option<PathBuf> {
+    fn config_path_for_dir(dir: &str) -> Option<PathBuf> {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
             && !xdg.is_empty()
         {
-            return Some(PathBuf::from(xdg).join("inflatacad").join("prefs.json"));
+            return Some(PathBuf::from(xdg).join(dir).join("prefs.json"));
         }
         if let Ok(home) = std::env::var("HOME")
             && !home.is_empty()
@@ -134,23 +144,30 @@ impl UiPrefs {
             return Some(
                 PathBuf::from(home)
                     .join(".config")
-                    .join("inflatacad")
+                    .join(dir)
                     .join("prefs.json"),
             );
         }
         if let Ok(appdata) = std::env::var("APPDATA")
             && !appdata.is_empty()
         {
-            return Some(PathBuf::from(appdata).join("inflatacad").join("prefs.json"));
+            return Some(PathBuf::from(appdata).join(dir).join("prefs.json"));
         }
         None
     }
 
+    pub fn config_path() -> Option<PathBuf> {
+        Self::config_path_for_dir("pressure-pattern-lab")
+    }
+
     pub fn load() -> Self {
-        let Some(path) = Self::config_path() else {
-            return Self::default();
-        };
-        let Ok(raw) = std::fs::read_to_string(&path) else {
+        let raw = Self::config_path()
+            .and_then(|p| std::fs::read_to_string(&p).ok())
+            .or_else(|| {
+                Self::config_path_for_dir("inflatacad")
+                    .and_then(|p| std::fs::read_to_string(&p).ok())
+            });
+        let Some(raw) = raw else {
             return Self::default();
         };
         let mut prefs: Self = serde_json::from_str(&raw).unwrap_or_default();

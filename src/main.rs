@@ -25,7 +25,7 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("InflataCAD — 2D Pattern CAD & 3D Pneumatic Soft-Robot Simulator")
+            .with_title("Pressure Pattern Lab — 2D Pattern CAD & 3D Pneumatic Simulator")
             .with_inner_size([1440.0, 880.0])
             .with_min_inner_size([960.0, 600.0]),
         depth_buffer: 24,
@@ -36,8 +36,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "InflataCAD",
+        "Pressure Pattern Lab",
         options,
-        Box::new(|cc| Ok(Box::new(ui::InflataCadApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ui::PressurePatternLabApp::new(cc)))),
     )
 }

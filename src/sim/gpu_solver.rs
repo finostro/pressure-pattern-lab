@@ -19,7 +19,8 @@ use crate::sim::pneumatics::{
 };
 use crate::sim::solver::{
     BoundWeight, ChamberVolumeInfo, STAB_BACKTRACK, STAB_COOLDOWN, STAB_DISP_CLAMP,
-    STAB_SPEED_CLAMP, STAB_STARTUP, SimTelemetry, WeightTelemetry, isotropic_edge_stiffness,
+    STAB_SPEED_CLAMP, STAB_STARTUP, SimFieldSnapshot, SimTelemetry, WeightTelemetry,
+    build_field_snapshot, isotropic_edge_stiffness,
 };
 use crate::ui::colormap::parse_hex_rgb;
 
@@ -185,6 +186,11 @@ struct SimUniforms {
     inv_substeps: f32,
     ogc_flags: u32,
 
+    plate_half_size_m: f32,
+    plate_cx: f32,
+    plate_cz: f32,
+    _plate_pad: f32,
+
     p_table: [[f32; 4]; 8],
     ch_colors: [[f32; 4]; 32],
 }
@@ -285,7 +291,7 @@ struct StitchGpu {
     k_stitch: f32,
     slip_gap_m: f32,
     seam_break_n_per_cm: f32,
-    _p1: f32,
+    cloth_break_n_per_cm: f32,
 }
 
 #[repr(C)]
@@ -777,6 +783,12 @@ pub struct GpuInflatableSolver {
     pub floor_y: f64,
     pub press_plate_y: f64,
     init_press_plate_y: f64,
+    pub plate_cx: f64,
+    pub plate_cz: f64,
+    pub plate_unloaded_height_m: f64,
+    init_plate_cx: f64,
+    init_plate_cz: f64,
+    init_plate_unloaded_height_m: f64,
     pub last_plate_force_n: f64,
     pub last_plate_contact_area_m2: f64,
 
@@ -849,6 +861,7 @@ pub struct GpuInflatableSolver {
     stitches_buf: wgpu::Buffer,
     edges_buf: wgpu::Buffer,
     bends_buf: wgpu::Buffer,
+    vert_normal_buf: wgpu::Buffer,
     weight_binds_buf: wgpu::Buffer,
     state_f32_buf: wgpu::Buffer,
     state_atomic_buf: wgpu::Buffer,
@@ -1448,7 +1461,7 @@ impl GpuInflatableSolver {
                 k_stitch: mat_table.stitch_k[s] as f32,
                 slip_gap_m: mat_table.stitch_slip_gap[s] as f32,
                 seam_break_n_per_cm: mat_table.stitch_break_n_per_cm[s] as f32,
-                _p1: 0.0,
+                cloth_break_n_per_cm: mat_table.stitch_cloth_break_n_per_cm[s] as f32,
             })
             .collect();
 
@@ -1758,12 +1771,15 @@ impl GpuInflatableSolver {
             rw_storage,
         );
 
-        // Zero-copy render buffers (STORAGE | VERTEX)
+        // Zero-copy render buffers (STORAGE | VERTEX | COPY_SRC for throttled UI inspection readback)
         let render_verts_buf = create_nonempty_buf(
             device,
             "render_verts_buf",
             &vec![RenderVertexGpu::zeroed(); n_v.max(1)],
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
         );
         let n_seam_verts = (mesh.seam_render_edges.len() * 2).max(2);
         let seam_line_verts_buf = create_nonempty_buf(
@@ -2827,6 +2843,9 @@ impl GpuInflatableSolver {
             ([-0.2; 3], [0.2; 3])
         };
 
+        let init_plate_cx = ((cached_aabb.0[0] + cached_aabb.1[0]) * 0.5) as f64;
+        let init_plate_cz = ((cached_aabb.0[2] + cached_aabb.1[2]) * 0.5) as f64;
+        let init_plate_unloaded_height_m = (cached_aabb.1[1] as f64 - floor_y).max(0.0);
         let mut solver = Self {
             ctx,
             mesh,
@@ -2846,6 +2865,12 @@ impl GpuInflatableSolver {
             floor_y,
             press_plate_y: init_press_plate_y,
             init_press_plate_y,
+            plate_cx: init_plate_cx,
+            plate_cz: init_plate_cz,
+            plate_unloaded_height_m: init_plate_unloaded_height_m,
+            init_plate_cx,
+            init_plate_cz,
+            init_plate_unloaded_height_m,
             last_plate_force_n: 0.0,
             last_plate_contact_area_m2: 0.0,
             init_upper_axis,
@@ -2909,6 +2934,7 @@ impl GpuInflatableSolver {
             stitches_buf,
             edges_buf,
             bends_buf,
+            vert_normal_buf,
             weight_binds_buf,
             state_f32_buf,
             state_atomic_buf,
@@ -3327,6 +3353,11 @@ impl GpuInflatableSolver {
                 .stitch_break_n_per_cm
                 .iter()
                 .zip(&self.mat_table.stitch_break_n_per_cm)
+                .any(|(a, b)| (a - b).abs() > 1e-6)
+            || new_table
+                .stitch_cloth_break_n_per_cm
+                .iter()
+                .zip(&self.mat_table.stitch_cloth_break_n_per_cm)
                 .any(|(a, b)| (a - b).abs() > 1e-6);
         self.mat_table = new_table;
         if stitches_changed && !self.mesh.seam_stitches.is_empty() {
@@ -3348,7 +3379,7 @@ impl GpuInflatableSolver {
                     k_stitch: self.mat_table.stitch_k[s] as f32,
                     slip_gap_m: self.mat_table.stitch_slip_gap[s] as f32,
                     seam_break_n_per_cm: self.mat_table.stitch_break_n_per_cm[s] as f32,
-                    _p1: 0.0,
+                    cloth_break_n_per_cm: self.mat_table.stitch_cloth_break_n_per_cm[s] as f32,
                 })
                 .collect();
             self.ctx
@@ -3397,8 +3428,28 @@ impl GpuInflatableSolver {
             })
             .collect();
 
+        let prev_plate_enabled = self.settings.press_plate_enabled;
         self.material = project.material.clone();
         self.settings = project.sim_settings.clone();
+        if self.settings.press_plate_enabled && !prev_plate_enabled {
+            self.plate_cx = ((self.cached_aabb.0[0] + self.cached_aabb.1[0]) * 0.5) as f64;
+            self.plate_cz = ((self.cached_aabb.0[2] + self.cached_aabb.1[2]) * 0.5) as f64;
+            let top_y = self.cached_aabb.1[1] as f64;
+            if top_y.is_finite() && top_y > self.floor_y {
+                self.plate_unloaded_height_m = (top_y - self.floor_y).max(0.0);
+                self.press_plate_y = top_y + 0.004;
+                let init_plate = [
+                    self.press_plate_y as f32,
+                    0.0_f32,
+                    self.press_plate_y as f32,
+                ];
+                self.ctx.queue.write_buffer(
+                    &self.state_f32_buf,
+                    0,
+                    bytemuck::cast_slice(&init_plate),
+                );
+            }
+        }
         self.reservoir.sync_settings(
             project.sim_settings.reservoir_pressure_kpa * 1000.0,
             project.sim_settings.reservoir_volume_l,
@@ -3672,7 +3723,7 @@ impl GpuInflatableSolver {
                     k_stitch: self.mat_table.stitch_k[s] as f32,
                     slip_gap_m: self.mat_table.stitch_slip_gap[s] as f32,
                     seam_break_n_per_cm: self.mat_table.stitch_break_n_per_cm[s] as f32,
-                    _p1: 0.0,
+                    cloth_break_n_per_cm: self.mat_table.stitch_cloth_break_n_per_cm[s] as f32,
                 })
                 .collect();
             self.ctx.queue.write_buffer(
@@ -3741,6 +3792,9 @@ impl GpuInflatableSolver {
         self.step_count = 0;
         self.sim_time_s = 0.0;
         self.press_plate_y = self.init_press_plate_y;
+        self.plate_cx = self.init_plate_cx;
+        self.plate_cz = self.init_plate_cz;
+        self.plate_unloaded_height_m = self.init_plate_unloaded_height_m;
         self.last_plate_force_n = 0.0;
         self.last_plate_contact_area_m2 = 0.0;
         self.had_contacts_last_step = false;
@@ -4327,6 +4381,10 @@ impl GpuInflatableSolver {
             alpha_contact: (CONTACT_COMPLIANCE / dt_sq) as f32,
             inv_substeps: (1.0 / (substeps.max(1) as f64)) as f32,
             ogc_flags,
+            plate_half_size_m: (self.settings.press_plate_size_cm * 0.005).max(0.0) as f32,
+            plate_cx: self.plate_cx as f32,
+            plate_cz: self.plate_cz as f32,
+            _plate_pad: 0.0,
             p_table,
             ch_colors: self.ch_colors,
         }
@@ -5854,6 +5912,10 @@ impl GpuInflatableSolver {
             max_penetration_mm: self.last_max_penetration_mm,
             floor_y: self.floor_y,
             press_plate_y: self.press_plate_y,
+            plate_force_n: self.last_plate_force_n,
+            plate_contact_area_cm2: self.last_plate_contact_area_m2 * 1e4,
+            plate_unloaded_height_cm: self.plate_unloaded_height_m * 100.0,
+            plate_center_xz: [self.plate_cx, self.plate_cz],
             effective_resolution_cm: self.mesh.effective_resolution_cm,
             was_resolution_clamped: self.mesh.was_resolution_clamped,
             backtrack_count: self.backtrack_count,
@@ -5864,6 +5926,154 @@ impl GpuInflatableSolver {
             effective_mass_ratio: self.effective_mass_ratio(),
             newton_ipc: None,
         }
+    }
+
+    /// Read back live 3D positions, per-vertex strain/tension/utilization, and per-stitch
+    /// tensions in a single GPU submit + wait for 2D stress overlay, 3D hover inspection,
+    /// 99th-percentile scaling, and per-seam utilization bars.
+    pub fn capture_field_snapshot(
+        &self,
+        project: &InflatableProject,
+        mesh_gen: u64,
+    ) -> SimFieldSnapshot {
+        let n_v = self.mesh.num_vertices;
+        let n_s = self.mesh.seam_stitches.len();
+        if n_v == 0 {
+            return SimFieldSnapshot {
+                mesh_gen,
+                step_count: self.step_count,
+                ..Default::default()
+            };
+        }
+
+        let rv_bytes = (n_v * std::mem::size_of::<RenderVertexGpu>()) as u64;
+        let vn_bytes = (n_v * 16) as u64;
+        let st_bytes = (n_s.max(1) * std::mem::size_of::<StitchGpu>()) as u64;
+
+        let mk_staging = |label: &str, size: u64| {
+            self.ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        };
+        let rv_staging = mk_staging("field_snap_rv", rv_bytes);
+        let vn_staging = mk_staging("field_snap_vn", vn_bytes);
+        let st_staging = mk_staging("field_snap_st", st_bytes);
+
+        let mut encoder = self
+            .ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("field_snap_copy"),
+            });
+        encoder.copy_buffer_to_buffer(&self.render_verts_buf, 0, &rv_staging, 0, rv_bytes);
+        encoder.copy_buffer_to_buffer(&self.vert_normal_buf, 0, &vn_staging, 0, vn_bytes);
+        if n_s > 0 {
+            encoder.copy_buffer_to_buffer(&self.stitches_buf, 0, &st_staging, 0, st_bytes);
+        }
+        self.ctx.queue.submit(Some(encoder.finish()));
+
+        let rv_ready = Arc::new(AtomicBool::new(false));
+        let vn_ready = Arc::new(AtomicBool::new(false));
+        let st_ready = Arc::new(AtomicBool::new(false));
+        {
+            let f = Arc::clone(&rv_ready);
+            rv_staging
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |r| {
+                    if r.is_ok() {
+                        f.store(true, Ordering::Release);
+                    }
+                });
+            let f = Arc::clone(&vn_ready);
+            vn_staging
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |r| {
+                    if r.is_ok() {
+                        f.store(true, Ordering::Release);
+                    }
+                });
+            if n_s > 0 {
+                let f = Arc::clone(&st_ready);
+                st_staging
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |r| {
+                        if r.is_ok() {
+                            f.store(true, Ordering::Release);
+                        }
+                    });
+            }
+        }
+        let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
+
+        let mut positions = Vec::with_capacity(n_v * 3);
+        let mut vert_tension = Vec::with_capacity(n_v);
+        let mut vert_util = Vec::with_capacity(n_v);
+        let mut vert_strain = Vec::with_capacity(n_v);
+        let mut stitch_tensions = Vec::with_capacity(n_s);
+
+        if rv_ready.load(Ordering::Acquire) {
+            let view = rv_staging.slice(..).get_mapped_range().unwrap();
+            let rvs: &[RenderVertexGpu] = bytemuck::cast_slice(&view);
+            for (i, rv) in rvs.iter().take(n_v).enumerate() {
+                positions.push(rv.px as f64);
+                positions.push(rv.py as f64);
+                positions.push(rv.pz as f64);
+                let tn = rv._pad.max(0.0);
+                vert_tension.push(tn);
+                let pi = self.mesh.vert_piece_idx.get(i).copied().unwrap_or(0);
+                let mi = self.mat_table.range_mat.get(pi).copied().unwrap_or(0) as usize;
+                let mat = &self.mat_table.mats[mi.min(self.mat_table.mats.len() - 1)];
+                let eff_break = mat.s_warp.min(mat.s_weft).max(1.0) as f32;
+                vert_util.push(tn / eff_break);
+            }
+            drop(view);
+            rv_staging.unmap();
+        } else {
+            positions.extend_from_slice(&self.mesh.init_positions);
+            vert_tension.resize(n_v, 0.0);
+            vert_util.resize(n_v, 0.0);
+        }
+
+        if vn_ready.load(Ordering::Acquire) {
+            let view = vn_staging.slice(..).get_mapped_range().unwrap();
+            let vns: &[[f32; 4]] = bytemuck::cast_slice(&view);
+            for vn in vns.iter().take(n_v) {
+                vert_strain.push(vn[3].max(0.0));
+            }
+            drop(view);
+            vn_staging.unmap();
+        } else {
+            vert_strain.resize(n_v, 0.0);
+        }
+
+        if n_s > 0 && st_ready.load(Ordering::Acquire) {
+            let view = st_staging.slice(..).get_mapped_range().unwrap();
+            let sts: &[StitchGpu] = bytemuck::cast_slice(&view);
+            for st in sts.iter().take(n_s) {
+                stitch_tensions.push(st.tension_n_per_cm.max(0.0));
+            }
+            drop(view);
+            st_staging.unmap();
+        } else {
+            stitch_tensions.resize(n_s, 0.0);
+        }
+
+        build_field_snapshot(
+            &self.mesh,
+            project,
+            mesh_gen,
+            self.step_count,
+            positions,
+            vert_strain,
+            vert_tension,
+            vert_util,
+            &stitch_tensions,
+            &self.mat_table.stitch_break_n_per_cm,
+            &self.mat_table.stitch_cloth_break_n_per_cm,
+        )
     }
 }
 

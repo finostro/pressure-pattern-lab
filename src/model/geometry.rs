@@ -694,6 +694,78 @@ pub fn create_lens_piece(
     }
 }
 
+/// Create a spherical balloon gore panel (diameter `diameter_cm`, split into `num_gores` panels)
+/// with 2 anchor poles (south & north) so the left and right curved edges are each one sewable side.
+#[allow(clippy::too_many_arguments)]
+pub fn create_gore_piece(
+    id: Option<&str>,
+    name: &str,
+    diameter_cm: f64,
+    num_gores: usize,
+    segments: usize,
+    offset_x: f64,
+    offset_y: f64,
+    chamber_in: Option<i32>,
+    chamber_out: Option<i32>,
+) -> PatternPiece {
+    let n_gores = num_gores.max(3) as f64;
+    let segs = segments.max(6);
+    let half_w = std::f64::consts::PI * diameter_cm / (2.0 * n_gores);
+    let mut vertices = Vec::with_capacity(segs * 2);
+
+    // Right arc: south pole (-PI/2) -> north pole (+PI/2)
+    for i in 0..=segs {
+        let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * (i as f64) / (segs as f64);
+        let x = if i == 0 || i == segs {
+            0.0
+        } else {
+            half_w * lat.cos()
+        };
+        let y = lat * diameter_cm * 0.5;
+        vertices.push(PatternVertex {
+            id: gen_id("v"),
+            x: (x * 10000.0).round() / 10000.0,
+            y: (y * 10000.0).round() / 10000.0,
+            is_anchor: i == 0 || i == segs,
+        });
+    }
+    // Left arc: north pole -> south pole (excluding both poles)
+    for i in (1..segs).rev() {
+        let lat = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * (i as f64) / (segs as f64);
+        let x = -half_w * lat.cos();
+        let y = lat * diameter_cm * 0.5;
+        vertices.push(PatternVertex {
+            id: gen_id("v"),
+            x: (x * 10000.0).round() / 10000.0,
+            y: (y * 10000.0).round() / 10000.0,
+            is_anchor: false,
+        });
+    }
+
+    PatternPiece {
+        id: id.map(str::to_string).unwrap_or_else(|| gen_id("piece")),
+        name: name.into(),
+        offset_x,
+        offset_y,
+        vertices,
+        holes: None,
+        internal_lines: Vec::new(),
+        chamber_in,
+        chamber_out,
+        parametric: ParametricMeta::Polygon,
+        symmetry_link: None,
+        self_symmetry: None,
+        init3d: None,
+        bend_role: None,
+        is_base: None,
+        grain_angle_deg: None,
+        seam_allowance_cm: None,
+        side_seam_allowance_cm: std::collections::BTreeMap::new(),
+        material_override: None,
+        patch_link: None,
+    }
+}
+
 pub fn mirror_point_across_axis(pt: Vec2, cfg: SelfSymmetryConfig) -> Vec2 {
     match cfg.axis {
         SelfSymmetryAxis::X => Vec2::new(2.0 * cfg.coord - pt.x, pt.y),

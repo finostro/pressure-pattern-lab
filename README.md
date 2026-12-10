@@ -1,6 +1,6 @@
-# InflataCAD
+# Pressure Pattern Lab
 
-**InflataCAD** is an integrated 2D pattern drafting CAD tool, 1:1 plotter/cutter exporter, and real-time 3D pneumatic & woven-cloth physics simulator for designing inflatable soft robots, pouch actuators, and pressurized fabric structures.
+**Pressure Pattern Lab** is an integrated 2D pattern drafting CAD tool, 1:1 plotter/cutter exporter, and real-time 3D pneumatic & woven-cloth physics simulator for designing inflatable soft robots, pouch actuators, and pressurized fabric structures.
 
 ---
 
@@ -113,4 +113,4 @@ cargo test --release -- --test-threads=1
 
 ## License
 
-InflataCAD is licensed under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
+Pressure Pattern Lab is licensed under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.

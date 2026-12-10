@@ -3,8 +3,8 @@ use std::path::Path;
 use crate::model::types::{InflatableProject, fabric_presets};
 
 pub fn parse_project_json(json: &str) -> Result<InflatableProject, String> {
-    let mut proj: InflatableProject =
-        serde_json::from_str(json).map_err(|e| format!("Invalid InflataCAD JSON: {e}"))?;
+    let mut proj: InflatableProject = serde_json::from_str(json)
+        .map_err(|e| format!("Invalid Pressure Pattern Lab JSON: {e}"))?;
 
     // Backfill woven orthotropic defaults from matching preset for older JSON files
     let presets = fabric_presets();

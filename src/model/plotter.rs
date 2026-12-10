@@ -593,7 +593,7 @@ fn export_prepared_project_to_svg(project: &InflatableProject) -> String {
 
     format!(
         r##"<?xml version="1.0" encoding="UTF-8"?>
-<!-- InflataCAD 1:1 Plotter Export (Units: millimeters, 1 user unit = 1 mm) -->
+<!-- Pressure Pattern Lab 1:1 Plotter Export (Units: millimeters, 1 user unit = 1 mm) -->
 <!-- Layers: CUT_OUTER (red solid), CUT_HOLES (red solid), SEW_LINE (blue dashed), FOLD_LINES (teal dash-dot), INTERNAL_SEW_LINES (magenta dashed), ALIGNMENT_NOTCHES (orange), SEAM_GUIDE (color-coded [TS] top-stitched vs [REV] reversed seams) -->
 <svg xmlns="http://www.w3.org/2000/svg"
      width="{w:.3}mm" height="{h:.3}mm"

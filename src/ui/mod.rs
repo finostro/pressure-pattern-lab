@@ -8,4 +8,4 @@ pub mod status;
 pub mod theme;
 pub mod viewport3d;
 
-pub use app::InflataCadApp;
+pub use app::PressurePatternLabApp;

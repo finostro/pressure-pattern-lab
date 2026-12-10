@@ -191,6 +191,10 @@ pub struct SimTelemetry {
     pub max_penetration_mm: f64,
     pub floor_y: f64,
     pub press_plate_y: f64,
+    pub plate_force_n: f64,
+    pub plate_contact_area_cm2: f64,
+    pub plate_unloaded_height_cm: f64,
+    pub plate_center_xz: [f64; 2],
     pub effective_resolution_cm: f64,
     pub was_resolution_clamped: bool,
     pub backtrack_count: usize,
@@ -205,6 +209,187 @@ pub struct SimTelemetry {
     pub effective_mass_ratio: f64,
     /// Newton-IPC solve progress; `None` for other solver methods.
     pub newton_ipc: Option<NewtonIpcTelemetry>,
+}
+
+/// Per-seam live load telemetry aggregated over all stitches belonging to a seam.
+#[derive(Debug, Clone, Default)]
+pub struct SeamLoadSummary {
+    pub seam_idx: usize,
+    pub peak_n_per_cm: f64,
+    pub mean_n_per_cm: f64,
+    pub break_n_per_cm: f64,
+    pub max_util: f64,
+    pub is_joined_fold: bool,
+}
+
+/// Unified CPU/GPU snapshot of live 3D vertex positions, per-vertex strain/tension/utilization,
+/// 99th-percentile scale statistics, and per-seam load breakdowns for 2D overlay, 3D hover
+/// inspection, and inspector utilization bars.
+#[derive(Debug, Clone, Default)]
+pub struct SimFieldSnapshot {
+    pub mesh_gen: u64,
+    pub step_count: usize,
+    /// Live 3D vertex positions `[x0, y0, z0, ...]` (meters).
+    pub positions: Vec<f64>,
+    /// Per-vertex max principal strain (%).
+    pub vert_strain_pct: Vec<f32>,
+    /// Per-vertex principal membrane tension (N/cm).
+    pub vert_tension_n_per_cm: Vec<f32>,
+    /// Per-vertex structural utilization (`1.0 / SF`; `>= 1.0` predicts cloth tear).
+    pub vert_util: Vec<f32>,
+    /// Per-seam live load summaries (indexed by `project.seams`).
+    pub seam_loads: Vec<SeamLoadSummary>,
+    /// 99th-percentile cloth strain (%) across all mesh vertices.
+    pub strain_p99_pct: f64,
+    /// 99th-percentile cloth tension (N/cm) across all mesh vertices.
+    pub tension_p99_n_per_cm: f64,
+    /// Human-readable weakest structural element (e.g. `"Seam 2 (Reversed)"` or `"Cloth in Tube"`).
+    pub weakest_point: String,
+}
+
+pub(crate) fn percentile_99_f32(vals: &[f32]) -> f64 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    let mut buf: Vec<f32> = vals
+        .iter()
+        .copied()
+        .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 })
+        .collect();
+    let idx = (((buf.len() - 1) as f64) * 0.99).floor() as usize;
+    let (_, nth, _) = buf.select_nth_unstable_by(idx, |a, b| a.total_cmp(b));
+    *nth as f64
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_field_snapshot(
+    mesh: &SimMesh,
+    project: &InflatableProject,
+    mesh_gen: u64,
+    step_count: usize,
+    positions: Vec<f64>,
+    vert_strain_pct: Vec<f32>,
+    vert_tension_n_per_cm: Vec<f32>,
+    vert_util: Vec<f32>,
+    stitch_tensions: &[f32],
+    stitch_seam_breaks: &[f64],
+    stitch_cloth_breaks: &[f64],
+) -> SimFieldSnapshot {
+    let strain_p99_pct = percentile_99_f32(&vert_strain_pct);
+    let tension_p99_n_per_cm = percentile_99_f32(&vert_tension_n_per_cm);
+
+    let n_seams = project.seams.len().max(mesh.seam_names.len());
+    let mut seam_loads: Vec<SeamLoadSummary> = (0..n_seams)
+        .map(|seam_idx| SeamLoadSummary {
+            seam_idx,
+            ..Default::default()
+        })
+        .collect();
+    let mut seam_sums = vec![0.0_f64; n_seams];
+    let mut seam_counts = vec![0usize; n_seams];
+
+    for (s_idx, st) in mesh.seam_stitches.iter().enumerate() {
+        let si = st.seam_idx;
+        if si >= n_seams {
+            continue;
+        }
+        let t = stitch_tensions.get(s_idx).copied().unwrap_or(0.0).max(0.0) as f64;
+        let brk = stitch_seam_breaks.get(s_idx).copied().unwrap_or(0.0);
+        let cbrk = stitch_cloth_breaks
+            .get(s_idx)
+            .copied()
+            .unwrap_or(project.material.cloth_break_strength_n_per_cm)
+            .max(1.0);
+        let entry = &mut seam_loads[si];
+        if t > entry.peak_n_per_cm {
+            entry.peak_n_per_cm = t;
+        }
+        seam_sums[si] += t;
+        seam_counts[si] += 1;
+        if brk <= 0.0 {
+            entry.is_joined_fold = true;
+            entry.break_n_per_cm = cbrk;
+        } else {
+            entry.is_joined_fold = false;
+            entry.break_n_per_cm = brk;
+        }
+    }
+    for (si, entry) in seam_loads.iter_mut().enumerate() {
+        if seam_counts[si] > 0 {
+            entry.mean_n_per_cm = seam_sums[si] / seam_counts[si] as f64;
+            let eff_break = entry.break_n_per_cm.max(1.0);
+            entry.max_util = entry.peak_n_per_cm / eff_break;
+        }
+    }
+
+    // Identify weakest point across cloth pieces and sewn seams
+    let mut best_cloth_util = 0.0_f64;
+    let mut best_cloth_piece: Option<&str> = None;
+    for r in &mesh.piece_ranges {
+        let mut p_max = 0.0_f64;
+        for &u in vert_util.get(r.vert_start..r.vert_end).unwrap_or(&[]) {
+            let uf = u as f64;
+            if uf.is_finite() && uf > p_max {
+                p_max = uf;
+            }
+        }
+        if p_max > best_cloth_util {
+            best_cloth_util = p_max;
+            best_cloth_piece = Some(r.piece_name.as_str());
+        }
+    }
+
+    let mut best_seam_util = 0.0_f64;
+    let mut best_seam_idx: Option<usize> = None;
+    for sl in &seam_loads {
+        if sl.is_joined_fold {
+            continue;
+        }
+        if sl.max_util > best_seam_util {
+            best_seam_util = sl.max_util;
+            best_seam_idx = Some(sl.seam_idx);
+        }
+    }
+
+    let weakest_point = if best_seam_util >= best_cloth_util && best_seam_util > 1e-4 {
+        if let Some(si) = best_seam_idx {
+            let name = project
+                .seams
+                .get(si)
+                .map(|s| s.name.as_str())
+                .or_else(|| mesh.seam_names.get(si).map(|s| s.as_str()))
+                .unwrap_or("Seam");
+            let tag = project
+                .seams
+                .get(si)
+                .map(|s| {
+                    crate::model::fabrication::resolve_seam_construction(project, s).short_label()
+                })
+                .unwrap_or("Sewn");
+            format!("{name} ({tag})")
+        } else {
+            "—".into()
+        }
+    } else if let Some(pname) = best_cloth_piece
+        && best_cloth_util > 1e-4
+    {
+        format!("Cloth in {pname}")
+    } else {
+        "—".into()
+    };
+
+    SimFieldSnapshot {
+        mesh_gen,
+        step_count,
+        positions,
+        vert_strain_pct,
+        vert_tension_n_per_cm,
+        vert_util,
+        seam_loads,
+        strain_p99_pct,
+        tension_p99_n_per_cm,
+        weakest_point,
+    }
 }
 
 pub const STAB_STARTUP: u32 = 1;
@@ -371,6 +556,9 @@ pub struct InflatableSolver {
     pub floor_y: f64,
     pub press_plate_y: f64,
     press_plate_vel: f64,
+    pub plate_cx: f64,
+    pub plate_cz: f64,
+    pub plate_unloaded_height_m: f64,
     pub last_plate_force_n: f64,
     pub last_plate_contact_area_m2: f64,
 
@@ -519,11 +707,20 @@ impl InflatableSolver {
 
         let mut min_y = f64::INFINITY;
         let mut max_y = f64::NEG_INFINITY;
+        let mut sum_x = 0.0;
+        let mut sum_z = 0.0;
         for i in 0..n_v {
+            sum_x += positions[i * 3];
             let y = positions[i * 3 + 1];
+            sum_z += positions[i * 3 + 2];
             min_y = min_y.min(y);
             max_y = max_y.max(y);
         }
+        let (plate_cx, plate_cz) = if n_v > 0 {
+            (sum_x / n_v as f64, sum_z / n_v as f64)
+        } else {
+            (0.0, 0.0)
+        };
         let floor_y = if min_y.is_finite() {
             min_y - 0.004
         } else {
@@ -533,6 +730,11 @@ impl InflatableSolver {
             max_y + 0.012
         } else {
             0.2
+        };
+        let plate_unloaded_height_m = if max_y.is_finite() && min_y.is_finite() {
+            (max_y - floor_y).max(0.0)
+        } else {
+            0.0
         };
 
         let init_upper_axis = compute_role_axis(&mesh, &positions, BendRole::Upper);
@@ -665,6 +867,9 @@ impl InflatableSolver {
             floor_y,
             press_plate_y,
             press_plate_vel: 0.0,
+            plate_cx,
+            plate_cz,
+            plate_unloaded_height_m,
             last_plate_force_n: 0.0,
             last_plate_contact_area_m2: 0.0,
             init_upper_axis,
@@ -894,9 +1099,28 @@ impl InflatableSolver {
                 .iter()
                 .zip(&self.mat_table.vert_true_mass)
                 .any(|(a, b)| (a - b).abs() > 1e-12);
+        let prev_plate_enabled = self.settings.press_plate_enabled;
         self.mat_table = new_table;
         self.material = project.material.clone();
         self.settings = project.sim_settings.clone();
+        if self.settings.press_plate_enabled && !prev_plate_enabled && self.mesh.num_vertices > 0 {
+            let n_v = self.mesh.num_vertices;
+            let mut sx = 0.0;
+            let mut sz = 0.0;
+            let mut max_y = f64::NEG_INFINITY;
+            for i in 0..n_v {
+                sx += self.positions[i * 3];
+                max_y = max_y.max(self.positions[i * 3 + 1]);
+                sz += self.positions[i * 3 + 2];
+            }
+            self.plate_cx = sx / n_v as f64;
+            self.plate_cz = sz / n_v as f64;
+            if max_y.is_finite() {
+                self.plate_unloaded_height_m = (max_y - self.floor_y).max(0.0);
+                self.press_plate_y = max_y + 0.004;
+                self.press_plate_vel = 0.0;
+            }
+        }
         self.reservoir.sync_settings(
             project.sim_settings.reservoir_pressure_kpa * 1000.0,
             project.sim_settings.reservoir_volume_l,
@@ -1330,11 +1554,20 @@ impl InflatableSolver {
         self.stab_flags = 0;
         self.last_convergence_residual = 0.0;
         let mut max_y = f64::NEG_INFINITY;
+        let mut sum_x = 0.0;
+        let mut sum_z = 0.0;
         for i in 0..self.mesh.num_vertices {
+            sum_x += self.positions[i * 3];
             max_y = max_y.max(self.positions[i * 3 + 1]);
+            sum_z += self.positions[i * 3 + 2];
+        }
+        if self.mesh.num_vertices > 0 {
+            self.plate_cx = sum_x / self.mesh.num_vertices as f64;
+            self.plate_cz = sum_z / self.mesh.num_vertices as f64;
         }
         if max_y.is_finite() {
             self.press_plate_y = max_y + 0.012;
+            self.plate_unloaded_height_m = (max_y - self.floor_y).max(0.0);
         }
         self.compute_vertex_normals();
         self.cached_overlap_liters = self.compute_chamber_overlap_liters();
@@ -2312,10 +2545,16 @@ impl InflatableSolver {
                     let w_plate = 1.0 / plate_mass_eff;
                     let mut py = self.press_plate_y;
                     let apply_fric = it == 0 && friction_mu > 1e-4;
+                    let plate_half = (self.settings.press_plate_size_cm * 0.005).max(0.0);
+                    let pcx = self.plate_cx;
+                    let pcz = self.plate_cz;
                     for (i, touched) in self.plate_touched_scratch.iter_mut().enumerate().take(n_v)
                     {
                         let i3 = i * 3;
-                        if self.positions[i3 + 1] > py {
+                        let in_fp = plate_half <= 1e-6
+                            || ((self.positions[i3] - pcx).abs() <= plate_half
+                                && (self.positions[i3 + 2] - pcz).abs() <= plate_half);
+                        if self.positions[i3 + 1] > py && in_fp {
                             let pen = self.positions[i3 + 1] - py;
                             let wv = self.inv_mass[i] * inv_mass_scale;
                             let denom = wv + w_plate;
@@ -2356,9 +2595,17 @@ impl InflatableSolver {
                         &self.ogc_bounds,
                     );
                     if clamped && self.settings.press_plate_enabled {
+                        let plate_half = (self.settings.press_plate_size_cm * 0.005).max(0.0);
+                        let pcx = self.plate_cx;
+                        let pcz = self.plate_cz;
                         let mut max_vy = self.press_plate_y;
                         for i in 0..n_v {
-                            max_vy = max_vy.max(self.positions[i * 3 + 1]);
+                            let in_fp = plate_half <= 1e-6
+                                || ((self.positions[i * 3] - pcx).abs() <= plate_half
+                                    && (self.positions[i * 3 + 2] - pcz).abs() <= plate_half);
+                            if in_fp {
+                                max_vy = max_vy.max(self.positions[i * 3 + 1]);
+                            }
                         }
                         self.press_plate_y = max_vy;
                     }
@@ -3572,6 +3819,10 @@ impl InflatableSolver {
             max_penetration_mm: self.last_max_penetration_mm,
             floor_y: self.floor_y,
             press_plate_y: self.press_plate_y,
+            plate_force_n: self.last_plate_force_n,
+            plate_contact_area_cm2: self.last_plate_contact_area_m2 * 1e4,
+            plate_unloaded_height_cm: self.plate_unloaded_height_m * 100.0,
+            plate_center_xz: [self.plate_cx, self.plate_cz],
             effective_resolution_cm: self.mesh.effective_resolution_cm,
             was_resolution_clamped: self.mesh.was_resolution_clamped,
             backtrack_count: self.backtrack_count,
@@ -3582,6 +3833,38 @@ impl InflatableSolver {
             effective_mass_ratio: self.effective_mass_ratio(),
             newton_ipc: self.newton_ipc_telemetry(),
         }
+    }
+
+    pub fn capture_field_snapshot(
+        &self,
+        project: &InflatableProject,
+        mesh_gen: u64,
+    ) -> SimFieldSnapshot {
+        let vert_strain_pct: Vec<f32> = self.vert_strain.iter().map(|&v| v as f32).collect();
+        let vert_tension_n_per_cm: Vec<f32> = self
+            .vert_tension_n_per_cm
+            .iter()
+            .map(|&v| v as f32)
+            .collect();
+        let vert_util: Vec<f32> = self.vert_util.iter().map(|&v| v as f32).collect();
+        let stitch_tensions: Vec<f32> = self
+            .stitch_tension_n_per_cm
+            .iter()
+            .map(|&v| v as f32)
+            .collect();
+        build_field_snapshot(
+            &self.mesh,
+            project,
+            mesh_gen,
+            self.step_count,
+            self.positions.clone(),
+            vert_strain_pct,
+            vert_tension_n_per_cm,
+            vert_util,
+            &stitch_tensions,
+            &self.mat_table.stitch_break_n_per_cm,
+            &self.mat_table.stitch_cloth_break_n_per_cm,
+        )
     }
 
     fn effective_mass_ratio(&self) -> f64 {

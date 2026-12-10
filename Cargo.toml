@@ -1,9 +1,9 @@
 [package]
-name = "inflatacad"
+name = "pressure-pattern-lab"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-description = "2D Pattern CAD & 3D Pneumatic Woven-Cloth Physics Simulator for Inflatable Soft Robots"
+description = "Pressure Pattern Lab — 2D Pattern CAD, 1:1 Plotter Export & 3D Pneumatic Woven-Cloth Physics Simulator"
 license = "AGPL-3.0-or-later"
 readme = "README.md"
 keywords = ["cad", "soft-robotics", "inflatables", "physics-simulation", "wgpu"]

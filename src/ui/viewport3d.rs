@@ -17,9 +17,10 @@ use crate::sim::mesher::{
     translate_init3d_hint,
 };
 use crate::sim::solver::BoundWeight;
-use crate::sim::{InflatableSolver, SimTelemetry};
+use crate::sim::{InflatableSolver, SimFieldSnapshot, SimTelemetry};
 use crate::ui::colormap::{
-    ColormapKind, RIP_RGB, heat_rgb, parse_hex_color32, parse_hex_rgb, scalar_to_rgb_with,
+    ColormapKind, RIP_RGB, heat_rgb, nice_max, parse_hex_color32, parse_hex_rgb, safety_factor_rgb,
+    scalar_to_rgb_with,
 };
 use crate::ui::outcome::{Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
@@ -40,6 +41,7 @@ pub enum ColorMode3D {
     Chamber,
     Strain,
     Tension,
+    SafetyFactor,
 }
 
 impl ColorMode3D {
@@ -48,6 +50,7 @@ impl ColorMode3D {
             ColorMode3D::Chamber => 0,
             ColorMode3D::Strain => 1,
             ColorMode3D::Tension => 2,
+            ColorMode3D::SafetyFactor => 3,
         }
     }
 }
@@ -1494,6 +1497,7 @@ pub fn adaptive_floor_grid_step_m(camera_distance: f32) -> f32 {
 fn build_grid_and_gizmo_lines(
     floor_y: f64,
     press_plate_y: f64,
+    plate_center_xz: [f64; 2],
     camera_distance: f32,
     mesh_aabb: ([f32; 3], [f32; 3]),
     project: &InflatableProject,
@@ -1604,14 +1608,52 @@ fn build_grid_and_gizmo_lines(
 
     if project.sim_settings.press_plate_enabled {
         let py = press_plate_y as f32;
-        let ps = 0.32_f32;
+        let pcx = plate_center_xz[0] as f32;
+        let pcz = plate_center_xz[1] as f32;
+        let ps = if project.sim_settings.press_plate_size_cm > 1e-4 {
+            (project.sim_settings.press_plate_size_cm * 0.005) as f32
+        } else {
+            let rx = (mesh_aabb.1[0] - mesh_aabb.0[0]) * 0.65;
+            let rz = (mesh_aabb.1[2] - mesh_aabb.0[2]) * 0.65;
+            rx.max(rz).clamp(0.16, 1.5)
+        };
         let pc = [0.95, 0.55, 0.15];
-        push_line(&mut out, [-ps, py, -ps], [ps, py, -ps], pc);
-        push_line(&mut out, [ps, py, -ps], [ps, py, ps], pc);
-        push_line(&mut out, [ps, py, ps], [-ps, py, ps], pc);
-        push_line(&mut out, [-ps, py, ps], [-ps, py, -ps], pc);
-        push_line(&mut out, [-ps, py, -ps], [ps, py, ps], pc);
-        push_line(&mut out, [ps, py, -ps], [-ps, py, ps], pc);
+        push_line(
+            &mut out,
+            [pcx - ps, py, pcz - ps],
+            [pcx + ps, py, pcz - ps],
+            pc,
+        );
+        push_line(
+            &mut out,
+            [pcx + ps, py, pcz - ps],
+            [pcx + ps, py, pcz + ps],
+            pc,
+        );
+        push_line(
+            &mut out,
+            [pcx + ps, py, pcz + ps],
+            [pcx - ps, py, pcz + ps],
+            pc,
+        );
+        push_line(
+            &mut out,
+            [pcx - ps, py, pcz + ps],
+            [pcx - ps, py, pcz - ps],
+            pc,
+        );
+        push_line(
+            &mut out,
+            [pcx - ps, py, pcz - ps],
+            [pcx + ps, py, pcz + ps],
+            pc,
+        );
+        push_line(
+            &mut out,
+            [pcx + ps, py, pcz - ps],
+            [pcx - ps, py, pcz + ps],
+            pc,
+        );
     }
 
     for (idx, bw) in bound_weights.iter().enumerate() {
@@ -1804,6 +1846,7 @@ fn build_cpu_geometry(
                 (solver.vert_tension_n_per_cm[i] as f32 / cloth_break).min(0.999),
                 colormap,
             ),
+            ColorMode3D::SafetyFactor => safety_factor_rgb(solver.vert_util[i] as f32),
         };
         cloth_verts.push(RenderVertexGpu {
             px: solver.positions[i3] as f32,
@@ -1862,17 +1905,17 @@ fn build_cpu_geometry(
                 continue;
             }
             let col = match color_mode {
-                ColorMode3D::Tension | ColorMode3D::Strain => {
+                ColorMode3D::Tension | ColorMode3D::Strain | ColorMode3D::SafetyFactor => {
                     let t0 = solver
                         .stitch_tension_n_per_cm
                         .get(se.stitch_idx0)
                         .copied()
-                        .unwrap_or(0.0);
+                        .unwrap_or(0.0) as f32;
                     let t1 = solver
                         .stitch_tension_n_per_cm
                         .get(se.stitch_idx1)
                         .copied()
-                        .unwrap_or(0.0);
+                        .unwrap_or(0.0) as f32;
                     let b0 = solver
                         .mat_table
                         .stitch_break_n_per_cm
@@ -1885,12 +1928,26 @@ fn build_cpu_geometry(
                         .get(se.stitch_idx1)
                         .copied()
                         .unwrap_or(seam_break_default as f64) as f32;
-                    let b_eff = if b0 <= 0.0 && b1 <= 0.0 {
-                        cloth_break_default
+                    let c0 = solver
+                        .mat_table
+                        .stitch_cloth_break_n_per_cm
+                        .get(se.stitch_idx0)
+                        .copied()
+                        .unwrap_or(cloth_break_default as f64) as f32;
+                    let c1 = solver
+                        .mat_table
+                        .stitch_cloth_break_n_per_cm
+                        .get(se.stitch_idx1)
+                        .copied()
+                        .unwrap_or(cloth_break_default as f64) as f32;
+                    let eff0 = if b0 <= 0.0 { c0 } else { b0 };
+                    let eff1 = if b1 <= 0.0 { c1 } else { b1 };
+                    let u_seam = (t0 / eff0.max(1.0)).max(t1 / eff1.max(1.0));
+                    if color_mode == ColorMode3D::SafetyFactor {
+                        safety_factor_rgb(u_seam)
                     } else {
-                        b0.max(b1).max(1.0)
-                    };
-                    heat_rgb(t0.max(t1) as f32 / b_eff, colormap)
+                        heat_rgb(u_seam, colormap)
+                    }
                 }
                 ColorMode3D::Chamber => solver
                     .mesh
@@ -2210,7 +2267,16 @@ fn hit_test_gizmo(
     best.map(|(ax, _)| ax)
 }
 
-/// Raycast against live (CPU) or initial (GPU) vertex positions; returns `(piece_id, hit_point_world)`.
+#[derive(Clone)]
+struct HoverPickHit {
+    piece_id: String,
+    piece_name: String,
+    tri_idx: usize,
+    bary: [f32; 3],
+    world_pos: Vec3,
+}
+
+/// Raycast against live vertex positions; returns hit piece, triangle index, barycentric weights, and world point.
 fn raycast_pick_piece_hit(
     ray_origin: Vec3,
     ray_dir: Vec3,
@@ -2218,9 +2284,9 @@ fn raycast_pick_piece_hit(
     positions: &[f64],
     hidden_piece_ids: &HashSet<String>,
     hidden_chamber_ids: &HashSet<i32>,
-) -> Option<(String, Vec3)> {
+) -> Option<HoverPickHit> {
     let mut best_t = f32::INFINITY;
-    let mut best_piece: Option<&str> = None;
+    let mut best_hit: Option<(&str, &str, usize, [f32; 3])> = None;
 
     for range in &mesh.piece_ranges {
         if hidden_piece_ids.contains(&range.piece_id) {
@@ -2279,12 +2345,23 @@ fn raycast_pick_piece_hit(
             let dist = f * e2.dot(q);
             if dist > 0.002 && dist < best_t {
                 best_t = dist;
-                best_piece = Some(range.piece_id.as_str());
+                best_hit = Some((
+                    range.piece_id.as_str(),
+                    range.piece_name.as_str(),
+                    t,
+                    [1.0 - u - v, u, v],
+                ));
             }
         }
     }
 
-    best_piece.map(|pid| (pid.to_string(), ray_origin + ray_dir * best_t))
+    best_hit.map(|(pid, pname, tri_idx, bary)| HoverPickHit {
+        piece_id: pid.to_string(),
+        piece_name: pname.to_string(),
+        tri_idx,
+        bary,
+        world_pos: ray_origin + ray_dir * best_t,
+    })
 }
 
 fn paint_vertical_gradient(
@@ -2323,6 +2400,7 @@ pub fn render_viewport_3d(
     hidden_chamber_ids: &HashSet<i32>,
     highlighted_seam_idx: Option<usize>,
     telemetry: &SimTelemetry,
+    field_snapshot: Option<&SimFieldSnapshot>,
 ) -> UiOutcome {
     let mut out = UiOutcome::default();
     let pal = theme::palette(ui);
@@ -2332,11 +2410,15 @@ pub fn render_viewport_3d(
         ui.ctx().request_repaint();
     }
 
-    // Auto strain scale (V4)
+    // 99th-percentile Auto strain scale rounded to clean ticks (avoids 1-corner outlier washout)
     if cache.auto_strain_scale && *color_mode == ColorMode3D::Strain {
-        let target = (telemetry.max_cloth_strain_pct * 1.15).clamp(1.0, 50.0);
-        if (project.material.high_strain_pct - target).abs() > 0.25 {
-            project.material.high_strain_pct = (target * 10.0).round() / 10.0;
+        let base_p99 = field_snapshot
+            .filter(|s| s.mesh_gen == mesh_gen && s.strain_p99_pct > 1e-4)
+            .map(|s| s.strain_p99_pct)
+            .unwrap_or(telemetry.max_cloth_strain_pct);
+        let target = nice_max(base_p99.max(0.5)).clamp(1.0, 50.0);
+        if (project.material.high_strain_pct - target).abs() > 0.05 {
+            project.material.high_strain_pct = target;
             out.live_sim_update = true;
         }
     }
@@ -2356,15 +2438,26 @@ pub fn render_viewport_3d(
         bound_weights,
         weight_centroids_owned,
     ) = match source {
-        ViewportSolverRef::Gpu(g) => (
-            &g.mesh,
-            &g.mesh.init_positions,
-            g.cached_aabb,
-            g.floor_y,
-            g.press_plate_y,
-            &g.bound_weights,
-            g.weight_centroids_3d().to_vec(),
-        ),
+        ViewportSolverRef::Gpu(g) => {
+            let live_pos = if !cache.pose_edit_enabled
+                && let Some(snap) = field_snapshot
+                && snap.mesh_gen == mesh_gen
+                && snap.positions.len() == g.mesh.num_vertices * 3
+            {
+                snap.positions.as_slice()
+            } else {
+                g.mesh.init_positions.as_slice()
+            };
+            (
+                &g.mesh,
+                live_pos,
+                g.cached_aabb,
+                g.floor_y,
+                g.press_plate_y,
+                &g.bound_weights,
+                g.weight_centroids_3d().to_vec(),
+            )
+        }
         ViewportSolverRef::Cpu(c) => {
             let mut mn = [f32::INFINITY; 3];
             let mut mx = [f32::NEG_INFINITY; 3];
@@ -2382,7 +2475,7 @@ pub fn render_viewport_3d(
             };
             (
                 &c.mesh,
-                &c.positions,
+                c.positions.as_slice(),
                 aabb,
                 c.floor_y,
                 c.press_plate_y,
@@ -2504,8 +2597,8 @@ pub fn render_viewport_3d(
         None
     };
 
-    // Single raycast per frame for hover pre-highlight (V6)
-    let mut cached_hover_hit: Option<(String, Vec3)> = None;
+    // Single raycast per frame for hover pre-highlight & point stress inspector (V6)
+    let mut cached_hover_hit: Option<HoverPickHit> = None;
     if response.hovered()
         && !pointer_over_hud
         && cache.active_drag.is_none()
@@ -2521,7 +2614,7 @@ pub fn render_viewport_3d(
             hidden_piece_ids,
             hidden_chamber_ids,
         );
-        cache.hovered_piece_id = cached_hover_hit.as_ref().map(|(pid, _)| pid.clone());
+        cache.hovered_piece_id = cached_hover_hit.as_ref().map(|h| h.piece_id.clone());
     } else if !response.hovered() {
         cache.hovered_piece_id = None;
     }
@@ -2706,8 +2799,8 @@ pub fn render_viewport_3d(
         && cache.active_drag.is_none()
         && response.double_clicked_by(egui::PointerButton::Primary)
     {
-        if let Some((_, hit_pt)) = &cached_hover_hit {
-            camera.animate_to(camera.yaw, camera.pitch, camera.distance, *hit_pt);
+        if let Some(hit) = &cached_hover_hit {
+            camera.animate_to(camera.yaw, camera.pitch, camera.distance, hit.world_pos);
         }
     }
     // Single-click selection in BOTH normal AND pose modes; click empty space to deselect (V6!)
@@ -2716,11 +2809,11 @@ pub fn render_viewport_3d(
         && !pointer_over_hud
         && response.clicked_by(egui::PointerButton::Primary)
     {
-        if let Some((hit_pid, _)) = &cached_hover_hit {
-            if let Some(p) = project.pieces.iter().find(|p| &p.id == hit_pid) {
+        if let Some(hit) = &cached_hover_hit {
+            if let Some(p) = project.pieces.iter().find(|p| p.id == hit.piece_id) {
                 out.set_status(StatusMsg::info(format!("Selected '{}'.", p.name)));
             }
-            selection.select_single(Some(hit_pid.clone()));
+            selection.select_single(Some(hit.piece_id.clone()));
         } else {
             selection.clear();
         }
@@ -2758,7 +2851,7 @@ pub fn render_viewport_3d(
             if let Some(ptr) = pointer_pos {
                 let hit_pt = cached_hover_hit
                     .as_ref()
-                    .map(|(_, p)| *p)
+                    .map(|h| h.world_pos)
                     .unwrap_or_else(|| {
                         let (ray_o, ray_d) = screen_to_world_ray(ptr, inv_mvp, rect);
                         ray_plane_intersect(ray_o, ray_d, camera.target, -cam_fwd)
@@ -2821,6 +2914,7 @@ pub fn render_viewport_3d(
     let (grid_lines, grid_step_m) = build_grid_and_gizmo_lines(
         floor_y,
         press_plate_y,
+        telemetry.plate_center_xz,
         camera.distance,
         mesh_aabb,
         project,
@@ -3304,6 +3398,10 @@ pub fn render_viewport_3d(
                     ui.selectable_value(color_mode, ColorMode3D::Chamber, "Chambers");
                     ui.selectable_value(color_mode, ColorMode3D::Strain, "Strain");
                     ui.selectable_value(color_mode, ColorMode3D::Tension, "Tension");
+                    ui.selectable_value(color_mode, ColorMode3D::SafetyFactor, "Safety")
+                        .on_hover_text(
+                            "Unified Safety Factor across cloth & seams (accounts for per-piece fabric, warp/weft strength, and Reversed / Top-Stitched / Joined Fold seam construction)",
+                        );
                     ui.separator();
                     ui.toggle_value(show_wireframe, "Wire");
                     ui.toggle_value(show_seams, "Seams");
@@ -3390,6 +3488,100 @@ pub fn render_viewport_3d(
         pal,
     );
     cache.last_triad_rect = triad_rect;
+
+    // 4. Interactive 3D Hover Telemetry Tooltip (Point Stress/Strain/SF Inspector)
+    if response.hovered()
+        && !pointer_over_hud
+        && !is_panning
+        && !response.dragged()
+        && cache.active_drag.is_none()
+        && !cache.pose_edit_enabled
+        && let (Some(hit), Some(ptr), Some(snap)) = (
+            cached_hover_hit.as_ref(),
+            pointer_pos,
+            field_snapshot.filter(|s| s.mesh_gen == mesh_gen),
+        )
+        && hit.tri_idx * 3 + 2 < mesh.triangles.len()
+    {
+        let i0 = mesh.triangles[hit.tri_idx * 3];
+        let i1 = mesh.triangles[hit.tri_idx * 3 + 1];
+        let i2 = mesh.triangles[hit.tri_idx * 3 + 2];
+        if i0 < snap.vert_strain_pct.len()
+            && i1 < snap.vert_strain_pct.len()
+            && i2 < snap.vert_strain_pct.len()
+            && i0 < snap.vert_tension_n_per_cm.len()
+            && i1 < snap.vert_tension_n_per_cm.len()
+            && i2 < snap.vert_tension_n_per_cm.len()
+            && i0 < snap.vert_util.len()
+            && i1 < snap.vert_util.len()
+            && i2 < snap.vert_util.len()
+        {
+            let [b0, b1, b2] = hit.bary;
+            let strain = snap.vert_strain_pct[i0] * b0
+                + snap.vert_strain_pct[i1] * b1
+                + snap.vert_strain_pct[i2] * b2;
+            let tension = snap.vert_tension_n_per_cm[i0] * b0
+                + snap.vert_tension_n_per_cm[i1] * b1
+                + snap.vert_tension_n_per_cm[i2] * b2;
+            let util = snap.vert_util[i0] * b0 + snap.vert_util[i1] * b1 + snap.vert_util[i2] * b2;
+            let util_pct = (util * 100.0).max(0.0);
+            let sf = if util > 1e-4 {
+                (1.0 / util).min(99.9)
+            } else {
+                99.9
+            };
+            let sf_col = if sf < 1.0 {
+                pal.err
+            } else if sf < 1.5 {
+                pal.warn
+            } else {
+                pal.ok
+            };
+            let sf_str = if sf >= 99.0 {
+                "Local SF: >99×".to_string()
+            } else {
+                format!("Local SF: {sf:.2}× ({util_pct:.0}% break)")
+            };
+            let line1 = painter.layout_no_wrap(
+                hit.piece_name.clone(),
+                theme::font_small(),
+                pal.text_primary,
+            );
+            let line2 = painter.layout_no_wrap(
+                format!("Strain {strain:.2}% · {tension:.1} N/cm"),
+                theme::font_mono_small(),
+                pal.text_muted,
+            );
+            let line3 = painter.layout_no_wrap(sf_str, theme::font_mono_small(), sf_col);
+
+            let pad = EguiVec2::new(8.0, 5.0);
+            let line_gap = 2.0;
+            let w = line1.size().x.max(line2.size().x).max(line3.size().x) + pad.x * 2.0;
+            let h = line1.size().y + line2.size().y + line3.size().y + line_gap * 2.0 + pad.y * 2.0;
+            let mut tip_pos = Pos2::new(ptr.x + 14.0, ptr.y + 14.0);
+            if tip_pos.x + w > rect.max.x - 8.0 {
+                tip_pos.x = (ptr.x - w - 12.0).max(rect.min.x + 8.0);
+            }
+            if tip_pos.y + h > rect.max.y - 8.0 {
+                tip_pos.y = (ptr.y - h - 12.0).max(rect.min.y + 8.0);
+            }
+            let tip_rect = Rect::from_min_size(tip_pos, EguiVec2::new(w, h));
+            painter.rect_filled(tip_rect, 5.0, pal.vp_hud_bg);
+            painter.rect_stroke(
+                tip_rect,
+                5.0,
+                Stroke::new(1.0, pal.vp_hud_border),
+                egui::StrokeKind::Inside,
+            );
+            let mut y = tip_rect.min.y + pad.y;
+            let x = tip_rect.min.x + pad.x;
+            painter.galley(Pos2::new(x, y), line1.clone(), pal.text_primary);
+            y += line1.size().y + line_gap;
+            painter.galley(Pos2::new(x, y), line2.clone(), pal.text_muted);
+            y += line2.size().y + line_gap;
+            painter.galley(Pos2::new(x, y), line3, sf_col);
+        }
+    }
 
     out
 }
@@ -3525,6 +3717,170 @@ fn render_legend(
         return leg_rect;
     }
 
+    if color_mode == ColorMode3D::SafetyFactor {
+        let mut leg_rect = Rect::NOTHING;
+        let area_rect = Rect::from_min_max(
+            Pos2::new(
+                rect.min.x + 12.0,
+                (rect.max.y - 210.0).max(rect.min.y + 48.0),
+            ),
+            Pos2::new(rect.min.x + 12.0 + max_w, rect.max.y - 12.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area_rect), |ui| {
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                let fr = egui::Frame::new()
+                    .fill(pal.vp_hud_bg)
+                    .stroke(Stroke::new(1.0, pal.vp_hud_border))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.label(
+                                egui::RichText::new("Safety Factor (Cloth & Seams)")
+                                    .small()
+                                    .strong()
+                                    .color(pal.text_primary),
+                            );
+
+                            let bar_w = (max_w - 20.0).max(110.0);
+                            let (bar_rect, bar_resp) = ui.allocate_exact_size(
+                                EguiVec2::new(bar_w, 12.0),
+                                egui::Sense::hover(),
+                            );
+                            bar_resp.on_hover_text(
+                                "Unified Safety Factor (SF = Break / Load)\n\
+                                 • Cloth: per-piece fabric warp/weft break strength\n\
+                                 • Reversed seams: 1.0× base seam break\n\
+                                 • Top-Stitched seams: 1.25× seam break (≤ cloth)\n\
+                                 • Joined / Fold seams: continuous cloth break\n\
+                                 • Magenta: SF < 1.0× (will rip)",
+                            );
+
+                            let rip_w = 26.0;
+                            let grad_rect = Rect::from_min_max(
+                                bar_rect.min,
+                                Pos2::new(bar_rect.max.x - rip_w, bar_rect.max.y),
+                            );
+                            let segs = 36;
+                            let seg_w = grad_rect.width() / (segs as f32);
+                            for s in 0..segs {
+                                let u = (s as f32 + 0.5) / (segs as f32);
+                                let rgb = safety_factor_rgb(u.min(0.999));
+                                let col = theme::rgb_f32_to_color32(rgb);
+                                let sr = Rect::from_min_size(
+                                    Pos2::new(
+                                        grad_rect.min.x + (s as f32) * seg_w,
+                                        grad_rect.min.y,
+                                    ),
+                                    EguiVec2::new(seg_w + 0.6, grad_rect.height()),
+                                );
+                                ui.painter().rect_filled(sr, 0.0, col);
+                            }
+                            let rr = Rect::from_min_max(
+                                Pos2::new(grad_rect.max.x + 2.0, bar_rect.min.y),
+                                bar_rect.max,
+                            );
+                            ui.painter()
+                                .rect_filled(rr, 0.0, theme::rgb_f32_to_color32(RIP_RGB));
+                            ui.painter().text(
+                                rr.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "RIP",
+                                theme::font_mono_small(),
+                                egui::Color32::WHITE,
+                            );
+                            ui.painter().rect_stroke(
+                                bar_rect,
+                                1.0,
+                                Stroke::new(0.8, pal.vp_hud_border),
+                                egui::StrokeKind::Outside,
+                            );
+
+                            let min_sf = telemetry.overall_safety_factor as f32;
+                            let peak_x = if min_sf < 1.0 {
+                                bar_rect.max.x - rip_w * 0.5
+                            } else {
+                                let u = (1.0 / min_sf.max(0.01)).clamp(0.0, 1.0);
+                                grad_rect.min.x + u * grad_rect.width()
+                            };
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(peak_x, bar_rect.min.y - 2.0),
+                                    Pos2::new(peak_x, bar_rect.max.y + 2.0),
+                                ],
+                                Stroke::new(2.0, pal.notch),
+                            );
+
+                            let ticks: &[(f32, &str)] = if compact {
+                                &[(0.0, "≥5×"), (0.5, "2×"), (1.0, "1×")]
+                            } else {
+                                &[
+                                    (0.0, "≥5×"),
+                                    (1.0 / 3.0, "3×"),
+                                    (0.5, "2×"),
+                                    (2.0 / 3.0, "1.5×"),
+                                    (1.0, "1.0×"),
+                                ]
+                            };
+                            let (tick_rect, _) = ui.allocate_exact_size(
+                                EguiVec2::new(bar_w, 14.0),
+                                egui::Sense::hover(),
+                            );
+                            let tick_rect = Rect::from_min_max(
+                                tick_rect.min,
+                                Pos2::new(tick_rect.max.x - rip_w, tick_rect.max.y),
+                            );
+                            for &(f, lbl) in ticks {
+                                let align = if f <= 0.01 {
+                                    egui::Align2::LEFT_CENTER
+                                } else if f >= 0.99 {
+                                    egui::Align2::RIGHT_CENTER
+                                } else {
+                                    egui::Align2::CENTER_CENTER
+                                };
+                                let x = tick_rect.min.x + f * tick_rect.width();
+                                ui.painter().text(
+                                    Pos2::new(x, tick_rect.center().y),
+                                    align,
+                                    lbl,
+                                    theme::font_mono_small(),
+                                    if f >= 0.99 && min_sf < 1.0 {
+                                        pal.err
+                                    } else {
+                                        pal.text_muted
+                                    },
+                                );
+                            }
+
+                            let sf_col = if min_sf < 1.0 {
+                                pal.err
+                            } else if min_sf < 1.5 {
+                                pal.warn
+                            } else {
+                                pal.ok
+                            };
+                            let sf_txt = if compact {
+                                format!("Min SF: {min_sf:.2}×")
+                            } else {
+                                format!(
+                                    "Min SF: {min_sf:.2}× (Cloth {:.1}× · Seam {:.1}×)",
+                                    telemetry.cloth_safety_factor, telemetry.seam_safety_factor
+                                )
+                            };
+                            ui.label(
+                                egui::RichText::new(sf_txt)
+                                    .monospace()
+                                    .small()
+                                    .color(sf_col),
+                            );
+                        });
+                    });
+                leg_rect = fr.response.rect;
+            });
+        });
+        return leg_rect;
+    }
+
     // Strain & Tension modes: full ticks with units, live peak marker, over-range cap,
     // clickable Strain Scale Max + Auto, colormap dropdown, and second thin seam bar (V4 + A3)!
     let (title, scale_max, unit, live_peak, seam_max) = match color_mode {
@@ -3542,7 +3898,7 @@ fn render_legend(
             telemetry.max_cloth_tension_n_per_cm as f32,
             project.material.seam_break_strength_n_per_cm.max(1.0) as f32,
         ),
-        ColorMode3D::Chamber => unreachable!(),
+        ColorMode3D::Chamber | ColorMode3D::SafetyFactor => unreachable!(),
     };
 
     let mut leg_rect = Rect::NOTHING;

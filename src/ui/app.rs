@@ -11,10 +11,12 @@ use crate::model::validation::{
     IssueSeverity, IssueTarget, ValidationIssue, delete_pieces, validate_project,
 };
 use crate::sim::{
-    GpuContext, GpuInflatableSolver, InflatableSolver, RenderVisualParams, SimMesh, SimTelemetry,
-    SolverMethod, ValveAction,
+    GpuContext, GpuInflatableSolver, InflatableSolver, RenderVisualParams, SimFieldSnapshot,
+    SimMesh, SimTelemetry, SolverMethod, ValveAction,
 };
-use crate::ui::editor2d::{EditorTool, PatternEditorState, render_pattern_editor_2d};
+use crate::ui::editor2d::{
+    EditorTool, PatternEditorState, PatternStressOverlay, render_pattern_editor_2d,
+};
 use crate::ui::inspector::{
     InspectorState, render_pattern_inspector_panel, render_sim_inspector_panel,
 };
@@ -131,7 +133,7 @@ impl FileWorkflowState {
                 project_name
             });
         let star = if self.is_dirty { "*" } else { "" };
-        format!("{display}{star} — InflataCAD")
+        format!("{display}{star} — Pressure Pattern Lab")
     }
 }
 
@@ -214,9 +216,20 @@ impl ActiveSolver {
             ActiveSolver::Cpu(c) => &c.mesh,
         }
     }
+
+    fn capture_field_snapshot(
+        &self,
+        project: &InflatableProject,
+        mesh_gen: u64,
+    ) -> SimFieldSnapshot {
+        match self {
+            ActiveSolver::Gpu(g) => g.capture_field_snapshot(project, mesh_gen),
+            ActiveSolver::Cpu(c) => c.capture_field_snapshot(project, mesh_gen),
+        }
+    }
 }
 
-pub struct InflataCadApp {
+pub struct PressurePatternLabApp {
     project: InflatableProject,
     revision: u64,
     history_past: Vec<InflatableProject>,
@@ -247,6 +260,16 @@ pub struct InflataCadApp {
     last_step_wall: Option<std::time::Instant>,
     live_rtf: f64,
 
+    // Cached unified field snapshot for 2D stress overlay, 3D hover inspector, p99 scale & seam bars
+    field_snapshot: Option<SimFieldSnapshot>,
+    last_snapshot_wall: Option<std::time::Instant>,
+
+    // Automatic equilibrium ("Settled") detection & optional auto-pause / auto-wake
+    last_settle_sig: Option<[f64; 4]>,
+    settled_frames: usize,
+    is_settled: bool,
+    auto_paused_on_settle: bool,
+
     // Cached validation issues (recomputed only when revision changes — L9 + C2)
     validation_rev: u64,
     validation_issues: Vec<ValidationIssue>,
@@ -256,12 +279,12 @@ pub struct InflataCadApp {
     last_hovered: HoveredRegion,
 }
 
-impl InflataCadApp {
+impl PressurePatternLabApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let render_state = cc
             .wgpu_render_state
             .as_ref()
-            .expect("InflataCAD requires a wgpu render context");
+            .expect("Pressure Pattern Lab requires a wgpu render context");
 
         let vp_resources = WgpuViewportResources::new(render_state);
         render_state
@@ -286,6 +309,7 @@ impl InflataCadApp {
             snap_to_center: prefs.editor_snap_to_center,
             snap_to_vertices: prefs.editor_snap_to_vertices,
             show_stitch_links: prefs.show_stitch_links,
+            show_stress_overlay: prefs.show_2d_stress_overlay,
             ..Default::default()
         };
 
@@ -307,6 +331,15 @@ impl InflataCadApp {
 
         let validation_issues = validate_project(&project);
 
+        let p_min = prefs.pressure_slider_min_kpa.clamp(-95.0, 999.0);
+        let p_max = prefs.pressure_slider_max_kpa.clamp(p_min + 1.0, 1000.0);
+        let inspector = InspectorState {
+            pressure_slider_min_kpa: p_min,
+            pressure_slider_max_kpa: p_max,
+            pressure_slider_log: prefs.pressure_slider_log,
+            ..Default::default()
+        };
+
         Self {
             project,
             revision: 1,
@@ -323,7 +356,7 @@ impl InflataCadApp {
             viewport_cache: Viewport3DCache::default(),
             camera,
             editor2d,
-            inspector: InspectorState::default(),
+            inspector,
             selection,
             highlighted_seam_id: None,
             hidden_piece_ids: HashSet::new(),
@@ -333,6 +366,12 @@ impl InflataCadApp {
             status_log,
             last_step_wall: None,
             live_rtf: 1.0,
+            field_snapshot: None,
+            last_snapshot_wall: None,
+            last_settle_sig: None,
+            settled_frames: 0,
+            is_settled: false,
+            auto_paused_on_settle: false,
             validation_rev: 1,
             validation_issues,
             issues_window_open: false,
@@ -346,7 +385,87 @@ impl InflataCadApp {
         self.prefs.editor_snap_to_center = self.editor2d.snap_to_center;
         self.prefs.editor_snap_to_vertices = self.editor2d.snap_to_vertices;
         self.prefs.show_stitch_links = self.editor2d.show_stitch_links;
+        self.prefs.show_2d_stress_overlay = self.editor2d.show_stress_overlay;
+        self.prefs.pressure_slider_min_kpa = self.inspector.pressure_slider_min_kpa;
+        self.prefs.pressure_slider_max_kpa = self.inspector.pressure_slider_max_kpa;
+        self.prefs.pressure_slider_log = self.inspector.pressure_slider_log;
         self.prefs.save();
+    }
+
+    fn clear_settle_state(&mut self) {
+        self.last_settle_sig = None;
+        self.settled_frames = 0;
+        self.is_settled = false;
+    }
+
+    fn refresh_field_snapshot_if_needed(&mut self, step_count: usize, force: bool) {
+        let stale_gen = self
+            .field_snapshot
+            .as_ref()
+            .is_none_or(|s| s.mesh_gen != self.mesh_gen);
+        let stale_step = self
+            .field_snapshot
+            .as_ref()
+            .is_none_or(|s| s.step_count != step_count);
+        let should_refresh = if force || stale_gen {
+            true
+        } else if !self.solver.is_gpu() || !self.is_running {
+            stale_step
+        } else {
+            stale_step
+                && self
+                    .last_snapshot_wall
+                    .is_none_or(|t| t.elapsed().as_millis() >= 150)
+        };
+        if should_refresh {
+            self.field_snapshot = Some(
+                self.solver
+                    .capture_field_snapshot(&self.project, self.mesh_gen),
+            );
+            self.last_snapshot_wall = Some(std::time::Instant::now());
+        }
+    }
+
+    fn update_settle_detection(&mut self, telemetry: &SimTelemetry, any_valve_active: bool) {
+        if !self.is_running {
+            return;
+        }
+        if telemetry.step_count < 120 || any_valve_active {
+            self.clear_settle_state();
+            return;
+        }
+        if !telemetry.step_count.is_multiple_of(3) {
+            return;
+        }
+        let total_vol: f64 = telemetry.volumes.iter().map(|v| v.volume_liters).sum();
+        let sig = [
+            telemetry.max_cloth_tension_n_per_cm,
+            telemetry.max_seam_tension_n_per_cm,
+            total_vol,
+            telemetry.bend_angle_deg,
+        ];
+        if let Some(prev) = self.last_settle_sig {
+            let max_rel = sig
+                .iter()
+                .zip(prev.iter())
+                .map(|(&a, &b)| (a - b).abs() / a.abs().max(b.abs()).max(1e-3))
+                .fold(0.0_f64, f64::max);
+            if max_rel < 2e-4 {
+                self.settled_frames += 3;
+            } else {
+                self.settled_frames = 0;
+                self.is_settled = false;
+            }
+        }
+        self.last_settle_sig = Some(sig);
+        if self.settled_frames >= 36 {
+            self.is_settled = true;
+            if self.prefs.auto_pause_on_settle {
+                self.is_running = false;
+                self.auto_paused_on_settle = true;
+                self.refresh_field_snapshot_if_needed(telemetry.step_count, true);
+            }
+        }
     }
 
     fn visual_params(&self) -> RenderVisualParams {
@@ -405,6 +524,8 @@ impl InflataCadApp {
     fn rebuild_solver(&mut self, refit_camera: bool) {
         self.solver = build_solver(&self.gpu_ctx, &self.project, self.use_gpu, &self.prefs);
         self.mesh_gen = self.mesh_gen.wrapping_add(1);
+        self.field_snapshot = None;
+        self.clear_settle_state();
         if refit_camera {
             self.camera.fit_mesh(self.solver.initial_positions());
             self.editor2d.fitted_once = false;
@@ -440,7 +561,7 @@ impl InflataCadApp {
         let slug = self.project_slug();
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("{slug}.json"))
-            .add_filter("InflataCAD Project", &["json"])
+            .add_filter("Pressure Pattern Lab Project", &["json"])
             .save_file()
         {
             self.save_to(&path)
@@ -511,7 +632,7 @@ impl InflataCadApp {
 
     fn open_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("InflataCAD Project", &["json"])
+            .add_filter("Pressure Pattern Lab Project", &["json"])
             .pick_file()
         {
             self.open_path(&path);
@@ -600,6 +721,7 @@ impl InflataCadApp {
         }
         if out.pause_sim {
             self.is_running = false;
+            self.auto_paused_on_settle = false;
         }
         if out.commit_history
             && let Some(snap) = out.history_snapshot
@@ -611,9 +733,15 @@ impl InflataCadApp {
         }
         if out.rebuild_mesh {
             self.rebuild_solver(false);
+            if self.auto_paused_on_settle && !out.pause_sim {
+                self.is_running = true;
+                self.auto_paused_on_settle = false;
+            }
             ctx.request_repaint();
         } else if out.reset_sim {
             self.solver.reset();
+            self.field_snapshot = None;
+            self.clear_settle_state();
             let vis = self.visual_params();
             if let ActiveSolver::Gpu(g) = &mut self.solver {
                 g.refresh_render_buffers(vis);
@@ -621,6 +749,11 @@ impl InflataCadApp {
             ctx.request_repaint();
         } else if out.live_sim_update {
             self.solver.update_live_parameters(&self.project);
+            self.clear_settle_state();
+            if self.auto_paused_on_settle && !out.pause_sim {
+                self.is_running = true;
+                self.auto_paused_on_settle = false;
+            }
             if !self.is_running {
                 let vis = self.visual_params();
                 if let ActiveSolver::Gpu(g) = &mut self.solver {
@@ -638,6 +771,11 @@ impl InflataCadApp {
             self.solver.set_chamber_valve(cid, action);
         }
         if any_valve {
+            self.clear_settle_state();
+            if self.auto_paused_on_settle && !out.pause_sim {
+                self.is_running = true;
+                self.auto_paused_on_settle = false;
+            }
             ctx.request_repaint();
         }
 
@@ -838,7 +976,7 @@ impl InflataCadApp {
         // Row 1: Proper MenuBar (L1)
         egui::MenuBar::new().ui(ui, |ui| {
             ui.label(
-                RichText::new("InflataCAD")
+                RichText::new("Pressure Pattern Lab")
                     .strong()
                     .size(14.5)
                     .color(pal.accent),
@@ -1078,7 +1216,7 @@ impl InflataCadApp {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("About InflataCAD").clicked() {
+                if ui.button("About Pressure Pattern Lab").clicked() {
                     self.about_window_open = true;
                     ui.close();
                 }
@@ -1146,6 +1284,10 @@ impl InflataCadApp {
                 .clicked()
             {
                 self.is_running = !self.is_running;
+                self.auto_paused_on_settle = false;
+                if self.is_running {
+                    self.clear_settle_state();
+                }
             }
             if ui
                 .button("Step")
@@ -1158,6 +1300,7 @@ impl InflataCadApp {
                     ActiveSolver::Gpu(g) => g.step_sync(1.0 / 60.0, sub, iter, vis),
                     ActiveSolver::Cpu(c) => c.step(1.0 / 60.0, sub, iter),
                 }
+                self.clear_settle_state();
             }
             if ui
                 .button("Reset")
@@ -1165,6 +1308,22 @@ impl InflataCadApp {
                 .clicked()
             {
                 self.solver.reset();
+                self.field_snapshot = None;
+                self.clear_settle_state();
+                self.auto_paused_on_settle = false;
+            }
+            if ui
+                .add(egui::Button::selectable(
+                    self.prefs.auto_pause_on_settle,
+                    "Auto-settle",
+                ))
+                .on_hover_text(
+                    "Automatically pause once equilibrium is reached; wakes automatically when pressure, loads, or valves change",
+                )
+                .clicked()
+            {
+                self.prefs.auto_pause_on_settle = !self.prefs.auto_pause_on_settle;
+                self.sync_prefs_from_state();
             }
 
             // Quality combo: plain labels in list, substep×iter details in tooltip (L2)
@@ -1255,8 +1414,12 @@ impl InflataCadApp {
                 } else {
                     None
                 };
-                let short_str = if !self.is_running {
+                let short_str = if self.is_settled && !self.is_running {
+                    format!("{tag} · ✔ Settled")
+                } else if !self.is_running {
                     format!("{tag} · Paused")
+                } else if self.is_settled {
+                    format!("{tag} · ✔ Settled · {:.1} ms", telemetry.last_step_ms)
                 } else if let Some(c_rtf) = compute_rtf {
                     let shown = self.live_rtf.min(c_rtf);
                     format!("{tag} · {shown:.2}× · {:.1} ms", telemetry.last_step_ms)
@@ -1470,16 +1633,19 @@ impl InflataCadApp {
         // 4. About window (L1)
         if self.about_window_open {
             let mut open = self.about_window_open;
-            egui::Window::new("About InflataCAD")
+            egui::Window::new("About Pressure Pattern Lab")
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.label(
-                        RichText::new(format!("InflataCAD v{}", env!("CARGO_PKG_VERSION")))
-                            .strong()
-                            .size(18.0)
-                            .color(pal.accent),
+                        RichText::new(format!(
+                            "Pressure Pattern Lab v{}",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .strong()
+                        .size(18.0)
+                        .color(pal.accent),
                     );
                     ui.label("2D Pattern CAD & 3D Pneumatic Woven-Cloth Physics Simulator");
                     ui.add_space(4.0);
@@ -1509,7 +1675,7 @@ impl InflataCadApp {
     }
 }
 
-impl eframe::App for InflataCadApp {
+impl eframe::App for PressurePatternLabApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
@@ -1555,6 +1721,8 @@ impl eframe::App for InflataCadApp {
 
         let telemetry = self.solver.get_telemetry();
         let kbd_valve = self.compute_keyboard_valve(&ctx);
+        self.update_settle_detection(&telemetry, kbd_valve.is_some());
+        self.refresh_field_snapshot_if_needed(telemetry.step_count, false);
 
         // Top MenuBar + Slim Toolbar
         egui::Panel::top("top_bar").show(ui, |ui| {
@@ -1572,6 +1740,10 @@ impl eframe::App for InflataCadApp {
         let prev_show_seams = self.prefs.show_seams;
         let prev_wire = self.prefs.show_wireframe;
         let prev_xray = self.prefs.xray_mode;
+        let prev_stress_2d = self.editor2d.show_stress_overlay;
+        let prev_p_min = self.inspector.pressure_slider_min_kpa;
+        let prev_p_max = self.inspector.pressure_slider_max_kpa;
+        let prev_p_log = self.inspector.pressure_slider_log;
 
         let mut frame_outcome = UiOutcome::default();
         let toast_anchor;
@@ -1591,6 +1763,7 @@ impl eframe::App for InflataCadApp {
                                 &mut self.selection,
                                 &self.validation_issues,
                                 &mut self.inspector,
+                                self.field_snapshot.as_ref(),
                             );
                             frame_outcome.merge(res);
                         });
@@ -1628,6 +1801,7 @@ impl eframe::App for InflataCadApp {
                                 &self.hidden_chamber_ids,
                                 hl_idx,
                                 &telemetry,
+                                self.field_snapshot.as_ref(),
                             );
                             frame_outcome.merge(vp);
                         });
@@ -1636,6 +1810,20 @@ impl eframe::App for InflataCadApp {
                     }
                 }
                 let central = egui::CentralPanel::default().show(ui, |ui| {
+                    let stress_ov = self
+                        .field_snapshot
+                        .as_ref()
+                        .map(|snap| PatternStressOverlay {
+                            mesh: self.solver.mesh(),
+                            snapshot: snap,
+                            color_mode: self.prefs.color_mode,
+                            colormap: self.prefs.colormap,
+                            high_strain_pct: self.project.material.high_strain_pct,
+                            cloth_break_n_per_cm: self
+                                .project
+                                .material
+                                .cloth_break_strength_n_per_cm,
+                        });
                     let res = render_pattern_editor_2d(
                         ui,
                         &mut self.project,
@@ -1644,6 +1832,7 @@ impl eframe::App for InflataCadApp {
                         self.highlighted_seam_id.as_deref(),
                         &mut self.editor2d,
                         self.last_hovered == HoveredRegion::Editor2D,
+                        stress_ov,
                     );
                     frame_outcome.merge(res);
                 });
@@ -1657,6 +1846,7 @@ impl eframe::App for InflataCadApp {
                     let resp = egui::Panel::right("ws_sim_inspector")
                         .default_size(310.0)
                         .min_size(260.0)
+                        .max_size(900.0)
                         .show(ui, |ui| {
                             let res = render_sim_inspector_panel(
                                 ui,
@@ -1667,6 +1857,8 @@ impl eframe::App for InflataCadApp {
                                 &mut self.hidden_piece_ids,
                                 &mut self.hidden_chamber_ids,
                                 &telemetry,
+                                self.field_snapshot.as_ref(),
+                                self.is_settled,
                                 &self.validation_issues,
                                 self.viewport_cache.pose_edit_enabled,
                                 true,
@@ -1706,6 +1898,7 @@ impl eframe::App for InflataCadApp {
                                 &self.hidden_chamber_ids,
                                 hl_idx,
                                 &telemetry,
+                                self.field_snapshot.as_ref(),
                             );
                             frame_outcome.merge(vp);
                         });
@@ -1733,6 +1926,7 @@ impl eframe::App for InflataCadApp {
                                             &mut self.selection,
                                             &self.validation_issues,
                                             &mut self.inspector,
+                                            self.field_snapshot.as_ref(),
                                         );
                                         frame_outcome.merge(res);
                                     });
@@ -1743,6 +1937,19 @@ impl eframe::App for InflataCadApp {
                             let top_resp = egui::CentralPanel::default()
                                 .frame(egui::Frame::NONE)
                                 .show(ui, |ui| {
+                                    let stress_ov = self.field_snapshot.as_ref().map(|snap| {
+                                        PatternStressOverlay {
+                                            mesh: self.solver.mesh(),
+                                            snapshot: snap,
+                                            color_mode: self.prefs.color_mode,
+                                            colormap: self.prefs.colormap,
+                                            high_strain_pct: self.project.material.high_strain_pct,
+                                            cloth_break_n_per_cm: self
+                                                .project
+                                                .material
+                                                .cloth_break_strength_n_per_cm,
+                                        }
+                                    });
                                     let res = render_pattern_editor_2d(
                                         ui,
                                         &mut self.project,
@@ -1751,6 +1958,7 @@ impl eframe::App for InflataCadApp {
                                         self.highlighted_seam_id.as_deref(),
                                         &mut self.editor2d,
                                         self.last_hovered == HoveredRegion::Editor2D,
+                                        stress_ov,
                                     );
                                     frame_outcome.merge(res);
                                 });
@@ -1765,6 +1973,7 @@ impl eframe::App for InflataCadApp {
                     let resp = egui::Panel::right("ws_split_sim_inspector")
                         .default_size(310.0)
                         .min_size(260.0)
+                        .max_size(900.0)
                         .show(ui, |ui| {
                             let res = render_sim_inspector_panel(
                                 ui,
@@ -1775,6 +1984,8 @@ impl eframe::App for InflataCadApp {
                                 &mut self.hidden_piece_ids,
                                 &mut self.hidden_chamber_ids,
                                 &telemetry,
+                                self.field_snapshot.as_ref(),
+                                self.is_settled,
                                 &self.validation_issues,
                                 self.viewport_cache.pose_edit_enabled,
                                 false,
@@ -1815,6 +2026,7 @@ impl eframe::App for InflataCadApp {
                                 &self.hidden_chamber_ids,
                                 hl_idx,
                                 &telemetry,
+                                self.field_snapshot.as_ref(),
                             );
                             frame_outcome.merge(vp);
                         });
@@ -1854,6 +2066,10 @@ impl eframe::App for InflataCadApp {
             || self.prefs.show_seams != prev_show_seams
             || self.prefs.show_wireframe != prev_wire
             || self.prefs.xray_mode != prev_xray
+            || self.editor2d.show_stress_overlay != prev_stress_2d
+            || (self.inspector.pressure_slider_min_kpa - prev_p_min).abs() > 1e-9
+            || (self.inspector.pressure_slider_max_kpa - prev_p_max).abs() > 1e-9
+            || self.inspector.pressure_slider_log != prev_p_log
         {
             self.sync_prefs_from_state();
         }

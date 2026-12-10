@@ -1371,21 +1371,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "inflatacad"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "eframe",
- "faer",
- "glam",
- "pollster",
- "rayon",
- "rfd",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "interpol"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2395,6 +2380,21 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+
+[[package]]
+name = "pressure-pattern-lab"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "eframe",
+ "faer",
+ "glam",
+ "pollster",
+ "rayon",
+ "rfd",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "private-gemm-x86"
