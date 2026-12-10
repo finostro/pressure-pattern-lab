@@ -397,6 +397,7 @@ fn place_vertex_3d(
             angular_span_rad,
             radial_offset_cm,
             axis_x,
+            rot_euler_deg,
         }) => {
             let b = get_piece_bounds(piece);
             let half_l = (b.width * 0.5).max(1e-4);
@@ -409,19 +410,14 @@ fn place_vertex_3d(
             let bulge = (1.0 - u_norm * u_norm).max(0.0);
             let r_scale = radius_cm / 15.0;
             let r = radius_cm + radial_offset_cm + bulge * 3.5 * r_scale;
-            if *axis_x {
-                [
-                    (origin_cm[0] + v_norm * 2.2 * r_scale) * 0.01,
-                    (origin_cm[1] + r * theta.cos()) * 0.01,
-                    (origin_cm[2] + r * theta.sin()) * 0.01,
-                ]
+            let local_cm = if *axis_x {
+                DVec3::new(v_norm * 2.2 * r_scale, r * theta.cos(), r * theta.sin())
             } else {
-                [
-                    (origin_cm[0] + r * theta.sin()) * 0.01,
-                    (origin_cm[1] + v_norm * 2.2 * r_scale) * 0.01,
-                    (origin_cm[2] + r * theta.cos()) * 0.01,
-                ]
-            }
+                DVec3::new(r * theta.sin(), v_norm * 2.2 * r_scale, r * theta.cos())
+            };
+            let world_cm =
+                DVec3::from_array(*origin_cm) + euler_deg_to_quat(*rot_euler_deg) * local_cm;
+            [world_cm.x * 0.01, world_cm.y * 0.01, world_cm.z * 0.01]
         }
         None => {
             let b = get_piece_bounds(piece);
@@ -2013,6 +2009,7 @@ fn refine_lens_curved_arches(
             angular_span_rad,
             radial_offset_cm,
             axis_x,
+            rot_euler_deg,
         }) = eff_hints[p].hint
         else {
             continue;
@@ -2026,10 +2023,11 @@ fn refine_lens_curved_arches(
         let r_base = radius_cm.max(0.05);
         let r_scale = r_base / 15.0;
         let default_ax = 2.2 * r_scale;
+        let q_rot = euler_deg_to_quat(rot_euler_deg);
+        let origin_vec = DVec3::from_array(origin_cm);
+        let ax_dir = q_rot * if axis_x { DVec3::X } else { DVec3::Y };
 
         // Measure the actual axial half-opening of neighboring seam partners (e.g. miter cuts)
-        let ax_idx = if axis_x { 0usize } else { 1usize };
-        let origin_ax_cm = origin_cm[ax_idx];
         let mut partner_ax_cm = 0.0_f64;
         for st in seam_stitches {
             let pa = vert_piece_idx[st.v_a];
@@ -2042,7 +2040,12 @@ fn refine_lens_curved_arches(
                 None
             };
             if let Some(ov) = other {
-                let d_cm = (global_positions[ov * 3 + ax_idx] * 100.0 - origin_ax_cm).abs();
+                let ov_cm = DVec3::new(
+                    global_positions[ov * 3] * 100.0,
+                    global_positions[ov * 3 + 1] * 100.0,
+                    global_positions[ov * 3 + 2] * 100.0,
+                );
+                let d_cm = (ov_cm - origin_vec).dot(ax_dir).abs();
                 partner_ax_cm = partner_ax_cm.max(d_cm);
             }
         }
@@ -2081,22 +2084,15 @@ fn refine_lens_curved_arches(
             let ax_off = (rim_half_ax * env_frac) * arch_ang.sin();
             let r = r_base + radial_offset_cm + (arch_h * env_frac) * arch_ang.cos();
             let theta = center_angle_rad + u_norm * (eff_span * 0.5);
-            let p3 = if axis_x {
-                [
-                    (origin_cm[0] + ax_off) * 0.01,
-                    (origin_cm[1] + r * theta.cos()) * 0.01,
-                    (origin_cm[2] + r * theta.sin()) * 0.01,
-                ]
+            let local_cm = if axis_x {
+                DVec3::new(ax_off, r * theta.cos(), r * theta.sin())
             } else {
-                [
-                    (origin_cm[0] + r * theta.sin()) * 0.01,
-                    (origin_cm[1] + ax_off) * 0.01,
-                    (origin_cm[2] + r * theta.cos()) * 0.01,
-                ]
+                DVec3::new(r * theta.sin(), ax_off, r * theta.cos())
             };
-            global_positions[vi * 3] = p3[0];
-            global_positions[vi * 3 + 1] = p3[1];
-            global_positions[vi * 3 + 2] = p3[2];
+            let world_cm = origin_vec + q_rot * local_cm;
+            global_positions[vi * 3] = world_cm.x * 0.01;
+            global_positions[vi * 3 + 1] = world_cm.y * 0.01;
+            global_positions[vi * 3 + 2] = world_cm.z * 0.01;
         }
     }
 }
@@ -3861,6 +3857,71 @@ pub fn plane_axes_to_euler_deg(axis_x: [f64; 3], axis_y: [f64; 3]) -> [f64; 3] {
     [clean(rx), clean(ry), clean(rz)]
 }
 
+fn euler_deg_to_quat(euler_deg: [f64; 3]) -> DQuat {
+    if euler_deg[0].abs() < 1e-12 && euler_deg[1].abs() < 1e-12 && euler_deg[2].abs() < 1e-12 {
+        return DQuat::IDENTITY;
+    }
+    DQuat::from_euler(
+        glam::EulerRot::XYZ,
+        euler_deg[0].to_radians(),
+        euler_deg[1].to_radians(),
+        euler_deg[2].to_radians(),
+    )
+    .normalize()
+}
+
+fn quat_to_euler_deg(q: DQuat) -> [f64; 3] {
+    let (rx, ry, rz) = q.normalize().to_euler(glam::EulerRot::XYZ);
+    let clean = |rad: f64| {
+        let d = rad.to_degrees();
+        if d.abs() < 1e-6 { 0.0 } else { d }
+    };
+    [clean(rx), clean(ry), clean(rz)]
+}
+
+fn lens_vertices_center_cm(piece: &PatternPiece, hint: &Init3DHint) -> DVec3 {
+    if piece.vertices.is_empty() {
+        return match hint {
+            Init3DHint::LensCurved { origin_cm, .. } => DVec3::from_array(*origin_cm),
+            _ => DVec3::ZERO,
+        };
+    }
+    let eff = EffectiveHint {
+        hint: Some(hint.clone()),
+        taper: None,
+        explicit: true,
+    };
+    let mut sum = DVec3::ZERO;
+    for v in &piece.vertices {
+        let p = place_vertex_3d(piece, &eff, v.x, v.y, 0);
+        sum += DVec3::new(p[0] * 100.0, p[1] * 100.0, p[2] * 100.0);
+    }
+    sum / (piece.vertices.len() as f64)
+}
+
+/// Set a `LensCurved` piece's 3D Euler rotation (XYZ degrees) in place while keeping its 3D centroid fixed.
+pub fn set_lens_rotation_in_place(
+    piece: &PatternPiece,
+    hint: &mut Init3DHint,
+    new_euler_deg: [f64; 3],
+) {
+    let c_before = lens_vertices_center_cm(piece, hint);
+    if let Init3DHint::LensCurved {
+        origin_cm,
+        rot_euler_deg,
+        ..
+    } = hint
+    {
+        let q_old = euler_deg_to_quat(*rot_euler_deg);
+        let q_new = euler_deg_to_quat(new_euler_deg);
+        let dq = (q_new * q_old.inverse()).normalize();
+        let o_old = DVec3::from_array(*origin_cm);
+        let o_new = c_before + dq * (o_old - c_before);
+        *origin_cm = o_new.to_array();
+        *rot_euler_deg = new_euler_deg;
+    }
+}
+
 /// Build orthonormal `(axis_x, axis_y)` vectors from XYZ Euler angles in degrees.
 pub fn euler_deg_to_plane_axes(euler_deg: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let q = DQuat::from_euler(
@@ -4062,6 +4123,7 @@ pub fn default_init3d_hint_for_kind(
             angular_span_rad: std::f64::consts::PI * 0.75,
             radial_offset_cm: 1.5,
             axis_x: false,
+            rot_euler_deg: [0.0, 0.0, 0.0],
         }),
     }
 }
@@ -4123,17 +4185,21 @@ pub fn rotate_init3d_hint(
                 *angle_offset_rad += angle_rad * axis_n.x.signum();
             }
         }
-        Init3DHint::LensCurved {
-            center_angle_rad,
-            axis_x,
-            ..
-        } => {
-            if *axis_x {
-                if axis_n.x.abs() > 0.5 {
-                    *center_angle_rad += angle_rad * axis_n.x.signum();
-                }
-            } else if axis_n.y.abs() > 0.5 {
-                *center_angle_rad += angle_rad * axis_n.y.signum();
+        Init3DHint::LensCurved { .. } => {
+            let c_before = lens_vertices_center_cm(piece, hint);
+            let dq = DQuat::from_axis_angle(axis_n, angle_rad);
+            if let Init3DHint::LensCurved {
+                origin_cm,
+                rot_euler_deg,
+                ..
+            } = hint
+            {
+                let q_old = euler_deg_to_quat(*rot_euler_deg);
+                let q_new = (dq * q_old).normalize();
+                let o_old = DVec3::from_array(*origin_cm);
+                let o_new = c_before + dq * (o_old - c_before);
+                *origin_cm = o_new.to_array();
+                *rot_euler_deg = quat_to_euler_deg(q_new);
             }
         }
     }

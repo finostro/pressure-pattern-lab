@@ -10236,3 +10236,158 @@ fn verify_nice_max_gore_field_snapshot_and_finite_plate() {
         snap.weakest_point
     );
 }
+
+#[test]
+fn verify_sim_side_panel_does_not_grow_with_pressure_graph() {
+    use crate::model::presets::create_knee_actuator_preset;
+    use crate::sim::InflatableSolver;
+    use crate::ui::inspector::{InspectorState, render_sim_inspector_panel};
+    use crate::ui::outcome::Selection;
+    use std::collections::HashSet;
+
+    let mut project = create_knee_actuator_preset();
+    let mut solver = InflatableSolver::new(&project);
+    let mut state = InspectorState::default();
+    let mut selection = Selection::default();
+    let mut hidden_pieces = HashSet::new();
+    let mut hidden_chambers = HashSet::new();
+
+    let ctx = eframe::egui::Context::default();
+    let mut widths = Vec::new();
+    for frame in 0..30 {
+        solver.step(1.0 / 60.0, 6, 1);
+        let tel = solver.get_telemetry();
+        let snap = solver.capture_field_snapshot(&project, 1);
+        let raw = eframe::egui::RawInput {
+            screen_rect: Some(eframe::egui::Rect::from_min_size(
+                eframe::egui::Pos2::ZERO,
+                eframe::egui::vec2(1440.0, 880.0),
+            )),
+            time: Some(frame as f64 / 60.0),
+            ..Default::default()
+        };
+        let mut panel_w = 0.0_f32;
+        let mut full_out = ctx.run_ui(raw, |ui| {
+            let resp = eframe::egui::Panel::right("ws_split_sim_inspector")
+                .default_size(310.0)
+                .min_size(260.0)
+                .max_size(900.0)
+                .show(ui, |ui| {
+                    let _ = render_sim_inspector_panel(
+                        ui,
+                        &mut project,
+                        &mut selection,
+                        &solver.mesh,
+                        &mut state,
+                        &mut hidden_pieces,
+                        &mut hidden_chambers,
+                        &tel,
+                        Some(&snap),
+                        false,
+                        &[],
+                        false,
+                        false,
+                        None,
+                    );
+                });
+            panel_w = resp.response.rect.width();
+        });
+        full_out.textures_delta.clear();
+        widths.push(panel_w);
+    }
+    let w_start = widths[0];
+    let w_end = *widths.last().unwrap();
+    assert!(
+        (w_end - w_start).abs() <= 1.0 && w_end <= 315.0,
+        "Sim side panel must stay fixed at default width: start={w_start:.1}, end={w_end:.1}, all={widths:?}"
+    );
+}
+
+#[test]
+fn verify_lens_curved_3axis_rotation_and_in_place_centroid() {
+    use crate::model::geometry::create_lens_piece;
+    use crate::model::types::{
+        Chamber, InflatableProject, Init3DHint, SimSettings, fabric_presets,
+    };
+    use crate::sim::{
+        build_sim_mesh, piece_init_centroid_cm, rotate_init3d_hint, set_lens_rotation_in_place,
+    };
+    use glam::DVec3;
+
+    let mut lens = create_lens_piece(None, "Lens", 36.0, 14.0, 16, 0.0, 0.0, Some(1), None);
+    let base_hint = Init3DHint::LensCurved {
+        origin_cm: [5.0, 2.0, -3.0],
+        radius_cm: 12.0,
+        center_angle_rad: 0.0,
+        angular_span_rad: std::f64::consts::PI * 0.8,
+        radial_offset_cm: 1.5,
+        axis_x: false,
+        rot_euler_deg: [0.0, 0.0, 0.0],
+    };
+    lens.init3d = Some(base_hint.clone());
+
+    let mk_proj = |p: &crate::model::types::PatternPiece| InflatableProject {
+        version: 1,
+        name: "Lens Rot Test".into(),
+        description: None,
+        material: fabric_presets()[0].clone(),
+        chambers: vec![Chamber::new(1, "C1", 5.0, "#2563EB")],
+        pieces: vec![p.clone()],
+        seams: Vec::new(),
+        weights: Vec::new(),
+        sim_settings: SimSettings::default(),
+        snap_to_grid: false,
+        grid_size_cm: 1.0,
+        global_lock_seam_lengths: false,
+        default_seam_allowance_cm: 1.5,
+        show_seam_allowance: false,
+    };
+
+    let m0 = build_sim_mesh(&mk_proj(&lens));
+    let c0 = piece_init_centroid_cm(&lens, &m0);
+
+    // Rotate around X, Y, and Z via 3D gizmo helper (`rotate_init3d_hint`)
+    let mut hint = base_hint.clone();
+    rotate_init3d_hint(&lens, &mut hint, DVec3::X, 45.0_f64.to_radians());
+    rotate_init3d_hint(&lens, &mut hint, DVec3::Y, -30.0_f64.to_radians());
+    rotate_init3d_hint(&lens, &mut hint, DVec3::Z, 60.0_f64.to_radians());
+
+    let mut lens_rot = lens.clone();
+    lens_rot.init3d = Some(hint.clone());
+    let m1 = build_sim_mesh(&mk_proj(&lens_rot));
+    let c1 = piece_init_centroid_cm(&lens_rot, &m1);
+
+    // Centroid should stay closely in place while vertices actually rotated in 3D
+    let c_drift =
+        ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2) + (c1[2] - c0[2]).powi(2)).sqrt();
+    assert!(
+        c_drift < 1.5,
+        "Lens centroid drifted too far during in-place rotation: {c_drift:.2} cm"
+    );
+
+    let mut max_v_disp = 0.0_f64;
+    for i in 0..m0.num_vertices.min(m1.num_vertices) {
+        let dx = m1.init_positions[i * 3] - m0.init_positions[i * 3];
+        let dy = m1.init_positions[i * 3 + 1] - m0.init_positions[i * 3 + 1];
+        let dz = m1.init_positions[i * 3 + 2] - m0.init_positions[i * 3 + 2];
+        max_v_disp = max_v_disp.max((dx * dx + dy * dy + dz * dz).sqrt());
+    }
+    assert!(
+        max_v_disp > 0.05,
+        "Lens vertices must move substantially under 3-axis rotation: {max_v_disp:.4} m"
+    );
+
+    // Inspector Euler setter + JSON serialization roundtrip
+    set_lens_rotation_in_place(&lens, &mut hint, [25.0, -40.0, 90.0]);
+    let json = serde_json::to_string(&hint).unwrap();
+    let parsed: Init3DHint = serde_json::from_str(&json).unwrap();
+    assert_eq!(hint, parsed);
+
+    // Backwards compatibility: JSON without rotEulerDeg deserializes with [0, 0, 0]
+    let legacy_json = r#"{"kind":"lens-curved","originCm":[0,0,0],"radiusCm":10,"centerAngleRad":0,"angularSpanRad":2,"radialOffsetCm":1.5}"#;
+    let legacy: Init3DHint = serde_json::from_str(legacy_json).unwrap();
+    match legacy {
+        Init3DHint::LensCurved { rot_euler_deg, .. } => assert_eq!(rot_euler_deg, [0.0, 0.0, 0.0]),
+        _ => panic!("expected LensCurved"),
+    }
+}

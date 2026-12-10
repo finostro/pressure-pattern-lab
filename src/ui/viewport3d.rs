@@ -2179,10 +2179,10 @@ fn wrap_angle_pi(mut a: f64) -> f64 {
 
 fn ring_axes_for_hint(hint: &Option<Init3DHint>) -> [bool; 3] {
     match hint {
-        None | Some(Init3DHint::Plane { .. }) => [true, true, true],
-        Some(Init3DHint::Cylinder { .. }) | Some(Init3DHint::LensCurved { .. }) => {
-            [false, true, false]
+        None | Some(Init3DHint::Plane { .. }) | Some(Init3DHint::LensCurved { .. }) => {
+            [true, true, true]
         }
+        Some(Init3DHint::Cylinder { .. }) => [false, true, false],
         Some(Init3DHint::CylinderX { .. }) => [true, false, false],
     }
 }

@@ -15,6 +15,7 @@ use crate::sim::{
     Init3DKind, SimFieldSnapshot, SimMesh, SimTelemetry, ValveAction, default_init3d_hint_for_kind,
     euler_deg_to_plane_axes, infer_piece_init3d_hint, init3d_kind, piece_init_centroid_cm,
     plane_axes_to_euler_deg, plane_center_cm, plane_origin_from_center_cm,
+    set_lens_rotation_in_place,
 };
 use crate::ui::colormap::{parse_hex_color32, safety_factor_rgb};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
@@ -247,8 +248,9 @@ pub fn render_pattern_inspector_panel(
     });
     ui.separator();
 
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
         .id_salt("pattern_inspector_scroll")
+        .auto_shrink([false, false])
         .show(ui, |ui| {
             render_pattern_tab(
                 ui,
@@ -336,14 +338,16 @@ pub fn render_sim_inspector_panel(
             .corner_radius(4.0)
             .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(format!(
-                        "✖ FAILURE PREDICTED: {} (SF {:.2}×)",
-                        telemetry.failure_mode, telemetry.overall_safety_factor
-                    ))
-                    .strong()
-                    .color(pal.err_banner_fg),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "✖ FAILURE PREDICTED: {} (SF {:.2}×)",
+                            telemetry.failure_mode, telemetry.overall_safety_factor
+                        ))
+                        .strong()
+                        .color(pal.err_banner_fg),
+                    )
+                    .wrap(),
                 );
             });
     }
@@ -421,8 +425,9 @@ pub fn render_sim_inspector_panel(
         });
     ui.separator();
 
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
         .id_salt("sim_inspector_scroll")
+        .auto_shrink([false, false])
         .show(ui, |ui| {
             render_simulate_tab(
                 ui,
@@ -573,15 +578,18 @@ fn render_simulate_tab(
                 );
                 ui.end_row();
 
-                ui.label("Design Stress (1.5 cm):");
-                ui.label(format!(
-                    "Cloth {:.1} · Seam {:.1} N/cm · {:.2}%",
-                    tel.max_cloth_tension_n_per_cm,
-                    tel.max_seam_tension_n_per_cm,
-                    tel.max_cloth_strain_pct
-                ))
+                ui.label("Stress (1.5 cm):");
+                ui.add(
+                    egui::Label::new(format!(
+                        "Cloth {:.1} · Seam {:.1} N/cm ({:.2}%)",
+                        tel.max_cloth_tension_n_per_cm,
+                        tel.max_seam_tension_n_per_cm,
+                        tel.max_cloth_strain_pct
+                    ))
+                    .wrap(),
+                )
                 .on_hover_text(format!(
-                    "Raw unaveraged nodal peak: Cloth {:.1} · Seam {:.1} N/cm",
+                    "1.5 cm characteristic-length averaged design tension & peak strain.\nRaw unaveraged nodal peak: Cloth {:.1} · Seam {:.1} N/cm",
                     tel.peak_nodal_cloth_tension_n_per_cm, tel.peak_nodal_seam_tension_n_per_cm
                 ));
                 ui.end_row();
@@ -644,16 +652,19 @@ fn render_simulate_tab(
 
                 if tel.contact_count > 0 {
                     ui.label("Contact:");
-                    ui.label(
-                        RichText::new(format!(
-                            "{} · {:.1} N · {:.1} kPa max · {:.2} mm pen",
-                            tel.contact_count,
-                            tel.total_contact_force_n,
-                            tel.max_contact_pressure_kpa,
-                            tel.max_penetration_mm
-                        ))
-                        .small()
-                        .color(pal.text_muted),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{} · {:.1} N · {:.1} kPa · {:.2} mm",
+                                tel.contact_count,
+                                tel.total_contact_force_n,
+                                tel.max_contact_pressure_kpa,
+                                tel.max_penetration_mm
+                            ))
+                            .small()
+                            .color(pal.text_muted),
+                        )
+                        .wrap(),
                     )
                     .on_hover_text(
                         "Active self-contacts · total normal force · peak smoothed contact pressure · max penetration below the enforcement thickness.",
@@ -663,17 +674,20 @@ fn render_simulate_tab(
 
                 ui.label("Timing:");
                 let compute_rtf_str = if tel.last_step_ms > 0.05 {
-                    format!("{:.1}× max", (1000.0 / 60.0) / tel.last_step_ms)
+                    format!("{:.1}×", (1000.0 / 60.0) / tel.last_step_ms)
                 } else {
                     "—".into()
                 };
-                ui.label(
-                    RichText::new(format!(
-                        "t={:.2} s · {:.2} ms ({compute_rtf_str}) · {} tris",
-                        tel.sim_time_s, tel.last_step_ms, tel.triangle_count
-                    ))
-                    .small()
-                    .color(pal.text_muted),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "t={:.2}s · {:.1}ms ({compute_rtf_str}) · {} tris",
+                            tel.sim_time_s, tel.last_step_ms, tel.triangle_count
+                        ))
+                        .small()
+                        .color(pal.text_muted),
+                    )
+                    .wrap(),
                 );
                 ui.end_row();
             });
@@ -801,12 +815,15 @@ fn render_simulate_tab(
             );
         }
 
-        // Rolling Sparkline Plot (~62 px tall with Pmax/Bend min/max axis labels & actual time span — A4)
+        // Rolling Sparkline Plot (~64 px tall with Pmax/Bend min/max axis labels & actual time span — A4)
+        // Allocate a compact minimum width (120 px) so the plot never pushes the side panel wider
+        // or blocks shrinking, then paint across the full available width inside the clip rect.
         if state.telemetry_history.len() >= 2 {
             ui.add_space(4.0);
-            let avail_w = ui.available_width().max(150.0);
-            let (plot_rect, _) =
-                ui.allocate_exact_size(egui::vec2(avail_w, 64.0), egui::Sense::hover());
+            let avail_w = (ui.available_width() - 2.0).max(120.0);
+            let (min_rect, _) =
+                ui.allocate_exact_size(egui::vec2(120.0, 64.0), egui::Sense::hover());
+            let plot_rect = egui::Rect::from_min_size(min_rect.min, egui::vec2(avail_w, 64.0));
             let painter = ui.painter_at(plot_rect);
             painter.rect_filled(plot_rect, 4.0, pal.sparkline_bg);
             painter.rect_stroke(
@@ -1039,12 +1056,12 @@ fn render_simulate_tab(
             let p_min = state.pressure_slider_min_kpa;
             let p_max = state.pressure_slider_max_kpa.max(p_min + 1.0);
 
-            // Air Reservoir slider (uses configurable range and scales with panel width)
+            // Air Reservoir slider (uses configurable range; reserves full DragValue + spacing so it never pushes the panel wider)
             ui.label(RichText::new("Air Reservoir:").small().strong())
                 .on_hover_text("Supply tank gauge pressure for Hold-to-Inflate solenoid valves");
             ui.horizontal(|ui| {
-                let value_box_w = 78.0;
-                ui.spacing_mut().slider_width = (ui.available_width() - value_box_w).max(80.0);
+                let value_box_w = 104.0;
+                ui.spacing_mut().slider_width = (ui.available_width() - value_box_w).max(60.0);
                 let resp = ui.add(
                     egui::Slider::new(
                         &mut project.sim_settings.reservoir_pressure_kpa,
@@ -1100,7 +1117,6 @@ fn render_simulate_tab(
                     },
                 ));
                 frame.show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let dot_col = parse_hex_color32(&ch_color, 255);
                         let (r, dot_resp) =
@@ -1213,9 +1229,9 @@ fn render_simulate_tab(
 
                     // Chamber Pressure Slider (configurable range, linear or log scale)
                     ui.horizontal(|ui| {
-                        let value_box_w = 78.0;
+                        let value_box_w = 104.0;
                         ui.spacing_mut().slider_width =
-                            (ui.available_width() - value_box_w).max(80.0);
+                            (ui.available_width() - value_box_w).max(60.0);
                         let mut sp = project.chambers[ci].pressure_kpa;
                         let mut slider = egui::Slider::new(&mut sp, p_min..=p_max)
                             .clamping(egui::SliderClamping::Never)
@@ -4290,9 +4306,11 @@ fn render_pattern_tab(
                                 }),
                             );
                         });
-                        let bar_w = ui.available_width().max(40.0);
-                        let (bar_r, _) =
-                            ui.allocate_exact_size(egui::vec2(bar_w, 4.0), egui::Sense::hover());
+                        let bar_w = (ui.available_width() - 2.0).max(40.0);
+                        let (min_bar_r, _) =
+                            ui.allocate_exact_size(egui::vec2(40.0, 4.0), egui::Sense::hover());
+                        let bar_r =
+                            egui::Rect::from_min_size(min_bar_r.min, egui::vec2(bar_w, 4.0));
                         ui.painter()
                             .rect_filled(bar_r, 2.0, pal.sparkline_grid);
                         let fill_w = (bar_r.width() * (sl.max_util as f32).clamp(0.0, 1.0)).max(2.0);
@@ -4634,6 +4652,7 @@ fn render_piece_3d_pose_section(
             let mut dt = DragTrack::default();
             let piece_snapshot = project.pieces[idx].clone();
 
+            let mut lens_new_euler: Option<[f64; 3]> = None;
             match &mut hint {
                 Init3DHint::Plane {
                     origin_cm,
@@ -4889,7 +4908,8 @@ fn render_piece_3d_pose_section(
                     center_angle_rad,
                     angular_span_rad,
                     radial_offset_cm,
-                    ..
+                    axis_x,
+                    rot_euler_deg,
                 } => {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Origin:").small());
@@ -4902,6 +4922,24 @@ fn render_piece_3d_pose_section(
                                     .suffix(" cm"),
                             );
                             dt.record(&r);
+                        }
+                    });
+                    let mut euler = *rot_euler_deg;
+                    let mut rot_changed = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Rot:").small());
+                        for (lbl, val) in ["X", "Y", "Z"].into_iter().zip(euler.iter_mut()) {
+                            ui.label(RichText::new(lbl).small().monospace());
+                            let r = ui.add(
+                                egui::DragValue::new(val)
+                                    .range(-180.0..=180.0)
+                                    .speed(0.5)
+                                    .fixed_decimals(1)
+                                    .suffix("°"),
+                            );
+                            if dt.record(&r) {
+                                rot_changed = true;
+                            }
                         }
                     });
                     ui.horizontal(|ui| {
@@ -4950,7 +4988,44 @@ fn render_piece_3d_pose_section(
                             *angular_span_rad = s_deg.to_radians();
                         }
                     });
+                    let mut reset_rot = false;
+                    ui.horizontal(|ui| {
+                        let ax_lbl = if *axis_x {
+                            "Axis: X (Horizontal)"
+                        } else {
+                            "Axis: Y (Vertical)"
+                        };
+                        if ui
+                            .small_button(ax_lbl)
+                            .on_hover_text(
+                                "Toggle lens wrap axis between vertical Y and horizontal X",
+                            )
+                            .clicked()
+                        {
+                            *axis_x = !*axis_x;
+                            dt.changed = true;
+                            dt.instant_commit = true;
+                        }
+                        let has_rot = rot_euler_deg.iter().any(|v| v.abs() > 1e-4);
+                        if has_rot
+                            && ui
+                                .small_button("Reset Rot")
+                                .on_hover_text("Reset 3D Euler rotation back to 0° in place")
+                                .clicked()
+                        {
+                            euler = [0.0, 0.0, 0.0];
+                            reset_rot = true;
+                            dt.changed = true;
+                            dt.instant_commit = true;
+                        }
+                    });
+                    if rot_changed || reset_rot {
+                        lens_new_euler = Some(euler);
+                    }
                 }
+            }
+            if let Some(euler) = lens_new_euler {
+                set_lens_rotation_in_place(&piece_snapshot, &mut hint, euler);
             }
 
             if dt.started || (dt.changed && dt.dragged && state.pending_pose_snapshot.is_none()) {

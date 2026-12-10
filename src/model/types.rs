@@ -440,6 +440,10 @@ fn is_zero_f64(v: &f64) -> bool {
     *v == 0.0
 }
 
+fn is_zero_euler(v: &[f64; 3]) -> bool {
+    v[0].abs() < 1e-9 && v[1].abs() < 1e-9 && v[2].abs() < 1e-9
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Init3DHint {
@@ -480,6 +484,9 @@ pub enum Init3DHint {
         /// When true, wraps around a horizontal X-axis cylinder (`CylinderX`) instead of vertical Y-axis.
         #[serde(default, skip_serializing_if = "is_false")]
         axis_x: bool,
+        /// Optional 3D XYZ Euler rotation in degrees applied around `origin_cm` (default `[0, 0, 0]`).
+        #[serde(default, skip_serializing_if = "is_zero_euler")]
+        rot_euler_deg: [f64; 3],
     },
 }
 

@@ -1414,6 +1414,7 @@ pub fn scale_init3d(hint: &Option<Init3DHint>, factor: f64) -> Option<Init3DHint
             angular_span_rad,
             radial_offset_cm,
             axis_x,
+            rot_euler_deg,
         } => Init3DHint::LensCurved {
             origin_cm: [
                 origin_cm[0] * factor,
@@ -1425,6 +1426,7 @@ pub fn scale_init3d(hint: &Option<Init3DHint>, factor: f64) -> Option<Init3DHint
             angular_span_rad: *angular_span_rad,
             radial_offset_cm: radial_offset_cm * factor,
             axis_x: *axis_x,
+            rot_euler_deg: *rot_euler_deg,
         },
     })
 }

@@ -199,6 +199,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
         angular_span_rad: 2.0 * PI - back_span_rad,
         radial_offset_cm: 1.8,
         axis_x: false,
+        rot_euler_deg: [0.0, 0.0, 0.0],
     });
 
     let mut upper_wall = create_half_disc_piece(
@@ -1624,6 +1625,7 @@ pub fn create_lifting_arm_120cm_with_params(
         angular_span_rad: 2.0 * PI - back_span_rad,
         radial_offset_cm: 1.8,
         axis_x: true,
+        rot_euler_deg: [0.0, 0.0, 0.0],
     });
 
     // Internal Pocket Baffle Walls lying on the exact ±beta miter planes
@@ -2351,6 +2353,7 @@ pub fn create_lifting_arm_50cm_with_params(
         angular_span_rad: 2.0 * PI - back_span_rad,
         radial_offset_cm: 1.8 * scale,
         axis_x: true,
+        rot_euler_deg: [0.0, 0.0, 0.0],
     });
 
     let make_miter_segment_wall = |id: &str, name: &str, ox: f64, oy: f64| -> PatternPiece {
