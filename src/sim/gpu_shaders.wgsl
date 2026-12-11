@@ -17,17 +17,31 @@
 //     angle axes, mounted weight centroids)
 // ============================================================================
 
-const HASH_BUCKETS: u32 = 16384u;
-const HASH_MASK: u32 = 16383u;
-// Layout offsets inside unified `hash_data: array<atomic<u32>>`:
-const HASH_OFF_COUNTS: u32 = 0u;        // [0 .. 16384)
-const HASH_OFF_STARTS: u32 = 16384u;    // [16384 .. 32769)  (16385 entries)
-const HASH_OFF_CURSOR: u32 = 32769u;    // [32769 .. 49153)  (16384 entries)
-const HASH_OFF_BLOCKS: u32 = 49153u;    // [49153 .. 49217)  (64 block sums)
-const HASH_OFF_CONTACT_CNT: u32 = 49217u;
-const HASH_OFF_CAND_CNT: u32 = 49218u;
-const HASH_OFF_RESERVED: u32 = 49219u;
-const HASH_OFF_ENTRIES: u32 = 49220u;   // [49220 .. 49220 + max_hash_entries), followed by ogc_bounds[num_verts]
+// Layout offsets inside unified `ogc_state: array<atomic<u32>>`:
+const OGC_OFF_CONTACT_CNT: u32 = 0u;
+const OGC_OFF_CAND_CNT: u32 = 1u;
+const OGC_OFF_SATURATED: u32 = 2u;
+const OGC_OFF_REDET_ACTIVE: u32 = 3u;
+const OGC_OFF_BOUNDS: u32 = 4u; // [4 .. 4 + num_verts)
+
+// Quantized 16-byte Pre-Order Karras 2012 Stackless Rope LBVH node (`vec4<u32>`):
+//   x = mn_x | (mn_y << 16), y = mn_z | (mx_x << 16), z = mx_y | (mx_z << 16)
+//   w = miss_next (internal, bit 31 = 0) OR (prim_idx | 0x80000000u) (leaf, bit 31 = 1)
+// Pre-order DFS numbering guarantees:
+//   - internal node hit  -> node + 1 (left child is always adjacent!)
+//   - internal node miss -> nd.w (miss rope)
+//   - leaf hit or miss   -> node + 1 (next sibling/uncle, or exit at total_nodes)
+fn lbvh_quant_lo(p: vec3<f32>, qmin: vec3<f32>, qscale: vec3<f32>) -> vec3<u32> {
+    return vec3<u32>(clamp(floor((p - qmin) * qscale), vec3<f32>(0.0), vec3<f32>(65535.0)));
+}
+
+fn lbvh_quant_hi(p: vec3<f32>, qmin: vec3<f32>, qscale: vec3<f32>) -> vec3<u32> {
+    return vec3<u32>(clamp(ceil((p - qmin) * qscale), vec3<f32>(0.0), vec3<f32>(65535.0)));
+}
+
+fn lbvh_node_count(n: u32) -> u32 {
+    return select(0u, 2u * n - 1u, n > 0u);
+}
 
 const VT_SIDE_SLOTS: u32 = 32u;
 const EE_SIDE_SLOTS: u32 = 32u;
@@ -142,6 +156,9 @@ struct SimUniforms {
 
     p_table: array<vec4<f32>, 8>,
     ch_colors: array<vec4<f32>, 32>,
+
+    lbvh_qmin: vec4<f32>,
+    lbvh_qscale: vec4<f32>,
 };
 
 struct DispatchArg {
@@ -328,17 +345,12 @@ struct ContactConstraintGpu {
     snx: f32,
     sny: f32,
     snz: f32,
-    d_target: f32,
+    d_target: f32, // <= 0.0 means inactive/invalid contact
 
     lambda_n: f32,
     step_ix: f32,
     step_iy: f32,
     step_iz: f32,
-
-    key_hi: u32,
-    key_lo: u32,
-    is_active: u32,
-    _pad: u32,
 };
 
 struct RenderVertexGpu {
@@ -393,11 +405,6 @@ fn get_chamber_pressure(u: SimUniforms, cid: i32) -> f32 {
     if (lane == 1u) { return v.y; }
     if (lane == 2u) { return v.z; }
     return v.w;
-}
-
-fn hash_cell(ix: i32, iy: i32, iz: i32) -> u32 {
-    let h = (bitcast<u32>(ix) * 73856093u) ^ (bitcast<u32>(iy) * 19349663u) ^ (bitcast<u32>(iz) * 83492791u);
-    return h & HASH_MASK;
 }
 
 fn poly5(x: f32, c0: f32, c1: f32, c2: f32, c3: f32, c4: f32, c5: f32) -> f32 {
@@ -624,17 +631,14 @@ struct EeSignedRes {
     sn: vec3<f32>,
 };
 
-fn ee_signed_distance_gpu(
+fn ee_signed_distance_from_ss(
+    ss: SegSegRes,
     p0: vec3<f32>,
     p1: vec3<f32>,
     q0: vec3<f32>,
     q1: vec3<f32>,
     prev_sn: vec3<f32>,
 ) -> EeSignedRes {
-    let ss = closest_points_segments(p0, p1, q0, q1);
-    if (ss.s <= 0.01 || ss.s >= 0.99 || ss.r <= 0.01 || ss.r >= 0.99) {
-        return EeSignedRes(false, 0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0));
-    }
     let diff = ss.ca - ss.cb;
     let dist_sq = dot(diff, diff);
     let dist = sqrt(dist_sq);
@@ -659,6 +663,20 @@ fn ee_signed_distance_gpu(
     return EeSignedRes(false, 0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0));
 }
 
+fn ee_signed_distance_gpu(
+    p0: vec3<f32>,
+    p1: vec3<f32>,
+    q0: vec3<f32>,
+    q1: vec3<f32>,
+    prev_sn: vec3<f32>,
+) -> EeSignedRes {
+    let ss = closest_points_segments(p0, p1, q0, q1);
+    if (ss.s <= 0.01 || ss.s >= 0.99 || ss.r <= 0.01 || ss.r >= 0.99) {
+        return EeSignedRes(false, 0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0));
+    }
+    return ee_signed_distance_from_ss(ss, p0, p1, q0, q1, prev_sn);
+}
+
 // ============================================================================
 // GROUP 1: Shared Dynamic Dispatch Argument
 // ============================================================================
@@ -673,37 +691,43 @@ fn ee_signed_distance_gpu(
 @group(0) @binding(3) var<storage, read> weld_groups_buf: array<u32>;
 
 @compute @workgroup_size(64)
-fn copy_pressure_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x;
-    if (i >= u_weld.num_verts) { return; }
-    ppos_rw_weld[i] = pos_r_weld[i];
-}
-
-@compute @workgroup_size(64)
-fn weld_pressure_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn copy_and_weld_pressure_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
     let g = gid.x;
     if (g >= u_weld.num_weld_groups) { return; }
     let off_base = u_weld.num_weld_groups + 1u;
     let s = weld_groups_buf[g];
     let e = weld_groups_buf[g + 1u];
     let cnt = e - s;
-    if (cnt < 2u) { return; }
+    if (cnt == 1u) {
+        let vi = weld_groups_buf[off_base + s];
+        ppos_rw_weld[vi] = pos_r_weld[vi];
+        return;
+    }
     var mean = vec3<f32>(0.0);
     for (var k = s; k < e; k = k + 1u) {
         let vi = weld_groups_buf[off_base + k];
         mean = mean + pos_r_weld[vi].xyz;
     }
     mean = mean / f32(cnt);
+    var within_tol = true;
     for (var k = s; k < e; k = k + 1u) {
         let vi = weld_groups_buf[off_base + k];
         let d = pos_r_weld[vi].xyz - mean;
         if (dot(d, d) > u_weld.weld_tol_sq) {
-            return;
+            within_tol = false;
+            break;
         }
     }
-    for (var k = s; k < e; k = k + 1u) {
-        let vi = weld_groups_buf[off_base + k];
-        ppos_rw_weld[vi] = vec4<f32>(mean, pos_r_weld[vi].w);
+    if (within_tol) {
+        for (var k = s; k < e; k = k + 1u) {
+            let vi = weld_groups_buf[off_base + k];
+            ppos_rw_weld[vi] = vec4<f32>(mean, pos_r_weld[vi].w);
+        }
+    } else {
+        for (var k = s; k < e; k = k + 1u) {
+            let vi = weld_groups_buf[off_base + k];
+            ppos_rw_weld[vi] = pos_r_weld[vi];
+        }
     }
 }
 
@@ -844,17 +868,21 @@ fn reset_stitches(@builtin(global_invocation_id) gid: vec3<u32>) {
     stitches_rw[s].lambda = 0.0;
 }
 
-@compute @workgroup_size(64)
-fn project_stitches(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let local_idx = gid.x;
-    if (local_idx >= d_arg.count) { return; }
-    let s = color_order_st[d_arg.start + local_idx];
+fn solve_one_stitch(s: u32, reset_lam: bool) {
     var st = stitches_rw[s];
+    if (reset_lam) {
+        st.lambda = 0.0;
+    }
     let pa4 = pos_rw_st[st.v_a];
     let pb4 = pos_rw_st[st.v_b];
     let d = pb4.xyz - pa4.xyz;
     let dist = length(d);
-    if (dist < 1e-9) { return; }
+    if (dist < 1e-9) {
+        if (reset_lam) {
+            stitches_rw[s].lambda = 0.0;
+        }
+        return;
+    }
     let wa = pa4.w * u_st.inv_mass_scale;
     let wb = pb4.w * u_st.inv_mass_scale;
     let eff_dist = min(dist, u_st.max_seam_gap);
@@ -874,6 +902,31 @@ fn project_stitches(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cvec = d * corr;
     pos_rw_st[st.v_a] = vec4<f32>(pa4.xyz + cvec * wa, pa4.w);
     pos_rw_st[st.v_b] = vec4<f32>(pb4.xyz - cvec * wb, pb4.w);
+}
+
+@compute @workgroup_size(64)
+fn project_stitches(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    let s = color_order_st[d_arg.start + local_idx];
+    solve_one_stitch(s, (d_arg.flags & 1u) != 0u);
+}
+
+@compute @workgroup_size(256)
+fn project_stitches_fused(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let reset_lam = (d_arg.flags & 1u) != 0u;
+    let rev = (d_arg.flags & 2u) != 0u;
+    let n_colors = d_arg.count;
+    for (var ci = 0u; ci < n_colors; ci = ci + 1u) {
+        let c_idx = select(ci, n_colors - 1u - ci, rev);
+        let c_start = color_order_st[d_arg.start + c_idx * 2u];
+        let c_count = color_order_st[d_arg.start + c_idx * 2u + 1u];
+        for (var k = tid; k < c_count; k = k + 256u) {
+            solve_one_stitch(color_order_st[c_start + k], reset_lam);
+        }
+        storageBarrier();
+    }
 }
 
 @compute @workgroup_size(64)
@@ -957,13 +1010,8 @@ fn jcurve_branch(eps: f32, crimp: f32, toe: f32, inv_e: f32) -> vec2<f32> {
     return vec2<f32>(eps - crimp * (1.0 - toe), inv_e);
 }
 
-@compute @workgroup_size(64)
-fn project_woven_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let local_idx = gid.x;
-    if (local_idx >= d_arg.count) { return; }
-    let t = color_order_wv[d_arg.start + local_idx];
+fn solve_one_woven_tri(t: u32, reset_lam: bool) {
     let wt = tri_woven_r_wv[t];
-    let reset_lam = (d_arg.flags & 1u) != 0u;
     var lam = tri_lam_rw_wv[t];
     if (reset_lam) {
         lam.lam_u = 0.0;
@@ -1110,6 +1158,31 @@ fn project_woven_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
     pos_rw_wv[wt.i2] = vec4<f32>(p2, p2_4.w);
 }
 
+@compute @workgroup_size(64)
+fn project_woven_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    let t = color_order_wv[d_arg.start + local_idx];
+    solve_one_woven_tri(t, (d_arg.flags & 1u) != 0u);
+}
+
+@compute @workgroup_size(256)
+fn project_woven_tris_fused(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let reset_lam = (d_arg.flags & 1u) != 0u;
+    let rev = (d_arg.flags & 2u) != 0u;
+    let n_colors = d_arg.count;
+    for (var ci = 0u; ci < n_colors; ci = ci + 1u) {
+        let c_idx = select(ci, n_colors - 1u - ci, rev);
+        let c_start = color_order_wv[d_arg.start + c_idx * 2u];
+        let c_count = color_order_wv[d_arg.start + c_idx * 2u + 1u];
+        for (var k = tid; k < c_count; k = k + 256u) {
+            solve_one_woven_tri(color_order_wv[c_start + k], reset_lam);
+        }
+        storageBarrier();
+    }
+}
+
 // Evaluate triangle strain & exact XPBD Lagrange-multiplier principal tension (N/cm)
 @compute @workgroup_size(64)
 fn eval_tri_strain_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1177,17 +1250,23 @@ fn reset_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
     edges_rw[e].comp_lambda = 0.0;
 }
 
-@compute @workgroup_size(64)
-fn project_cloth_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let local_idx = gid.x;
-    if (local_idx >= d_arg.count) { return; }
-    let e = color_order_ed[d_arg.start + local_idx];
+fn solve_one_cloth_edge(e: u32, reset_lam: bool) {
     var ed = edges_rw[e];
+    if (reset_lam) {
+        ed.lambda = 0.0;
+        ed.comp_lambda = 0.0;
+    }
     let pa4 = pos_rw_ed[ed.v0];
     let pb4 = pos_rw_ed[ed.v1];
     let d = pb4.xyz - pa4.xyz;
     let dist = length(d);
-    if (dist < 1e-9) { return; }
+    if (dist < 1e-9) {
+        if (reset_lam) {
+            edges_rw[e].lambda = 0.0;
+            edges_rw[e].comp_lambda = 0.0;
+        }
+        return;
+    }
     let c = dist - ed.rest_len_m;
     let wa = pa4.w * u_ed.inv_mass_scale;
     let wb = pb4.w * u_ed.inv_mass_scale;
@@ -1213,10 +1292,31 @@ fn project_cloth_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 @compute @workgroup_size(64)
-fn apply_rayleigh_damping(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn project_cloth_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
     let local_idx = gid.x;
     if (local_idx >= d_arg.count) { return; }
     let e = color_order_ed[d_arg.start + local_idx];
+    solve_one_cloth_edge(e, (d_arg.flags & 1u) != 0u);
+}
+
+@compute @workgroup_size(256)
+fn project_cloth_edges_fused(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let reset_lam = (d_arg.flags & 1u) != 0u;
+    let rev = (d_arg.flags & 2u) != 0u;
+    let n_colors = d_arg.count;
+    for (var ci = 0u; ci < n_colors; ci = ci + 1u) {
+        let c_idx = select(ci, n_colors - 1u - ci, rev);
+        let c_start = color_order_ed[d_arg.start + c_idx * 2u];
+        let c_count = color_order_ed[d_arg.start + c_idx * 2u + 1u];
+        for (var k = tid; k < c_count; k = k + 256u) {
+            solve_one_cloth_edge(color_order_ed[c_start + k], reset_lam);
+        }
+        storageBarrier();
+    }
+}
+
+fn solve_one_rayleigh_edge(e: u32) {
     let ed = edges_rw[e];
     let pa4 = pos_rw_ed[ed.v0];
     let pb4 = pos_rw_ed[ed.v1];
@@ -1237,6 +1337,27 @@ fn apply_rayleigh_damping(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 @compute @workgroup_size(64)
+fn apply_rayleigh_damping(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count) { return; }
+    solve_one_rayleigh_edge(color_order_ed[d_arg.start + local_idx]);
+}
+
+@compute @workgroup_size(256)
+fn apply_rayleigh_damping_fused(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let n_colors = d_arg.count;
+    for (var ci = 0u; ci < n_colors; ci = ci + 1u) {
+        let c_start = color_order_ed[d_arg.start + ci * 2u];
+        let c_count = color_order_ed[d_arg.start + ci * 2u + 1u];
+        for (var k = tid; k < c_count; k = k + 256u) {
+            solve_one_rayleigh_edge(color_order_ed[c_start + k]);
+        }
+        storageBarrier();
+    }
+}
+
+@compute @workgroup_size(64)
 fn update_edge_tensions(@builtin(global_invocation_id) gid: vec3<u32>) {
     let e = gid.x;
     if (e >= u_ed.num_edges) { return; }
@@ -1254,11 +1375,7 @@ fn update_edge_tensions(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(2) var<storage, read> bends_r: array<BendGpu>;
 @group(0) @binding(3) var<storage, read> color_order_bd: array<u32>;
 
-@compute @workgroup_size(64)
-fn project_bending_pairs(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let local_idx = gid.x;
-    if (local_idx >= d_arg.count || u_bd.bend_alpha >= 1e29) { return; }
-    let b = color_order_bd[d_arg.start + local_idx];
+fn solve_one_bend(b: u32) {
     let bp = bends_r[b];
 
     let seam_e0 = bp.e0_b != bp.e0;
@@ -1344,6 +1461,28 @@ fn project_bending_pairs(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     pos_rw_bd[bp.opp0] = vec4<f32>(po0 + qo0 * (lam * wo0), po0_4.w);
     pos_rw_bd[bp.opp1] = vec4<f32>(po1 + qo1 * (lam * wo1), po1_4.w);
+}
+
+@compute @workgroup_size(64)
+fn project_bending_pairs(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let local_idx = gid.x;
+    if (local_idx >= d_arg.count || u_bd.bend_alpha >= 1e29) { return; }
+    solve_one_bend(color_order_bd[d_arg.start + local_idx]);
+}
+
+@compute @workgroup_size(256)
+fn project_bending_pairs_fused(@builtin(local_invocation_id) lid: vec3<u32>) {
+    if (u_bd.bend_alpha >= 1e29) { return; }
+    let tid = lid.x;
+    let n_colors = d_arg.count;
+    for (var ci = 0u; ci < n_colors; ci = ci + 1u) {
+        let c_start = color_order_bd[d_arg.start + ci * 2u];
+        let c_count = color_order_bd[d_arg.start + ci * 2u + 1u];
+        for (var k = tid; k < c_count; k = k + 256u) {
+            solve_one_bend(color_order_bd[c_start + k]);
+        }
+        storageBarrier();
+    }
 }
 
 // ============================================================================
@@ -1628,28 +1767,14 @@ fn compute_vert_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // ============================================================================
-// PASS 6: OGC Displacement Bounds, Spatial Hash Build & Narrow-Phase Detection
+// PASS 6: OGC Displacement Bounds, Static-Topology Stackless Rope LBVH Refit
+//         & Fused Zero-Spill VT+EE Narrow-Phase Detection
 // ============================================================================
 @group(0) @binding(0) var<uniform> u_ogc: SimUniforms;
 @group(0) @binding(1) var<storage, read_write> pos_rw_ogc: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> detect_pos_rw_ogc: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read_write> hash_data_ogc: array<atomic<u32>>;
+@group(0) @binding(3) var<storage, read_write> ogc_state_rw: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> state_atomic_ogc: array<atomic<i32>>;
-@group(0) @binding(5) var<storage, read_write> redetect_ind_rw: array<u32>;
-
-@compute @workgroup_size(64)
-fn init_contact_detection(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x;
-    if (i >= u_ogc.num_verts) { return; }
-    detect_pos_rw_ogc[i] = pos_rw_ogc[i];
-    let ogc_off = HASH_OFF_ENTRIES + u_ogc.max_hash_entries;
-    let init_b = max(OGC_GAMMA_F32 * u_ogc.r_query, 1e-5);
-    atomicStore(&hash_data_ogc[ogc_off + i], bitcast<u32>(init_b));
-    if (i == 0u) {
-        atomicStore(&hash_data_ogc[HASH_OFF_CAND_CNT], 0u);
-        atomicStore(&state_atomic_ogc[ST_OGC_SATURATED], 0);
-    }
-}
 
 @compute @workgroup_size(64)
 fn clamp_ogc_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1659,8 +1784,7 @@ fn clamp_ogc_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dp = detect_pos_rw_ogc[i].xyz;
     let d = p4.xyz - dp;
     let len_sq = dot(d, d);
-    let ogc_off = HASH_OFF_ENTRIES + u_ogc.max_hash_entries;
-    let bv = bitcast<f32>(atomicLoad(&hash_data_ogc[ogc_off + i]));
+    let bv = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + i]));
     if (len_sq > bv * bv) {
         let s = bv * inverseSqrt(len_sq);
         pos_rw_ogc[i] = vec4<f32>(dp + d * s, p4.w);
@@ -1674,246 +1798,266 @@ fn check_ogc_saturation(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = pos_rw_ogc[i].xyz;
     let dp = detect_pos_rw_ogc[i].xyz;
     let d = p - dp;
-    let ogc_off = HASH_OFF_ENTRIES + u_ogc.max_hash_entries;
-    let bv = bitcast<f32>(atomicLoad(&hash_data_ogc[ogc_off + i]));
+    let bv = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + i]));
     if (dot(d, d) >= (0.98 * 0.98) * bv * bv) {
-        atomicStore(&state_atomic_ogc[ST_OGC_SATURATED], 1);
+        atomicStore(&ogc_state_rw[OGC_OFF_SATURATED], 1u);
     }
 }
 
 @compute @workgroup_size(1)
 fn prepare_ogc_redetect_indirect() {
-    let sat = atomicExchange(&state_atomic_ogc[ST_OGC_SATURATED], 0);
-    let redet_on = (sat != 0) && ((u_ogc.ogc_flags & 1u) != 0u) && (u_ogc.num_tris > 0u);
+    let sat = atomicExchange(&ogc_state_rw[OGC_OFF_SATURATED], 0u);
+    let redet_on = (sat != 0u) && ((u_ogc.ogc_flags & 1u) != 0u) && (u_ogc.num_tris > 0u);
+    atomicStore(&ogc_state_rw[OGC_OFF_REDET_ACTIVE], select(0u, 1u, redet_on));
     if (redet_on) {
         atomicAdd(&state_atomic_ogc[ST_OGC_REDETECT_CNT], 1);
     }
-    let v_wg = select(0u, max((u_ogc.num_verts + 63u) / 64u, 1u), redet_on);
-    let t_wg = select(0u, max((u_ogc.num_tris + 63u) / 64u, 1u), redet_on);
-    let e_wg = select(0u, (u_ogc.num_edges + 63u) / 64u, redet_on && u_ogc.num_edges > 0u);
-    let h_wg = select(0u, HASH_BUCKETS / 256u, redet_on);
-    let one_wg = select(0u, 1u, redet_on);
-
-    redetect_ind_rw[0] = v_wg; redetect_ind_rw[1] = 1u; redetect_ind_rw[2] = 1u; redetect_ind_rw[3] = 0u;
-    redetect_ind_rw[4] = t_wg; redetect_ind_rw[5] = 1u; redetect_ind_rw[6] = 1u; redetect_ind_rw[7] = 0u;
-    redetect_ind_rw[8] = e_wg; redetect_ind_rw[9] = 1u; redetect_ind_rw[10] = 1u; redetect_ind_rw[11] = 0u;
-    redetect_ind_rw[12] = h_wg; redetect_ind_rw[13] = 1u; redetect_ind_rw[14] = 1u; redetect_ind_rw[15] = 0u;
-    redetect_ind_rw[16] = one_wg; redetect_ind_rw[17] = 1u; redetect_ind_rw[18] = 1u; redetect_ind_rw[19] = 0u;
 }
 
-@group(0) @binding(0) var<uniform> u_sh: SimUniforms;
-@group(0) @binding(1) var<storage, read> pos_r_sh: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> tri_woven_r_sh: array<WovenTriGpu>;
-@group(0) @binding(3) var<storage, read_write> tri_aabb_rw: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read_write> tri_cells_rw: array<vec4<i32>>;
-@group(0) @binding(5) var<storage, read_write> hash_data: array<atomic<u32>>;
+// ============================================================================
+// PASS 6C: Fused Per-Vertex Floor + OGC Clamp & Post-Friction OGC + Velocity
+//          (7 storage buffers <= 8)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_op: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_op: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> prev_pos_r_op: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> vel_rw_op: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> detect_pos_r_op: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> ogc_state_rw_op: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> state_f32_rw_op: array<f32>;
+@group(0) @binding(7) var<storage, read_write> state_atomic_rw_op: array<atomic<i32>>;
 
-@compute @workgroup_size(256)
-fn hash_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
+@compute @workgroup_size(64)
+fn project_floor_and_ogc_clamp(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    if (i < HASH_BUCKETS) {
-        atomicStore(&hash_data[HASH_OFF_COUNTS + i], 0u);
+    if (i >= u_op.num_verts) { return; }
+    var p4 = pos_rw_op[i];
+    var modified = false;
+
+    // d_arg.flags: bit 0 = floor_fric (it == 0), bit 1 = do_floor, bit 2 = do_ogc_clamp
+    if ((d_arg.flags & 2u) != 0u && p4.y < u_op.floor_y) {
+        let pen = u_op.floor_y - p4.y;
+        var nx = p4.x;
+        var nz = p4.z;
+        if ((d_arg.flags & 1u) != 0u && u_op.contact_friction > 1e-4) {
+            let prev = prev_pos_r_op[i].xyz;
+            let dtx = p4.x - prev.x;
+            let dtz = p4.z - prev.z;
+            let dt_len = sqrt(dtx * dtx + dtz * dtz);
+            let max_fric = u_op.contact_friction * pen;
+            if (dt_len <= max_fric) {
+                nx = prev.x;
+                nz = prev.z;
+            } else if (dt_len > 1e-10) {
+                let s = (dt_len - max_fric) / dt_len;
+                nx = prev.x + dtx * s;
+                nz = prev.z + dtz * s;
+            }
+        }
+        p4 = vec4<f32>(nx, u_op.floor_y, nz, p4.w);
+        modified = true;
+    }
+
+    if ((d_arg.flags & 4u) != 0u && (u_op.ogc_flags & 1u) != 0u) {
+        let dp = detect_pos_r_op[i].xyz;
+        let d = p4.xyz - dp;
+        let len_sq = dot(d, d);
+        let bv = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + i]));
+        if (len_sq > bv * bv) {
+            let s = bv * inverseSqrt(len_sq);
+            p4 = vec4<f32>(dp + d * s, p4.w);
+            modified = true;
+        }
+    }
+
+    if (modified) {
+        pos_rw_op[i] = p4;
     }
 }
 
 @compute @workgroup_size(64)
-fn hash_count(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let t = gid.x;
-    if (t >= u_sh.num_tris) { return; }
-    let wt = tri_woven_r_sh[t];
-    let pa = pos_r_sh[wt.i0].xyz;
-    let pb = pos_r_sh[wt.i1].xyz;
-    let pc = pos_r_sh[wt.i2].xyz;
-    let pad_s = select(0.5 * u_sh.r_query, 1e-4, (d_arg.flags & 2u) != 0u);
-    let pad = vec3<f32>(pad_s);
-    let mn = min(min(pa, pb), pc) - pad;
-    let mx = max(max(pa, pb), pc) + pad;
-    tri_aabb_rw[t * 2u] = vec4<f32>(mn, 0.0);
-    tri_aabb_rw[t * 2u + 1u] = vec4<f32>(mx, 0.0);
+fn ogc_post_fric_and_update_vel(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_op.num_verts) { return; }
+    var p4 = pos_rw_op[i];
 
-    let inv_cell = 1.0 / u_sh.contact_cell;
-    let ix0 = i32(floor(mn.x * inv_cell));
-    let iy0 = i32(floor(mn.y * inv_cell));
-    let iz0 = i32(floor(mn.z * inv_cell));
-    let ix1 = min(i32(floor(mx.x * inv_cell)), ix0 + 5);
-    let iy1 = min(i32(floor(mx.y * inv_cell)), iy0 + 5);
-    let iz1 = min(i32(floor(mx.z * inv_cell)), iz0 + 5);
-    tri_cells_rw[t * 2u] = vec4<i32>(ix0, iy0, iz0, 1);
-    tri_cells_rw[t * 2u + 1u] = vec4<i32>(ix1, iy1, iz1, 0);
-
-    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
-        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
-            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                atomicAdd(&hash_data[HASH_OFF_COUNTS + h], 1u);
+    // d_arg.flags: bit 0 = do_ogc_clamp (friction ran), bit 1 = do_ogc_sat
+    if ((u_op.ogc_flags & 1u) != 0u && (d_arg.flags & 3u) != 0u) {
+        let dp = detect_pos_r_op[i].xyz;
+        let bv = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + i]));
+        if ((d_arg.flags & 1u) != 0u) {
+            let d = p4.xyz - dp;
+            let len_sq = dot(d, d);
+            if (len_sq > bv * bv) {
+                let s = bv * inverseSqrt(len_sq);
+                p4 = vec4<f32>(dp + d * s, p4.w);
+                pos_rw_op[i] = p4;
+            }
+        }
+        if ((d_arg.flags & 2u) != 0u) {
+            let d2 = p4.xyz - dp;
+            if (dot(d2, d2) >= (0.98 * 0.98) * bv * bv) {
+                atomicStore(&ogc_state_rw_op[OGC_OFF_SATURATED], 1u);
             }
         }
     }
+
+    let prev = prev_pos_r_op[i].xyz;
+    var v = (p4.xyz - prev) * u_op.inv_dt_damp;
+    let ms = u_op.max_speed;
+    if ((u_op.ogc_flags & 2u) != 0u) {
+        let spd_sq = dot(v, v);
+        if (spd_sq > ms * ms) {
+            v = v * (ms * inverseSqrt(spd_sq));
+            atomicStore(&state_atomic_rw_op[ST_SPEED_CLAMPED], 1);
+        }
+    }
+    vel_rw_op[i] = vec4<f32>(v, vel_rw_op[i].w);
+    if (i == 0u && (u_op.flags & 4u) != 0u) {
+        let pv = (state_f32_rw_op[0] - state_f32_rw_op[2]) * u_op.inv_dt_damp;
+        state_f32_rw_op[1] = clamp(pv, -ms, ms);
+    }
 }
 
-var<workgroup> wg_scan: array<u32, 256>;
+// ============================================================================
+// PASS 6B: 16-Byte Quantized Pre-Order Karras 2012 Stackless Rope LBVH Refit
+//          (8 storage buffers <= 8, exact 2n-1 nodes -> fits inside 3 MB L2!)
+//   d_arg.flags: bit 0 = OGC-conditional (exit immediately if OGC_OFF_REDET_ACTIVE == 0)
+//                bit 1 = tight_mode (triangle tree only, for post-frame intersection test)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_rfb: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_rfb: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> detect_pos_rw_rfb: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> ogc_state_rfb: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read> prim_geom_r_rfb: array<u32>;
+@group(0) @binding(5) var<storage, read_write> lbvh_nodes_rw_rfb: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> csr_counts_rw_rfb: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read> lbvh_topo_r_rfb: array<u32>;
+@group(0) @binding(8) var<storage, read_write> lbvh_flags_rw_rfb: array<atomic<u32>>;
 
-@compute @workgroup_size(256)
-fn hash_scan_blocks(
+@compute @workgroup_size(64)
+fn lbvh_prep_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if ((d_arg.flags & 1u) != 0u && atomicLoad(&ogc_state_rfb[OGC_OFF_REDET_ACTIVE]) == 0u) {
+        return;
+    }
+    let i = gid.x;
+    let t_nodes = lbvh_node_count(u_rfb.num_tris);
+    if ((d_arg.flags & 2u) != 0u) {
+        if (i < t_nodes) {
+            atomicStore(&lbvh_flags_rw_rfb[i], 0u);
+        }
+        return;
+    }
+    let n_v = u_rfb.num_verts;
+    if (i < n_v) {
+        detect_pos_rw_rfb[i] = pos_r_rfb[i];
+        let init_b = max(OGC_GAMMA_F32 * u_rfb.r_query, 1e-5);
+        atomicStore(&ogc_state_rfb[OGC_OFF_BOUNDS + i], bitcast<u32>(init_b));
+        atomicStore(&csr_counts_rw_rfb[i], 0u);
+        if (i == 0u) {
+            atomicStore(&ogc_state_rfb[OGC_OFF_CAND_CNT], 0u);
+            atomicStore(&ogc_state_rfb[OGC_OFF_SATURATED], 0u);
+        }
+    }
+    let total_nodes = t_nodes + lbvh_node_count(u_rfb.num_edges);
+    if (i < total_nodes) {
+        atomicStore(&lbvh_flags_rw_rfb[i], 0u);
+    }
+}
+
+fn lbvh_refit_up_karras(node_base: u32, topo_pr_base: u32, leaf_node: u32, mn: vec3<u32>, mx: vec3<u32>) {
+    let lbi = (node_base + leaf_node) * 4u;
+    atomicStore(&lbvh_nodes_rw_rfb[lbi + 0u], mn.x | (mn.y << 16u));
+    atomicStore(&lbvh_nodes_rw_rfb[lbi + 1u], mn.z | (mx.x << 16u));
+    atomicStore(&lbvh_nodes_rw_rfb[lbi + 2u], mx.y | (mx.z << 16u));
+
+    var cur = lbvh_topo_r_rfb[topo_pr_base + leaf_node * 2u];
+    while (cur != 0xFFFFFFFFu) {
+        if (atomicAdd(&lbvh_flags_rw_rfb[node_base + cur], 1u) == 0u) {
+            return;
+        }
+        let lc = cur + 1u;
+        let rc = lbvh_topo_r_rfb[topo_pr_base + cur * 2u + 1u];
+        let lb = (node_base + lc) * 4u;
+        let rb = (node_base + rc) * 4u;
+        let lx = atomicLoad(&lbvh_nodes_rw_rfb[lb + 0u]);
+        let ly = atomicLoad(&lbvh_nodes_rw_rfb[lb + 1u]);
+        let lz = atomicLoad(&lbvh_nodes_rw_rfb[lb + 2u]);
+        let rx = atomicLoad(&lbvh_nodes_rw_rfb[rb + 0u]);
+        let ry = atomicLoad(&lbvh_nodes_rw_rfb[rb + 1u]);
+        let rz = atomicLoad(&lbvh_nodes_rw_rfb[rb + 2u]);
+        let cmn = min(
+            vec3<u32>(lx & 0xFFFFu, lx >> 16u, ly & 0xFFFFu),
+            vec3<u32>(rx & 0xFFFFu, rx >> 16u, ry & 0xFFFFu),
+        );
+        let cmx = max(
+            vec3<u32>(ly >> 16u, lz & 0xFFFFu, lz >> 16u),
+            vec3<u32>(ry >> 16u, rz & 0xFFFFu, rz >> 16u),
+        );
+        let cb = (node_base + cur) * 4u;
+        atomicStore(&lbvh_nodes_rw_rfb[cb + 0u], cmn.x | (cmn.y << 16u));
+        atomicStore(&lbvh_nodes_rw_rfb[cb + 1u], cmn.z | (cmx.x << 16u));
+        atomicStore(&lbvh_nodes_rw_rfb[cb + 2u], cmx.y | (cmx.z << 16u));
+        cur = lbvh_topo_r_rfb[topo_pr_base + cur * 2u];
+    }
+}
+
+@compute @workgroup_size(64)
+fn lbvh_refit_karras(
     @builtin(workgroup_id) wgid: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
 ) {
-    let tid = lid.x;
-    let idx = wgid.x * 256u + tid;
-    let val = atomicLoad(&hash_data[HASH_OFF_COUNTS + idx]);
-    wg_scan[tid] = val;
-    workgroupBarrier();
+    if ((d_arg.flags & 1u) != 0u && atomicLoad(&ogc_state_rfb[OGC_OFF_REDET_ACTIVE]) == 0u) {
+        return;
+    }
+    let n_t = u_rfb.num_tris;
+    let t_wgs = (n_t + 63u) / 64u;
+    let qmin = u_rfb.lbvh_qmin.xyz;
+    let qscale = u_rfb.lbvh_qscale.xyz;
 
-    var offset = 1u;
-    for (var s = 0u; s < 8u; s = s + 1u) {
-        var add_v = 0u;
-        if (tid >= offset) {
-            add_v = wg_scan[tid - offset];
-        }
-        workgroupBarrier();
-        wg_scan[tid] = wg_scan[tid] + add_v;
-        workgroupBarrier();
-        offset = offset << 1u;
+    if (wgid.x < t_wgs) {
+        let li = wgid.x * 64u + lid.x;
+        if (li >= n_t) { return; }
+        let tb = li * 8u;
+        let pa = pos_r_rfb[prim_geom_r_rfb[tb + 0u]].xyz;
+        let pb = pos_r_rfb[prim_geom_r_rfb[tb + 1u]].xyz;
+        let pc = pos_r_rfb[prim_geom_r_rfb[tb + 2u]].xyz;
+        let tight_mode = (d_arg.flags & 2u) != 0u;
+        let pad = select(vec3<f32>(u_rfb.r_query * 1.0001 + 1e-6), vec3<f32>(1e-4), tight_mode);
+        let mn = lbvh_quant_lo(min(min(pa, pb), pc) - pad, qmin, qscale);
+        let mx = lbvh_quant_hi(max(max(pa, pb), pc) + pad, qmin, qscale);
+        let leaf_node = lbvh_topo_r_rfb[li];
+        lbvh_refit_up_karras(0u, n_t, leaf_node, mn, mx);
+        return;
     }
 
-    let excl = wg_scan[tid] - val;
-    atomicStore(&hash_data[HASH_OFF_STARTS + idx], excl);
-    if (tid == 255u) {
-        atomicStore(&hash_data[HASH_OFF_BLOCKS + wgid.x], wg_scan[255]);
-    }
-}
-
-@compute @workgroup_size(64)
-fn hash_scan_block_sums(@builtin(local_invocation_id) lid: vec3<u32>) {
-    let tid = lid.x;
-    let val = atomicLoad(&hash_data[HASH_OFF_BLOCKS + tid]);
-    wg_scan[tid] = val;
-    workgroupBarrier();
-
-    var offset = 1u;
-    for (var s = 0u; s < 6u; s = s + 1u) {
-        var add_v = 0u;
-        if (tid >= offset) {
-            add_v = wg_scan[tid - offset];
-        }
-        workgroupBarrier();
-        wg_scan[tid] = wg_scan[tid] + add_v;
-        workgroupBarrier();
-        offset = offset << 1u;
-    }
-
-    let excl = wg_scan[tid] - val;
-    atomicStore(&hash_data[HASH_OFF_BLOCKS + tid], excl);
-    if (tid == 63u) {
-        atomicStore(&hash_data[HASH_OFF_STARTS + HASH_BUCKETS], wg_scan[63]);
-    }
-}
-
-@compute @workgroup_size(256)
-fn hash_add_block_offsets(
-    @builtin(workgroup_id) wgid: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let idx = wgid.x * 256u + lid.x;
-    let base = atomicLoad(&hash_data[HASH_OFF_BLOCKS + wgid.x]);
-    let s = atomicLoad(&hash_data[HASH_OFF_STARTS + idx]) + base;
-    atomicStore(&hash_data[HASH_OFF_STARTS + idx], s);
-    atomicStore(&hash_data[HASH_OFF_CURSOR + idx], s);
-}
-
-@compute @workgroup_size(64)
-fn hash_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let t = gid.x;
-    if (t >= u_sh.num_tris) { return; }
-    let c0 = tri_cells_rw[t * 2u];
-    if (c0.w == 0) { return; }
-    let c1 = tri_cells_rw[t * 2u + 1u];
-    for (var ix = c0.x; ix <= c1.x; ix = ix + 1) {
-        for (var iy = c0.y; iy <= c1.y; iy = iy + 1) {
-            for (var iz = c0.z; iz <= c1.z; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                let dst = atomicAdd(&hash_data[HASH_OFF_CURSOR + h], 1u);
-                if (dst < u_sh.max_hash_entries) {
-                    atomicStore(&hash_data[HASH_OFF_ENTRIES + dst], t);
-                }
-            }
-        }
-    }
+    let n_e = u_rfb.num_edges;
+    let li = (wgid.x - t_wgs) * 64u + lid.x;
+    if (li >= n_e) { return; }
+    let eb = n_t * 8u + li * 12u;
+    let pa = pos_r_rfb[prim_geom_r_rfb[eb + 0u]].xyz;
+    let pb = pos_r_rfb[prim_geom_r_rfb[eb + 1u]].xyz;
+    let pad = vec3<f32>(0.5 * u_rfb.r_query * 1.0001 + 1e-6);
+    let mn = lbvh_quant_lo(min(pa, pb) - pad, qmin, qscale);
+    let mx = lbvh_quant_hi(max(pa, pb) + pad, qmin, qscale);
+    let t_nodes = lbvh_node_count(n_t);
+    let edge_topo_off = n_t + 2u * t_nodes;
+    let leaf_node = lbvh_topo_r_rfb[edge_topo_off + li];
+    lbvh_refit_up_karras(t_nodes, edge_topo_off + n_e, leaf_node, mn, mx);
 }
 
 // ============================================================================
-// PASS 6B: Edge Spatial Hash Count & Scatter (5 storage buffers)
-// ============================================================================
-@group(0) @binding(0) var<uniform> u_esh: SimUniforms;
-@group(0) @binding(1) var<storage, read> pos_r_esh: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> edge_geom_r_esh: array<EdgeContactGeomGpu>;
-@group(0) @binding(3) var<storage, read_write> edge_aabb_rw: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read_write> edge_cells_rw: array<vec4<i32>>;
-@group(0) @binding(5) var<storage, read_write> hash_data_esh: array<atomic<u32>>;
-
-@compute @workgroup_size(64)
-fn edge_hash_count(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let e = gid.x;
-    if (e >= u_esh.num_edges) { return; }
-    let eg = edge_geom_r_esh[e];
-    let pa = pos_r_esh[eg.v0].xyz;
-    let pb = pos_r_esh[eg.v1].xyz;
-    let pad = vec3<f32>(0.5 * u_esh.r_query);
-    let mn = min(pa, pb) - pad;
-    let mx = max(pa, pb) + pad;
-    edge_aabb_rw[e * 2u] = vec4<f32>(mn, 0.0);
-    edge_aabb_rw[e * 2u + 1u] = vec4<f32>(mx, 0.0);
-
-    let inv_cell = 1.0 / u_esh.contact_cell;
-    let ix0 = i32(floor(mn.x * inv_cell));
-    let iy0 = i32(floor(mn.y * inv_cell));
-    let iz0 = i32(floor(mn.z * inv_cell));
-    let ix1 = min(i32(floor(mx.x * inv_cell)), ix0 + 5);
-    let iy1 = min(i32(floor(mx.y * inv_cell)), iy0 + 5);
-    let iz1 = min(i32(floor(mx.z * inv_cell)), iz0 + 5);
-    edge_cells_rw[e * 2u] = vec4<i32>(ix0, iy0, iz0, 1);
-    edge_cells_rw[e * 2u + 1u] = vec4<i32>(ix1, iy1, iz1, 0);
-
-    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
-        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
-            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                atomicAdd(&hash_data_esh[HASH_OFF_COUNTS + h], 1u);
-            }
-        }
-    }
-}
-
-@compute @workgroup_size(64)
-fn edge_hash_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let e = gid.x;
-    if (e >= u_esh.num_edges) { return; }
-    let c0 = edge_cells_rw[e * 2u];
-    if (c0.w == 0) { return; }
-    let c1 = edge_cells_rw[e * 2u + 1u];
-    for (var ix = c0.x; ix <= c1.x; ix = ix + 1) {
-        for (var iy = c0.y; iy <= c1.y; iy = iy + 1) {
-            for (var iz = c0.z; iz <= c1.z; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                let dst = atomicAdd(&hash_data_esh[HASH_OFF_CURSOR + h], 1u);
-                if (dst < u_esh.max_hash_entries) {
-                    atomicStore(&hash_data_esh[HASH_OFF_ENTRIES + dst], e);
-                }
-            }
-        }
-    }
-}
-
-// ============================================================================
-// PASS 7A: GPU VT Proximity Detection + Persistent Side Memory + OGC Bounds (7 storage buffers)
+// PASS 7A: Split VT & EE Proximity Detection via 4-Prim-Leaf Stackless Rope LBVH
+//          SoA warp-coalesced side_mem, deferred register loads, zero indirect!
+//          (7 storage buffers <= 8)
 // ============================================================================
 @group(0) @binding(0) var<uniform> u_cd: SimUniforms;
 @group(0) @binding(1) var<storage, read> pos_r_cd: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> tri_geom_r_cd: array<TriContactGeomGpu>;
-@group(0) @binding(3) var<storage, read> tri_aabb_r_cd: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read_write> hash_data_cd: array<atomic<u32>>;
-@group(0) @binding(5) var<storage, read> vert_cmeta_cd: array<i32>;
-@group(0) @binding(6) var<storage, read_write> side_mem_vt_rw: array<u32>;
+@group(0) @binding(2) var<storage, read> prim_geom_r_cd: array<u32>;
+@group(0) @binding(3) var<storage, read> lbvh_nodes_r_cd: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read> vert_cmeta_cd: array<i32>;
+@group(0) @binding(5) var<storage, read_write> ogc_state_cd: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> side_mem_all_rw: array<u32>;
 @group(0) @binding(7) var<storage, read_write> cands_rw_cd: array<ContactCandidateGpu>;
 
 fn get_vert_rest_uv(vi: u32) -> vec2<f32> {
@@ -1941,760 +2085,971 @@ fn excl_contains_cd(off_base: u32, start: u32, end: u32, needle: i32) -> bool {
     return false;
 }
 
-@compute @workgroup_size(64)
-fn contact_detect(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v = gid.x;
-    if (v >= u_cd.num_verts) { return; }
-    let p = pos_r_cd[v].xyz;
+var<workgroup> wg_cd_prev: array<u32, 1024>; // 4 KB SMEM: 32 lanes (1 warp) x 32 prev side_mem keys
 
-    let mem_base = v * VT_SIDE_SLOTS;
-    var prev_mem: array<u32, 32>;
-    var n_prev = 0u;
-    for (var s = 0u; s < VT_SIDE_SLOTS; s = s + 1u) {
-        let entry = side_mem_vt_rw[mem_base + s];
-        if (entry != 0u) {
-            prev_mem[n_prev] = entry;
-            n_prev = n_prev + 1u;
+@compute @workgroup_size(32)
+fn contact_detect_all_lbvh(
+    @builtin(workgroup_id) wgid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    if ((d_arg.flags & 1u) != 0u && atomicLoad(&ogc_state_cd[OGC_OFF_REDET_ACTIVE]) == 0u) {
+        return;
+    }
+    let n_v = u_cd.num_verts;
+    let n_t = u_cd.num_tris;
+    let n_e = u_cd.num_edges;
+    let v_wgs = (n_v + 31u) / 32u;
+    let lane = lid.x;
+
+    if (wgid.x < v_wgs) {
+        let idx = wgid.x * 32u + lane;
+        if (idx >= n_v || n_t == 0u) { return; }
+
+        let d_contact = u_cd.d_contact;
+        let r_q = u_cd.r_query;
+        let r_q_sq = r_q * r_q;
+        let r_q_plane_sq = r_q_sq * 1.001;
+        let use_ogc_cd = (u_cd.ogc_flags & 1u) != 0u;
+        let init_b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * r_q, 1e-5));
+        var v_min_b = init_b_bits;
+
+        let n_v32 = v_wgs * 32u;
+        let n_e32 = ((n_e + 31u) / 32u) * 32u;
+        let vt_tile = wgid.x * (VT_SIDE_SLOTS * 32u) + lane;
+        let vt_scr_base = n_v32 * VT_SIDE_SLOTS + n_e32 * (EE_SIDE_SLOTS * 2u) + idx * (VT_SIDE_SLOTS * 2u);
+        var prev_cnt = 0u;
+        let slot0 = side_mem_all_rw[vt_tile];
+        if (slot0 != 0u) {
+            wg_cd_prev[lane] = slot0;
+            prev_cnt = 1u;
+            for (var ps = 1u; ps < VT_SIDE_SLOTS; ps = ps + 1u) {
+                let entry = side_mem_all_rw[vt_tile + ps * 32u];
+                if (entry == 0u) { break; }
+                wg_cd_prev[ps * 32u + lane] = entry;
+                prev_cnt = ps + 1u;
+            }
         }
+        let has_prev_any = prev_cnt > 0u;
+
+        let v = bitcast<u32>(vert_cmeta_cd[u_cd.max_hash_entries + idx]);
+        let p = pos_r_cd[v].xyz;
+        let vp = vert_cmeta_cd[v * 4u + 2u];
+        let vg = vert_cmeta_cd[v * 4u + 3u];
+        let v_uv = get_vert_rest_uv(v);
+        let excl_off_base = n_v * 6u;
+        let excl_data_base = n_v * 7u + 1u;
+        let excl_s = u32(vert_cmeta_cd[excl_off_base + v]);
+        let excl_e = u32(vert_cmeta_cd[excl_off_base + v + 1u]);
+
+        let t_total = lbvh_node_count(n_t);
+        let qp_lo = lbvh_quant_lo(p, u_cd.lbvh_qmin.xyz, u_cd.lbvh_qscale.xyz);
+        let qp_hi = lbvh_quant_hi(p, u_cd.lbvh_qmin.xyz, u_cd.lbvh_qscale.xyz);
+
+        var n_next = 0u;
+        var worst_k = 0u;
+        var worst_d = -1.0;
+        var worst_t = 0u;
+        var node = 0u;
+        while (node < t_total) {
+            let nd = lbvh_nodes_r_cd[node];
+            let hit = qp_hi.x >= (nd.x & 0xFFFFu) && qp_lo.x <= (nd.y >> 16u)
+                && qp_hi.y >= (nd.x >> 16u) && qp_lo.y <= (nd.z & 0xFFFFu)
+                && qp_hi.z >= (nd.y & 0xFFFFu) && qp_lo.z <= (nd.z >> 16u);
+            let is_leaf = (nd.w & 0x80000000u) != 0u;
+            if (!hit) {
+                node = select(nd.w, node + 1u, is_leaf);
+                continue;
+            }
+            node = node + 1u;
+            if (!is_leaf) {
+                continue;
+            }
+            let m = nd.w & 0x7FFFFFFFu;
+            let tb = m * 8u;
+
+            let wga = bitcast<i32>(prim_geom_r_cd[tb + 4u]);
+            let wgb = bitcast<i32>(prim_geom_r_cd[tb + 5u]);
+            let wgc = bitcast<i32>(prim_geom_r_cd[tb + 6u]);
+            if (wga == vg || wgb == vg || wgc == vg) {
+                continue;
+            }
+
+            let ti0 = prim_geom_r_cd[tb + 0u];
+            let ti1 = prim_geom_r_cd[tb + 1u];
+            let ti2 = prim_geom_r_cd[tb + 2u];
+            let a = pos_r_cd[ti0].xyz;
+            let b = pos_r_cd[ti1].xyz;
+            let c = pos_r_cd[ti2].xyz;
+
+            let n_raw = cross(b - a, c - a);
+            let n_len_sq = dot(n_raw, n_raw);
+            if (n_len_sq < 1e-22) {
+                continue;
+            }
+            let p_num = dot(p - a, n_raw);
+            if (p_num * p_num > r_q_plane_sq * n_len_sq) {
+                continue;
+            }
+
+            let cp_res = closest_point_on_triangle(p, a, b, c);
+            let r = p - cp_res[0];
+            let dist_sq = dot(r, r);
+            if (dist_sq >= r_q_sq) {
+                continue;
+            }
+            let bary = cp_res[1];
+
+            var eff_d = d_contact;
+            let t_piece = bitcast<i32>(prim_geom_r_cd[tb + 3u]);
+            if (vp == t_piece) {
+                let thresh = d_contact * 3.0;
+                let uva = get_vert_rest_uv(ti0);
+                let uvb = get_vert_rest_uv(ti1);
+                let uvc = get_vert_rest_uv(ti2);
+                let uv_min = min(min(uva, uvb), uvc) - vec2<f32>(thresh);
+                let uv_max = max(max(uva, uvb), uvc) + vec2<f32>(thresh);
+                if (v_uv.x >= uv_min.x && v_uv.x <= uv_max.x && v_uv.y >= uv_min.y && v_uv.y <= uv_max.y) {
+                    let rd2 = dist_sq_point_tri_2d(v_uv, uva, uvb, uvc);
+                    let min_rd = d_contact * 1.25;
+                    if (rd2 <= min_rd * min_rd) {
+                        continue;
+                    }
+                    if (rd2 < thresh * thresh) {
+                        let t_r = (sqrt(rd2) - min_rd) / (thresh - min_rd);
+                        eff_d = max(d_contact * t_r, 1e-4);
+                    }
+                }
+            }
+
+            var is_hinge = false;
+            if (excl_s < excl_e) {
+                let a_in_excl = excl_contains_cd(excl_data_base, excl_s, excl_e, wga);
+                let b_in_excl = excl_contains_cd(excl_data_base, excl_s, excl_e, wgb);
+                let c_in_excl = excl_contains_cd(excl_data_base, excl_s, excl_e, wgc);
+                is_hinge = a_in_excl || b_in_excl || c_in_excl;
+                if (is_hinge) {
+                    if ((bary.x <= 1e-4 || a_in_excl)
+                        && (bary.y <= 1e-4 || b_in_excl)
+                        && (bary.z <= 1e-4 || c_in_excl))
+                    {
+                        continue;
+                    }
+                    var hd_sq = 1e30;
+                    if (a_in_excl) { let d = p - a; hd_sq = min(hd_sq, dot(d, d)); }
+                    if (b_in_excl) { let d = p - b; hd_sq = min(hd_sq, dot(d, d)); }
+                    if (c_in_excl) { let d = p - c; hd_sq = min(hd_sq, dot(d, d)); }
+                    let hd = sqrt(hd_sq);
+                    if (hd < eff_d * 2.0) {
+                        eff_d = min(eff_d, max(hd * 0.45, 2e-4));
+                    }
+                }
+            }
+
+            let n_unit = n_raw * inverseSqrt(n_len_sq);
+            let plane_sep = dot(r, n_unit);
+            let tan_sq = max(dist_sq - plane_sep * plane_sep, 0.0);
+
+            let dist = sqrt(dist_sq);
+            if (use_ogc_cd) {
+                let bound_dist = select(max(dist, d_contact * 0.25), dist, is_hinge);
+                let b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * bound_dist, 1e-5));
+                v_min_b = min(v_min_b, b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + ti0], b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + ti1], b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + ti2], b_bits);
+            }
+
+            let t = prim_geom_r_cd[tb + 7u];
+            let tan_init_sq = (d_contact * 1.5) * (d_contact * 1.5);
+            let tan_keep = max(d_contact * 3.0, r_q * 0.55);
+            let tan_keep_sq = tan_keep * tan_keep;
+            if (tan_sq > tan_keep_sq) {
+                continue;
+            }
+            var prev_side = 0i;
+            if (prev_cnt > 0u) {
+                for (var ps = 0u; ps < prev_cnt; ps = ps + 1u) {
+                    let entry = wg_cd_prev[ps * 32u + lane];
+                    if ((entry >> 2u) == t) {
+                        prev_side = select(-1i, 1i, (entry & 3u) == 2u);
+                        break;
+                    }
+                }
+            }
+            var side = 0i;
+            let geo_side = select(-1i, 1i, plane_sep >= 0.0);
+            if (prev_side != 0i) {
+                if (use_ogc_cd && prev_side != geo_side) {
+                    if (tan_sq <= tan_init_sq) { side = geo_side; }
+                } else {
+                    side = prev_side;
+                }
+            } else if (tan_sq <= tan_init_sq) {
+                side = geo_side;
+            }
+            if (side == 0i) {
+                continue;
+            }
+
+            let packed = (t << 2u) | select(1u, 2u, side > 0i);
+            if (n_next < VT_SIDE_SLOTS) {
+                side_mem_all_rw[vt_scr_base + n_next * 2u] = packed;
+                side_mem_all_rw[vt_scr_base + n_next * 2u + 1u] = bitcast<u32>(dist);
+                if (dist > worst_d || (dist == worst_d && t > worst_t)) {
+                    worst_k = n_next;
+                    worst_d = dist;
+                    worst_t = t;
+                }
+                n_next = n_next + 1u;
+            } else if (dist < worst_d || (dist == worst_d && t < worst_t)) {
+                side_mem_all_rw[vt_scr_base + worst_k * 2u] = packed;
+                side_mem_all_rw[vt_scr_base + worst_k * 2u + 1u] = bitcast<u32>(dist);
+                worst_k = 0u;
+                worst_d = bitcast<f32>(side_mem_all_rw[vt_scr_base + 1u]);
+                worst_t = side_mem_all_rw[vt_scr_base] >> 2u;
+                for (var k = 1u; k < VT_SIDE_SLOTS; k = k + 1u) {
+                    let kd = bitcast<f32>(side_mem_all_rw[vt_scr_base + k * 2u + 1u]);
+                    let kt = side_mem_all_rw[vt_scr_base + k * 2u] >> 2u;
+                    if (kd > worst_d || (kd == worst_d && kt > worst_t)) {
+                        worst_k = k;
+                        worst_d = kd;
+                        worst_t = kt;
+                    }
+                }
+            }
+
+            if (dist <= eff_d * 5.2) {
+                let slot = atomicAdd(&ogc_state_cd[OGC_OFF_CAND_CNT], 1u);
+                if (slot < u_cd.max_contacts) {
+                    cands_rw_cd[slot] = ContactCandidateGpu(
+                        v, ti0, ti1, ti2,
+                        v, t, 0u, side,
+                        0.0, 0.0, 0.0, eff_d,
+                    );
+                }
+            }
+        }
+
+        if (use_ogc_cd && v_min_b < init_b_bits) {
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + v], v_min_b);
+        }
+
+        if (n_next > 0u || has_prev_any) {
+            for (var s = 0u; s < n_next; s = s + 1u) {
+                side_mem_all_rw[vt_tile + s * 32u] = side_mem_all_rw[vt_scr_base + s * 2u];
+            }
+            if (n_next < VT_SIDE_SLOTS) {
+                side_mem_all_rw[vt_tile + n_next * 32u] = 0u;
+            }
+        }
+        return;
     }
 
-    var next_mem: array<u32, 32>;
-    var next_dist: array<f32, 32>;
-    var n_next = 0u;
+    // Edge-Edge path (pure EE workgroups, 1 warp = 1 WG, golden-ratio strided across Morton warps!)
+    let e_wgs = (n_e + 31u) / 32u;
+    let e_wg_raw = wgid.x - v_wgs;
+    if (e_wg_raw >= e_wgs) { return; }
+    let e_stride = bitcast<u32>(u_cd.lbvh_qscale.w);
+    let e_wg = (e_wg_raw * e_stride) % e_wgs;
+    let e_li = e_wg * 32u + lane;
+    if (e_li >= n_e) { return; }
 
-    let half_rq = 0.5 * u_cd.r_query;
-    let qmin = p - vec3<f32>(half_rq);
-    let qmax = p + vec3<f32>(half_rq);
-    let inv_cell = 1.0 / u_cd.contact_cell;
-    let qx0 = i32(floor(qmin.x * inv_cell));
-    let qx1 = min(i32(floor(qmax.x * inv_cell)), qx0 + 5);
-    let qy0 = i32(floor(qmin.y * inv_cell));
-    let qy1 = min(i32(floor(qmax.y * inv_cell)), qy0 + 5);
-    let qz0 = i32(floor(qmin.z * inv_cell));
-    let qz1 = min(i32(floor(qmax.z * inv_cell)), qz0 + 5);
+    let edge_geom_base = n_t * 8u;
+    let eba = edge_geom_base + e_li * 12u;
+    let ea = prim_geom_r_cd[eba + 9u];
+    let a_v0 = prim_geom_r_cd[eba + 0u];
+    let a_v1 = prim_geom_r_cd[eba + 1u];
+    let a_wg0 = prim_geom_r_cd[eba + 2u];
+    let a_wg1 = prim_geom_r_cd[eba + 3u];
+    let a_piece = bitcast<i32>(prim_geom_r_cd[eba + 8u]);
 
-    let vmeta_idx = v * 4u;
-    let vp = vert_cmeta_cd[vmeta_idx + 2u];
-    let vg = vert_cmeta_cd[vmeta_idx + 3u];
-    let v_uv = get_vert_rest_uv(v);
-    let excl_off_base = u_cd.num_verts * 6u;
-    let excl_data_base = u_cd.num_verts * 7u + 1u;
-    let excl_s = u32(vert_cmeta_cd[excl_off_base + v]);
-    let excl_e = u32(vert_cmeta_cd[excl_off_base + v + 1u]);
+    let p0 = pos_r_cd[a_v0].xyz;
+    let p1 = pos_r_cd[a_v1].xyz;
+    let r_q = u_cd.r_query;
+    let r_q_sq = r_q * r_q;
+    let half_pad = vec3<f32>(0.5 * r_q * 1.0001 + 1e-6);
+    let amn = min(p0, p1) - half_pad;
+    let amx = max(p0, p1) + half_pad;
+    let use_ogc_cd = (u_cd.ogc_flags & 1u) != 0u;
+    let init_b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * r_q, 1e-5));
+    var a_min_b = init_b_bits;
+
+    let n_v32 = v_wgs * 32u;
+    let n_e32 = ((n_e + 31u) / 32u) * 32u;
+    let ee_tile = n_v32 * VT_SIDE_SLOTS + e_wg * (EE_SIDE_SLOTS * 64u) + lane;
+    let ee_scr_base = n_v32 * VT_SIDE_SLOTS + n_e32 * (EE_SIDE_SLOTS * 2u) + n_v * (VT_SIDE_SLOTS * 2u) + e_li * (EE_SIDE_SLOTS * 3u);
+    var prev_cnt = 0u;
+    let ek0 = side_mem_all_rw[ee_tile];
+    if (ek0 != 0u) {
+        wg_cd_prev[lane] = ek0;
+        prev_cnt = 1u;
+        for (var ps = 1u; ps < EE_SIDE_SLOTS; ps = ps + 1u) {
+            let ek = side_mem_all_rw[ee_tile + ps * 64u];
+            if (ek == 0u) { break; }
+            wg_cd_prev[ps * 32u + lane] = ek;
+            prev_cnt = ps + 1u;
+        }
+    }
+    let has_prev_any = prev_cnt > 0u;
 
     let d_contact = u_cd.d_contact;
-    let r_q_sq = u_cd.r_query * u_cd.r_query;
-    let tan_init_sq = (d_contact * 1.5) * (d_contact * 1.5);
-    let tan_keep = max(d_contact * 3.0, u_cd.r_query * 0.55);
-    let tan_keep_sq = tan_keep * tan_keep;
-    let ogc_off = HASH_OFF_ENTRIES + u_cd.max_hash_entries;
+    let tri_node_cnt = lbvh_node_count(n_t);
+    let e_total = lbvh_node_count(n_e);
+    let qa_lo = lbvh_quant_lo(amn, u_cd.lbvh_qmin.xyz, u_cd.lbvh_qscale.xyz);
+    let qa_hi = lbvh_quant_hi(amx, u_cd.lbvh_qmin.xyz, u_cd.lbvh_qscale.xyz);
 
-    for (var ix = qx0; ix <= qx1; ix = ix + 1) {
-        for (var iy = qy0; iy <= qy1; iy = iy + 1) {
-            for (var iz = qz0; iz <= qz1; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                let b_start = atomicLoad(&hash_data_cd[HASH_OFF_STARTS + h]);
-                let b_end = min(atomicLoad(&hash_data_cd[HASH_OFF_STARTS + h + 1u]), u_cd.max_hash_entries);
-                for (var bi = b_start; bi < b_end; bi = bi + 1u) {
-                    let t = atomicLoad(&hash_data_cd[HASH_OFF_ENTRIES + bi]);
-                    let mn = tri_aabb_r_cd[t * 2u].xyz;
-                    let mx = tri_aabb_r_cd[t * 2u + 1u].xyz;
-                    let tx0 = i32(floor(mn.x * inv_cell));
-                    let tx1 = min(i32(floor(mx.x * inv_cell)), tx0 + 5);
-                    let ty0 = i32(floor(mn.y * inv_cell));
-                    let ty1 = min(i32(floor(mx.y * inv_cell)), ty0 + 5);
-                    let tz0 = i32(floor(mn.z * inv_cell));
-                    let tz1 = min(i32(floor(mx.z * inv_cell)), tz0 + 5);
-                    if (ix < tx0 || ix > tx1 || iy < ty0 || iy > ty1 || iz < tz0 || iz > tz1) {
-                        continue;
-                    }
-                    if (ix != max(qx0, tx0) || iy != max(qy0, ty0) || iz != max(qz0, tz0)) {
-                        continue;
-                    }
-                    if (qmax.x < mn.x || qmin.x > mx.x
-                        || qmax.y < mn.y || qmin.y > mx.y
-                        || qmax.z < mn.z || qmin.z > mx.z)
-                    {
-                        continue;
-                    }
-
-                    let tg = tri_geom_r_cd[t];
-                    let wga = vert_cmeta_cd[tg.i0 * 4u + 3u];
-                    let wgb = vert_cmeta_cd[tg.i1 * 4u + 3u];
-                    let wgc = vert_cmeta_cd[tg.i2 * 4u + 3u];
-                    if (wga == vg || wgb == vg || wgc == vg) {
-                        continue;
-                    }
-
-                    let a = pos_r_cd[tg.i0].xyz;
-                    let b = pos_r_cd[tg.i1].xyz;
-                    let c = pos_r_cd[tg.i2].xyz;
-                    let cp_res = closest_point_on_triangle(p, a, b, c);
-                    let r = p - cp_res[0];
-                    let bary = cp_res[1];
-                    let dist_sq = dot(r, r);
-                    if (dist_sq >= r_q_sq) {
-                        continue;
-                    }
-
-                    var eff_d = d_contact;
-                    if (vp == tg.piece_idx) {
-                        let thresh = d_contact * 3.0;
-                        let uva = get_vert_rest_uv(tg.i0);
-                        let uvb = get_vert_rest_uv(tg.i1);
-                        let uvc = get_vert_rest_uv(tg.i2);
-                        let uv_min = min(min(uva, uvb), uvc) - vec2<f32>(thresh);
-                        let uv_max = max(max(uva, uvb), uvc) + vec2<f32>(thresh);
-                        if (v_uv.x >= uv_min.x && v_uv.x <= uv_max.x && v_uv.y >= uv_min.y && v_uv.y <= uv_max.y) {
-                            let rd2 = dist_sq_point_tri_2d(v_uv, uva, uvb, uvc);
-                            let min_rd = d_contact * 1.25;
-                            if (rd2 <= min_rd * min_rd) {
-                                continue;
-                            }
-                            if (rd2 < thresh * thresh) {
-                                let t_r = (sqrt(rd2) - min_rd) / (thresh - min_rd);
-                                eff_d = max(d_contact * t_r, 1e-4);
-                            }
-                        }
-                    }
-
-                    let a_in_excl = excl_contains_cd(excl_data_base, excl_s, excl_e, wga);
-                    let b_in_excl = excl_contains_cd(excl_data_base, excl_s, excl_e, wgb);
-                    let c_in_excl = excl_contains_cd(excl_data_base, excl_s, excl_e, wgc);
-                    let is_hinge = a_in_excl || b_in_excl || c_in_excl;
-                    if (is_hinge) {
-                        if ((bary.x <= 1e-4 || a_in_excl)
-                            && (bary.y <= 1e-4 || b_in_excl)
-                            && (bary.z <= 1e-4 || c_in_excl))
-                        {
-                            continue;
-                        }
-                        var hd_sq = 1e30;
-                        if (a_in_excl) { let d = p - a; hd_sq = min(hd_sq, dot(d, d)); }
-                        if (b_in_excl) { let d = p - b; hd_sq = min(hd_sq, dot(d, d)); }
-                        if (c_in_excl) { let d = p - c; hd_sq = min(hd_sq, dot(d, d)); }
-                        let hd = sqrt(hd_sq);
-                        if (hd < eff_d * 2.0) {
-                            eff_d = min(eff_d, max(hd * 0.45, 2e-4));
-                        }
-                    }
-
-                    let n_raw = cross(b - a, c - a);
-                    let n_len_sq = dot(n_raw, n_raw);
-                    if (n_len_sq < 1e-22) {
-                        continue;
-                    }
-                    let n_unit = n_raw * inverseSqrt(n_len_sq);
-                    let plane_sep = dot(r, n_unit);
-                    let tan_sq = max(dist_sq - plane_sep * plane_sep, 0.0);
-
-                    let dist = sqrt(dist_sq);
-                    let bound_dist = select(max(dist, d_contact * 0.25), dist, is_hinge);
-                    let b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * bound_dist, 1e-5));
-                    atomicMin(&hash_data_cd[ogc_off + v], b_bits);
-                    atomicMin(&hash_data_cd[ogc_off + tg.i0], b_bits);
-                    atomicMin(&hash_data_cd[ogc_off + tg.i1], b_bits);
-                    atomicMin(&hash_data_cd[ogc_off + tg.i2], b_bits);
-
-                    var prev_side = 0i;
-                    for (var ps = 0u; ps < n_prev; ps = ps + 1u) {
-                        if ((prev_mem[ps] >> 2u) == t) {
-                            prev_side = select(-1i, 1i, (prev_mem[ps] & 3u) == 2u);
-                            break;
-                        }
-                    }
-                    var side = 0i;
-                    let geo_side = select(-1i, 1i, plane_sep >= 0.0);
-                    let use_ogc_cd = (u_cd.ogc_flags & 1u) != 0u;
-                    if (prev_side != 0i) {
-                        if (tan_sq <= tan_keep_sq) {
-                            if (use_ogc_cd && prev_side != geo_side) {
-                                if (tan_sq <= tan_init_sq) { side = geo_side; }
-                            } else {
-                                side = prev_side;
-                            }
-                        }
-                    } else if (tan_sq <= tan_init_sq) {
-                        side = select(-1i, 1i, plane_sep >= 0.0);
-                    }
-                    if (side == 0i) {
-                        continue;
-                    }
-
-                    var dup = false;
-                    for (var ns = 0u; ns < n_next; ns = ns + 1u) {
-                        if ((next_mem[ns] >> 2u) == t) {
-                            dup = true;
-                            break;
-                        }
-                    }
-                    if (dup) {
-                        continue;
-                    }
-
-                    let packed = (t << 2u) | select(1u, 2u, side > 0i);
-                    if (n_next < VT_SIDE_SLOTS) {
-                        next_mem[n_next] = packed;
-                        next_dist[n_next] = dist;
-                        n_next = n_next + 1u;
-                    } else {
-                        var worst_k = 0u;
-                        for (var k = 1u; k < VT_SIDE_SLOTS; k = k + 1u) {
-                            let wt = next_mem[worst_k] >> 2u;
-                            let kt = next_mem[k] >> 2u;
-                            if (next_dist[k] > next_dist[worst_k]
-                                || (next_dist[k] == next_dist[worst_k] && kt > wt))
-                            {
-                                worst_k = k;
-                            }
-                        }
-                        let wt = next_mem[worst_k] >> 2u;
-                        if (dist < next_dist[worst_k] || (dist == next_dist[worst_k] && t < wt)) {
-                            next_mem[worst_k] = packed;
-                            next_dist[worst_k] = dist;
-                        }
-                    }
-
-                    if (dist <= eff_d * 5.2) {
-                        let slot = atomicAdd(&hash_data_cd[HASH_OFF_CAND_CNT], 1u);
-                        if (slot < u_cd.max_contacts) {
-                            cands_rw_cd[slot] = ContactCandidateGpu(
-                                v, tg.i0, tg.i1, tg.i2,
-                                v, t, 0u, side,
-                                0.0, 0.0, 0.0, eff_d,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    for (var s = 0u; s < VT_SIDE_SLOTS; s = s + 1u) {
-        side_mem_vt_rw[mem_base + s] = select(0u, next_mem[s], s < n_next);
-    }
-}
-
-// ============================================================================
-// PASS 7A-EE: GPU EE Proximity Detection + Persistent Side Memory + OGC Bounds (7 storage buffers)
-// ============================================================================
-@group(0) @binding(0) var<uniform> u_ee: SimUniforms;
-@group(0) @binding(1) var<storage, read> pos_r_ee: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> edge_geom_r_ee: array<EdgeContactGeomGpu>;
-@group(0) @binding(3) var<storage, read> edge_aabb_r_ee: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read_write> hash_data_ee: array<atomic<u32>>;
-@group(0) @binding(5) var<storage, read> vert_cmeta_ee: array<i32>;
-@group(0) @binding(6) var<storage, read_write> side_mem_ee_rw: array<vec2<u32>>;
-@group(0) @binding(7) var<storage, read_write> cands_rw_ee: array<ContactCandidateGpu>;
-
-fn excl_contains_ee(off_base: u32, start: u32, end: u32, needle: i32) -> bool {
-    var lo = start;
-    var hi = end;
-    while (lo < hi) {
-        let mid = (lo + hi) >> 1u;
-        let val = vert_cmeta_ee[off_base + mid];
-        if (val == needle) {
-            return true;
-        } else if (val < needle) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
-        }
-    }
-    return false;
-}
-
-@compute @workgroup_size(64)
-fn contact_detect_ee(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ea = gid.x;
-    if (ea >= u_ee.num_edges) { return; }
-    let eg_a = edge_geom_r_ee[ea];
-    let amn = edge_aabb_r_ee[ea * 2u].xyz;
-    let amx = edge_aabb_r_ee[ea * 2u + 1u].xyz;
-
-    let mem_base = ea * EE_SIDE_SLOTS;
-    var prev_mem: array<vec2<u32>, 32>;
-    var n_prev = 0u;
-    for (var s = 0u; s < EE_SIDE_SLOTS; s = s + 1u) {
-        let entry = side_mem_ee_rw[mem_base + s];
-        if (entry.x != 0u) {
-            prev_mem[n_prev] = entry;
-            n_prev = n_prev + 1u;
-        }
-    }
-
-    var next_mem: array<vec2<u32>, 32>;
-    var next_dist: array<f32, 32>;
     var n_next = 0u;
+    var worst_k = 0u;
+    var worst_d = -1.0;
+    var worst_key = 0u;
+    var node = 0u;
+    while (node < e_total) {
+        let nd = lbvh_nodes_r_cd[tri_node_cnt + node];
+        let hit = qa_hi.x >= (nd.x & 0xFFFFu) && qa_lo.x <= (nd.y >> 16u)
+            && qa_hi.y >= (nd.x >> 16u) && qa_lo.y <= (nd.z & 0xFFFFu)
+            && qa_hi.z >= (nd.y & 0xFFFFu) && qa_lo.z <= (nd.z >> 16u);
+        let is_leaf = (nd.w & 0x80000000u) != 0u;
+        if (!hit) {
+            node = select(nd.w, node + 1u, is_leaf);
+            continue;
+        }
+        node = node + 1u;
+        if (!is_leaf) {
+            continue;
+        }
+        let m = nd.w & 0x7FFFFFFFu;
+        let ebb = edge_geom_base + m * 12u;
+        let eb = prim_geom_r_cd[ebb + 9u];
+        if (eb <= ea) { continue; }
 
-    let inv_cell = 1.0 / u_ee.contact_cell;
-    let qx0 = i32(floor(amn.x * inv_cell));
-    let qx1 = min(i32(floor(amx.x * inv_cell)), qx0 + 5);
-    let qy0 = i32(floor(amn.y * inv_cell));
-    let qy1 = min(i32(floor(amx.y * inv_cell)), qy0 + 5);
-    let qz0 = i32(floor(amn.z * inv_cell));
-    let qz1 = min(i32(floor(amx.z * inv_cell)), qz0 + 5);
+        let b_wg0 = prim_geom_r_cd[ebb + 2u];
+        let b_wg1 = prim_geom_r_cd[ebb + 3u];
+        if (a_wg0 == b_wg0 || a_wg0 == b_wg1 || a_wg1 == b_wg0 || a_wg1 == b_wg1) {
+            continue;
+        }
 
-    let p0 = pos_r_ee[eg_a.v0].xyz;
-    let p1 = pos_r_ee[eg_a.v1].xyz;
-    let d_contact = u_ee.d_contact;
-    let r_q_sq = u_ee.r_query * u_ee.r_query;
-    let off_b = u_ee.num_verts * 6u;
-    let dat_b = u_ee.num_verts * 7u + 1u;
-    let s0 = u32(vert_cmeta_ee[off_b + eg_a.v0]);
-    let e0 = u32(vert_cmeta_ee[off_b + eg_a.v0 + 1u]);
-    let s1 = u32(vert_cmeta_ee[off_b + eg_a.v1]);
-    let e1 = u32(vert_cmeta_ee[off_b + eg_a.v1 + 1u]);
-    let ogc_off = HASH_OFF_ENTRIES + u_ee.max_hash_entries;
+        let b_v0 = prim_geom_r_cd[ebb + 0u];
+        let b_v1 = prim_geom_r_cd[ebb + 1u];
+        let q0 = pos_r_cd[b_v0].xyz;
+        let q1 = pos_r_cd[b_v1].xyz;
 
-    for (var ix = qx0; ix <= qx1; ix = ix + 1) {
-        for (var iy = qy0; iy <= qy1; iy = iy + 1) {
-            for (var iz = qz0; iz <= qz1; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                let b_start = atomicLoad(&hash_data_ee[HASH_OFF_STARTS + h]);
-                let b_end = min(atomicLoad(&hash_data_ee[HASH_OFF_STARTS + h + 1u]), u_ee.max_hash_entries);
-                for (var bi = b_start; bi < b_end; bi = bi + 1u) {
-                    let eb = atomicLoad(&hash_data_ee[HASH_OFF_ENTRIES + bi]);
-                    if (eb <= ea) { continue; }
+        let ss = closest_points_segments(p0, p1, q0, q1);
+        if (ss.s <= 0.01 || ss.s >= 0.99 || ss.r <= 0.01 || ss.r >= 0.99) {
+            continue;
+        }
+        let diff = ss.ca - ss.cb;
+        let dist_sq = dot(diff, diff);
+        if (dist_sq >= r_q_sq) {
+            continue;
+        }
 
-                    let bmn = edge_aabb_r_ee[eb * 2u].xyz;
-                    let bmx = edge_aabb_r_ee[eb * 2u + 1u].xyz;
-                    let bx0 = i32(floor(bmn.x * inv_cell));
-                    let bx1 = min(i32(floor(bmx.x * inv_cell)), bx0 + 5);
-                    let by0 = i32(floor(bmn.y * inv_cell));
-                    let by1 = min(i32(floor(bmx.y * inv_cell)), by0 + 5);
-                    let bz0 = i32(floor(bmn.z * inv_cell));
-                    let bz1 = min(i32(floor(bmx.z * inv_cell)), bz0 + 5);
-                    if (ix < bx0 || ix > bx1 || iy < by0 || iy > by1 || iz < bz0 || iz > bz1) {
-                        continue;
-                    }
-                    if (ix != max(qx0, bx0) || iy != max(qy0, by0) || iz != max(qz0, bz0)) {
-                        continue;
-                    }
-                    if (amx.x < bmn.x || amn.x > bmx.x
-                        || amx.y < bmn.y || amn.y > bmx.y
-                        || amx.z < bmn.z || amn.z > bmx.z)
-                    {
-                        continue;
-                    }
-
-                    let eg_b = edge_geom_r_ee[eb];
-                    if (eg_a.wg0 == eg_b.wg0 || eg_a.wg0 == eg_b.wg1
-                        || eg_a.wg1 == eg_b.wg0 || eg_a.wg1 == eg_b.wg1)
-                    {
-                        continue;
-                    }
-
-                    let q0 = pos_r_ee[eg_b.v0].xyz;
-                    let q1 = pos_r_ee[eg_b.v1].xyz;
-                    let ss = closest_points_segments(p0, p1, q0, q1);
-                    if (ss.s <= 0.01 || ss.s >= 0.99 || ss.r <= 0.01 || ss.r >= 0.99) {
-                        continue;
-                    }
-                    let diff = ss.ca - ss.cb;
-                    let dist_sq = dot(diff, diff);
-                    if (dist_sq >= r_q_sq) {
-                        continue;
-                    }
-
-                    var eff_d = d_contact;
-                    if (eg_a.piece_idx == eg_b.piece_idx) {
-                        let thresh = d_contact * 3.0;
-                        let a_umin = min(eg_a.u0, eg_a.u1) - thresh;
-                        let a_umax = max(eg_a.u0, eg_a.u1) + thresh;
-                        let a_vmin = min(eg_a.rv0, eg_a.rv1) - thresh;
-                        let a_vmax = max(eg_a.rv0, eg_a.rv1) + thresh;
-                        let b_umin = min(eg_b.u0, eg_b.u1);
-                        let b_umax = max(eg_b.u0, eg_b.u1);
-                        let b_vmin = min(eg_b.rv0, eg_b.rv1);
-                        let b_vmax = max(eg_b.rv0, eg_b.rv1);
-                        if (a_umax >= b_umin && a_umin <= b_umax && a_vmax >= b_vmin && a_vmin <= b_vmax) {
-                            let rd2 = dist_sq_seg_seg_2d(
-                                vec2<f32>(eg_a.u0, eg_a.rv0),
-                                vec2<f32>(eg_a.u1, eg_a.rv1),
-                                vec2<f32>(eg_b.u0, eg_b.rv0),
-                                vec2<f32>(eg_b.u1, eg_b.rv1),
-                            );
-                            let min_rd = d_contact * 1.25;
-                            if (rd2 <= min_rd * min_rd) {
-                                continue;
-                            }
-                            if (rd2 < thresh * thresh) {
-                                let t_r = (sqrt(rd2) - min_rd) / (thresh - min_rd);
-                                eff_d = max(d_contact * t_r, 1e-4);
-                            }
-                        }
-                    }
-
-                    let wgb0 = i32(eg_b.wg0);
-                    let wgb1 = i32(eg_b.wg1);
-                    let a0_b0 = excl_contains_ee(dat_b, s0, e0, wgb0);
-                    let a0_b1 = excl_contains_ee(dat_b, s0, e0, wgb1);
-                    let a1_b0 = excl_contains_ee(dat_b, s1, e1, wgb0);
-                    let a1_b1 = excl_contains_ee(dat_b, s1, e1, wgb1);
-                    let a0_excl = a0_b0 || a0_b1;
-                    let a1_excl = a1_b0 || a1_b1;
-                    let b0_excl = a0_b0 || a1_b0;
-                    let b1_excl = a0_b1 || a1_b1;
-                    let is_hinge = a0_excl || a1_excl;
-                    if (is_hinge) {
-                        var hd_sq = 1e30;
-                        if (a0_excl) { let d = ss.ca - p0; hd_sq = min(hd_sq, dot(d, d)); }
-                        if (a1_excl) { let d = ss.ca - p1; hd_sq = min(hd_sq, dot(d, d)); }
-                        if (b0_excl) { let d = ss.cb - q0; hd_sq = min(hd_sq, dot(d, d)); }
-                        if (b1_excl) { let d = ss.cb - q1; hd_sq = min(hd_sq, dot(d, d)); }
-                        let hd = sqrt(hd_sq);
-                        if (hd < eff_d * 2.0) {
-                            eff_d = min(eff_d, max(hd * 0.45, 2e-4));
-                        }
-                    }
-
-                    var has_prev = false;
-                    var prev_sn = vec3<f32>(0.0);
-                    let target_key = eb + 1u;
-                    for (var ps = 0u; ps < n_prev; ps = ps + 1u) {
-                        if (prev_mem[ps].x == target_key) {
-                            has_prev = true;
-                            prev_sn = unpack_oct_normal_f32(bitcast<f32>(prev_mem[ps].y));
-                            break;
-                        }
-                    }
-
-                    let cand_reach = eff_d * 5.2;
-                    var dist = 0.0;
-                    var sn = vec3<f32>(0.0);
-                    var has_sn = false;
-                    if (!has_prev && dist_sq > cand_reach * cand_reach) {
-                        dist = sqrt(dist_sq);
-                    } else {
-                        let ee_res = ee_signed_distance_gpu(p0, p1, q0, q1, prev_sn);
-                        if (!ee_res.valid) {
-                            continue;
-                        }
-                        dist = ee_res.dist;
-                        sn = ee_res.sn;
-                        has_sn = true;
-                    }
-
-                    let bound_dist = select(max(dist, d_contact * 0.25), dist, is_hinge);
-                    let b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * bound_dist, 1e-5));
-                    atomicMin(&hash_data_ee[ogc_off + eg_a.v0], b_bits);
-                    atomicMin(&hash_data_ee[ogc_off + eg_a.v1], b_bits);
-                    atomicMin(&hash_data_ee[ogc_off + eg_b.v0], b_bits);
-                    atomicMin(&hash_data_ee[ogc_off + eg_b.v1], b_bits);
-
-                    if (!has_sn) {
-                        continue;
-                    }
-
-                    var dup = false;
-                    for (var ns = 0u; ns < n_next; ns = ns + 1u) {
-                        if (next_mem[ns].x == target_key) {
-                            dup = true;
-                            break;
-                        }
-                    }
-                    if (dup) {
-                        continue;
-                    }
-
-                    let packed = vec2<u32>(target_key, bitcast<u32>(pack_oct_normal_f32(sn)));
-                    if (n_next < EE_SIDE_SLOTS) {
-                        next_mem[n_next] = packed;
-                        next_dist[n_next] = dist;
-                        n_next = n_next + 1u;
-                    } else {
-                        var worst_k = 0u;
-                        for (var k = 1u; k < EE_SIDE_SLOTS; k = k + 1u) {
-                            let wk = next_mem[worst_k].x;
-                            let kk = next_mem[k].x;
-                            if (next_dist[k] > next_dist[worst_k]
-                                || (next_dist[k] == next_dist[worst_k] && kk > wk))
-                            {
-                                worst_k = k;
-                            }
-                        }
-                        if (dist < next_dist[worst_k]
-                            || (dist == next_dist[worst_k] && target_key < next_mem[worst_k].x))
-                        {
-                            next_mem[worst_k] = packed;
-                            next_dist[worst_k] = dist;
-                        }
-                    }
-
-                    if (dist <= cand_reach) {
-                        let slot = atomicAdd(&hash_data_ee[HASH_OFF_CAND_CNT], 1u);
-                        if (slot < u_ee.max_contacts) {
-                            cands_rw_ee[slot] = ContactCandidateGpu(
-                                eg_a.v0, eg_a.v1, eg_b.v0, eg_b.v1,
-                                0x80000000u | ea, eb, 1u, 0i,
-                                sn.x, sn.y, sn.z, eff_d,
-                            );
-                        }
-                    }
+        var eff_d = d_contact;
+        let b_piece = bitcast<i32>(prim_geom_r_cd[ebb + 8u]);
+        if (a_piece == b_piece) {
+            let a_u0 = bitcast<f32>(prim_geom_r_cd[eba + 4u]);
+            let a_rv0 = bitcast<f32>(prim_geom_r_cd[eba + 5u]);
+            let a_u1 = bitcast<f32>(prim_geom_r_cd[eba + 6u]);
+            let a_rv1 = bitcast<f32>(prim_geom_r_cd[eba + 7u]);
+            let b_u0 = bitcast<f32>(prim_geom_r_cd[ebb + 4u]);
+            let b_rv0 = bitcast<f32>(prim_geom_r_cd[ebb + 5u]);
+            let b_u1 = bitcast<f32>(prim_geom_r_cd[ebb + 6u]);
+            let b_rv1 = bitcast<f32>(prim_geom_r_cd[ebb + 7u]);
+            let thresh = d_contact * 3.0;
+            let a_umin = min(a_u0, a_u1) - thresh;
+            let a_umax = max(a_u0, a_u1) + thresh;
+            let a_vmin = min(a_rv0, a_rv1) - thresh;
+            let a_vmax = max(a_rv0, a_rv1) + thresh;
+            let b_umin = min(b_u0, b_u1);
+            let b_umax = max(b_u0, b_u1);
+            let b_vmin = min(b_rv0, b_rv1);
+            let b_vmax = max(b_rv0, b_rv1);
+            if (a_umax >= b_umin && a_umin <= b_umax && a_vmax >= b_vmin && a_vmin <= b_vmax) {
+                let rd2 = dist_sq_seg_seg_2d(
+                    vec2<f32>(a_u0, a_rv0),
+                    vec2<f32>(a_u1, a_rv1),
+                    vec2<f32>(b_u0, b_rv0),
+                    vec2<f32>(b_u1, b_rv1),
+                );
+                let min_rd = d_contact * 1.25;
+                if (rd2 <= min_rd * min_rd) {
+                    continue;
+                }
+                if (rd2 < thresh * thresh) {
+                    let t_r = (sqrt(rd2) - min_rd) / (thresh - min_rd);
+                    eff_d = max(d_contact * t_r, 1e-4);
                 }
             }
         }
-    }
 
-    for (var s = 0u; s < EE_SIDE_SLOTS; s = s + 1u) {
-        side_mem_ee_rw[mem_base + s] = select(vec2<u32>(0u), next_mem[s], s < n_next);
-    }
-}
-
-// ============================================================================
-// PASS 7B: Substep Constraint Refresh & Per-Vertex Sorted CSR Build (6 storage buffers)
-// ============================================================================
-@group(0) @binding(0) var<uniform> u_rf: SimUniforms;
-@group(0) @binding(1) var<storage, read> pos_r_rf: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> cands_r_rf: array<ContactCandidateGpu>;
-@group(0) @binding(3) var<storage, read_write> contacts_rw_rf: array<ContactConstraintGpu>;
-@group(0) @binding(4) var<storage, read_write> csr_rw_rf: array<atomic<u32>>;
-@group(0) @binding(5) var<storage, read_write> hash_data_rf: array<atomic<u32>>;
-@group(0) @binding(6) var<storage, read_write> indirect_args_rf: array<u32>;
-
-@compute @workgroup_size(1)
-fn clear_substep_contacts() {
-    atomicStore(&hash_data_rf[HASH_OFF_CONTACT_CNT], 0u);
-    let n_cand = min(atomicLoad(&hash_data_rf[HASH_OFF_CAND_CNT]), u_rf.max_contacts);
-    let cand_wg = (n_cand + 63u) / 64u;
-    indirect_args_rf[16] = cand_wg;
-    indirect_args_rf[17] = 1u;
-    indirect_args_rf[18] = 1u;
-    indirect_args_rf[19] = 0u;
-}
-
-@compute @workgroup_size(64)
-fn refresh_contacts_substep(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let n_cand = min(atomicLoad(&hash_data_rf[HASH_OFF_CAND_CNT]), u_rf.max_contacts);
-    if (ci >= n_cand) { return; }
-    let cand = cands_r_rf[ci];
-    let r_keep = u_rf.r_query * 1.5;
-
-    var w0 = 0.0;
-    var w1 = 0.0;
-    var w2 = 0.0;
-    var w3 = 0.0;
-    var sn = vec3<f32>(0.0);
-
-    if (cand.kind == 0u) {
-        let p = pos_r_rf[cand.v0].xyz;
-        let a = pos_r_rf[cand.v1].xyz;
-        let b = pos_r_rf[cand.v2].xyz;
-        let c = pos_r_rf[cand.v3].xyz;
-        let res = vt_signed_distance_gpu(p, a, b, c, f32(cand.side_i32), cand.d_target);
-        if (!res.valid || res.dist > r_keep) { return; }
-        w0 = 1.0;
-        w1 = -res.bary.x;
-        w2 = -res.bary.y;
-        w3 = -res.bary.z;
-        sn = res.sn;
-    } else {
-        let p0 = pos_r_rf[cand.v0].xyz;
-        let p1 = pos_r_rf[cand.v1].xyz;
-        let q0 = pos_r_rf[cand.v2].xyz;
-        let q1 = pos_r_rf[cand.v3].xyz;
-        let psn = vec3<f32>(cand.snx, cand.sny, cand.snz);
-        let res = ee_signed_distance_gpu(p0, p1, q0, q1, psn);
-        if (!res.valid || res.dist > r_keep) { return; }
-        w0 = 1.0 - res.s;
-        w1 = res.s;
-        w2 = -(1.0 - res.r);
-        w3 = -res.r;
-        sn = res.sn;
-    }
-
-    let slot = atomicAdd(&hash_data_rf[HASH_OFF_CONTACT_CNT], 1u);
-    if (slot < u_rf.max_contacts) {
-        contacts_rw_rf[slot] = ContactConstraintGpu(
-            cand.v0, cand.v1, cand.v2, cand.v3,
-            w0, w1, w2, w3,
-            sn.x, sn.y, sn.z, cand.d_target,
-            0.0, 0.0, 0.0, 0.0,
-            cand.key_hi, cand.key_lo, 0u, 0u,
-        );
-        if (abs(w0) > 1e-8) { atomicAdd(&csr_rw_rf[cand.v0], 1u); }
-        if (abs(w1) > 1e-8) { atomicAdd(&csr_rw_rf[cand.v1], 1u); }
-        if (abs(w2) > 1e-8) { atomicAdd(&csr_rw_rf[cand.v2], 1u); }
-        if (abs(w3) > 1e-8) { atomicAdd(&csr_rw_rf[cand.v3], 1u); }
-    }
-}
-
-@compute @workgroup_size(1)
-fn prepare_substep_contact_indirect() {
-    let cnt = min(atomicLoad(&hash_data_rf[HASH_OFF_CONTACT_CNT]), u_rf.max_contacts);
-    let n_pad = max(((u_rf.num_verts + 255u) / 256u) * 256u, 256u);
-    atomicStore(&csr_rw_rf[3u * n_pad + 257u], cnt);
-    let has_c = cnt > 0u;
-    let c_wg = (cnt + 63u) / 64u;
-    let v_wg = select(0u, (u_rf.num_verts + 63u) / 64u, has_c);
-    let scan_wg = select(0u, (u_rf.num_verts + 255u) / 256u, has_c);
-    let one_wg = select(0u, 1u, has_c);
-
-    indirect_args_rf[0] = c_wg; indirect_args_rf[1] = 1u; indirect_args_rf[2] = 1u; indirect_args_rf[3] = 0u;
-    indirect_args_rf[4] = v_wg; indirect_args_rf[5] = 1u; indirect_args_rf[6] = 1u; indirect_args_rf[7] = 0u;
-    indirect_args_rf[8] = scan_wg; indirect_args_rf[9] = 1u; indirect_args_rf[10] = 1u; indirect_args_rf[11] = 0u;
-    indirect_args_rf[12] = one_wg; indirect_args_rf[13] = 1u; indirect_args_rf[14] = 1u; indirect_args_rf[15] = 0u;
-}
-
-@compute @workgroup_size(256)
-fn csr_scan_blocks(
-    @builtin(workgroup_id) wgid: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let n_pad = max(((u_rf.num_verts + 255u) / 256u) * 256u, 256u);
-    let starts_off = n_pad;
-    let blocks_off = 3u * n_pad + 1u;
-    let tid = lid.x;
-    let idx = wgid.x * 256u + tid;
-    var val = 0u;
-    if (idx < n_pad) {
-        val = atomicLoad(&csr_rw_rf[idx]);
-    }
-    wg_scan[tid] = val;
-    workgroupBarrier();
-
-    var offset = 1u;
-    for (var s = 0u; s < 8u; s = s + 1u) {
-        var add_v = 0u;
-        if (tid >= offset) {
-            add_v = wg_scan[tid - offset];
-        }
-        workgroupBarrier();
-        wg_scan[tid] = wg_scan[tid] + add_v;
-        workgroupBarrier();
-        offset = offset << 1u;
-    }
-
-    if (idx < n_pad) {
-        atomicStore(&csr_rw_rf[starts_off + idx], wg_scan[tid] - val);
-    }
-    if (tid == 255u && wgid.x < 256u) {
-        atomicStore(&csr_rw_rf[blocks_off + wgid.x], wg_scan[255]);
-    }
-}
-
-@compute @workgroup_size(256)
-fn csr_scan_block_sums(@builtin(local_invocation_id) lid: vec3<u32>) {
-    let n_pad = max(((u_rf.num_verts + 255u) / 256u) * 256u, 256u);
-    let starts_off = n_pad;
-    let blocks_off = 3u * n_pad + 1u;
-    let n_blocks = min(n_pad / 256u, 256u);
-    let tid = lid.x;
-    var val = 0u;
-    if (tid < n_blocks) {
-        val = atomicLoad(&csr_rw_rf[blocks_off + tid]);
-    }
-    wg_scan[tid] = val;
-    workgroupBarrier();
-
-    var offset = 1u;
-    for (var s = 0u; s < 8u; s = s + 1u) {
-        var add_v = 0u;
-        if (tid >= offset) {
-            add_v = wg_scan[tid - offset];
-        }
-        workgroupBarrier();
-        wg_scan[tid] = wg_scan[tid] + add_v;
-        workgroupBarrier();
-        offset = offset << 1u;
-    }
-
-    if (tid < n_blocks) {
-        atomicStore(&csr_rw_rf[blocks_off + tid], wg_scan[tid] - val);
-    }
-    if (tid == 255u) {
-        atomicStore(&csr_rw_rf[starts_off + n_pad], wg_scan[255]);
-    }
-}
-
-@compute @workgroup_size(256)
-fn csr_add_block_offsets(
-    @builtin(workgroup_id) wgid: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let n_pad = max(((u_rf.num_verts + 255u) / 256u) * 256u, 256u);
-    let starts_off = n_pad;
-    let cursor_off = 2u * n_pad + 1u;
-    let blocks_off = 3u * n_pad + 1u;
-    let idx = wgid.x * 256u + lid.x;
-    if (idx >= n_pad || wgid.x >= 256u) { return; }
-    let base = atomicLoad(&csr_rw_rf[blocks_off + wgid.x]);
-    let s = atomicLoad(&csr_rw_rf[starts_off + idx]) + base;
-    atomicStore(&csr_rw_rf[starts_off + idx], s);
-    atomicStore(&csr_rw_rf[cursor_off + idx], s);
-}
-
-@compute @workgroup_size(64)
-fn csr_scatter_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let cnt = min(atomicLoad(&hash_data_rf[HASH_OFF_CONTACT_CNT]), u_rf.max_contacts);
-    if (ci >= cnt) { return; }
-    let n_pad = max(((u_rf.num_verts + 255u) / 256u) * 256u, 256u);
-    let cursor_off = 2u * n_pad + 1u;
-    let entries_off = 3u * n_pad + 258u;
-    let max_ent = u_rf.max_contacts * 4u;
-    let c = contacts_rw_rf[ci];
-    if (abs(c.w0) > 1e-8) {
-        let d0 = atomicAdd(&csr_rw_rf[cursor_off + c.v0], 1u);
-        if (d0 < max_ent) { atomicStore(&csr_rw_rf[entries_off + d0], (ci << 2u) | 0u); }
-    }
-    if (abs(c.w1) > 1e-8) {
-        let d1 = atomicAdd(&csr_rw_rf[cursor_off + c.v1], 1u);
-        if (d1 < max_ent) { atomicStore(&csr_rw_rf[entries_off + d1], (ci << 2u) | 1u); }
-    }
-    if (abs(c.w2) > 1e-8) {
-        let d2 = atomicAdd(&csr_rw_rf[cursor_off + c.v2], 1u);
-        if (d2 < max_ent) { atomicStore(&csr_rw_rf[entries_off + d2], (ci << 2u) | 2u); }
-    }
-    if (abs(c.w3) > 1e-8) {
-        let d3 = atomicAdd(&csr_rw_rf[cursor_off + c.v3], 1u);
-        if (d3 < max_ent) { atomicStore(&csr_rw_rf[entries_off + d3], (ci << 2u) | 3u); }
-    }
-}
-
-@compute @workgroup_size(64)
-fn csr_sort_vert_lists(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v = gid.x;
-    if (v >= u_rf.num_verts) { return; }
-    let n_pad = max(((u_rf.num_verts + 255u) / 256u) * 256u, 256u);
-    let starts_off = n_pad;
-    let entries_off = 3u * n_pad + 258u;
-    atomicStore(&csr_rw_rf[v], 0u);
-    let s = atomicLoad(&csr_rw_rf[starts_off + v]);
-    let e = min(atomicLoad(&csr_rw_rf[starts_off + v + 1u]), u_rf.max_contacts * 4u);
-    if (e <= s + 1u) { return; }
-    let len = e - s;
-    for (var i = 1u; i < len; i = i + 1u) {
-        let cur = atomicLoad(&csr_rw_rf[entries_off + s + i]);
-        let cur_ci = cur >> 2u;
-        let cur_k = cur & 3u;
-        let cur_hi = contacts_rw_rf[cur_ci].key_hi;
-        let cur_lo = contacts_rw_rf[cur_ci].key_lo;
-        var j = i;
-        while (j > 0u) {
-            let prev = atomicLoad(&csr_rw_rf[entries_off + s + j - 1u]);
-            let p_ci = prev >> 2u;
-            let p_k = prev & 3u;
-            let p_hi = contacts_rw_rf[p_ci].key_hi;
-            let p_lo = contacts_rw_rf[p_ci].key_lo;
-            let gt = (p_hi > cur_hi)
-                || (p_hi == cur_hi && p_lo > cur_lo)
-                || (p_hi == cur_hi && p_lo == cur_lo && p_k > cur_k);
-            if (!gt) {
-                break;
+        let excl_off_base = n_v * 6u;
+        let excl_data_base = n_v * 7u + 1u;
+        let s0 = u32(vert_cmeta_cd[excl_off_base + a_v0]);
+        let e0 = u32(vert_cmeta_cd[excl_off_base + a_v0 + 1u]);
+        let s1 = u32(vert_cmeta_cd[excl_off_base + a_v1]);
+        let e1 = u32(vert_cmeta_cd[excl_off_base + a_v1 + 1u]);
+        let wgb0 = i32(b_wg0);
+        let wgb1 = i32(b_wg1);
+        let a0_b0 = excl_contains_cd(excl_data_base, s0, e0, wgb0);
+        let a0_b1 = excl_contains_cd(excl_data_base, s0, e0, wgb1);
+        let a1_b0 = excl_contains_cd(excl_data_base, s1, e1, wgb0);
+        let a1_b1 = excl_contains_cd(excl_data_base, s1, e1, wgb1);
+        let a0_excl = a0_b0 || a0_b1;
+        let a1_excl = a1_b0 || a1_b1;
+        let b0_excl = a0_b0 || a1_b0;
+        let b1_excl = a0_b1 || a1_b1;
+        let is_hinge = a0_excl || a1_excl;
+        if (is_hinge) {
+            var hd_sq = 1e30;
+            if (a0_excl) { let d = ss.ca - p0; hd_sq = min(hd_sq, dot(d, d)); }
+            if (a1_excl) { let d = ss.ca - p1; hd_sq = min(hd_sq, dot(d, d)); }
+            if (b0_excl) { let d = ss.cb - q0; hd_sq = min(hd_sq, dot(d, d)); }
+            if (b1_excl) { let d = ss.cb - q1; hd_sq = min(hd_sq, dot(d, d)); }
+            let hd = sqrt(hd_sq);
+            if (hd < eff_d * 2.0) {
+                eff_d = min(eff_d, max(hd * 0.45, 2e-4));
             }
-            atomicStore(&csr_rw_rf[entries_off + s + j], prev);
-            j = j - 1u;
         }
-        atomicStore(&csr_rw_rf[entries_off + s + j], cur);
+
+        var has_prev = false;
+        var prev_sn = vec3<f32>(0.0);
+        let target_key = eb + 1u;
+        if (prev_cnt > 0u) {
+            for (var ps = 0u; ps < prev_cnt; ps = ps + 1u) {
+                if (wg_cd_prev[ps * 32u + lane] == target_key) {
+                    has_prev = true;
+                    prev_sn = unpack_oct_normal_f32(bitcast<f32>(side_mem_all_rw[ee_tile + ps * 64u + 32u]));
+                    break;
+                }
+            }
+        }
+
+        let cand_reach = eff_d * 5.2;
+        var dist = 0.0;
+        var sn = vec3<f32>(0.0);
+        var has_sn = false;
+        if (!has_prev && dist_sq > cand_reach * cand_reach) {
+            dist = sqrt(dist_sq);
+        } else {
+            let ee_res = ee_signed_distance_gpu(p0, p1, q0, q1, prev_sn);
+            if (!ee_res.valid) {
+                continue;
+            }
+            dist = ee_res.dist;
+            sn = ee_res.sn;
+            has_sn = true;
+        }
+
+        if (use_ogc_cd) {
+            let bound_dist = select(max(dist, d_contact * 0.25), dist, is_hinge);
+            let b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * bound_dist, 1e-5));
+            a_min_b = min(a_min_b, b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + b_v0], b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + b_v1], b_bits);
+        }
+
+        if (!has_sn) {
+            continue;
+        }
+
+        let oct_bits = bitcast<u32>(pack_oct_normal_f32(sn));
+        if (n_next < EE_SIDE_SLOTS) {
+            side_mem_all_rw[ee_scr_base + n_next * 3u] = target_key;
+            side_mem_all_rw[ee_scr_base + n_next * 3u + 1u] = oct_bits;
+            side_mem_all_rw[ee_scr_base + n_next * 3u + 2u] = bitcast<u32>(dist);
+            if (dist > worst_d || (dist == worst_d && target_key > worst_key)) {
+                worst_k = n_next;
+                worst_d = dist;
+                worst_key = target_key;
+            }
+            n_next = n_next + 1u;
+        } else if (dist < worst_d || (dist == worst_d && target_key < worst_key)) {
+            side_mem_all_rw[ee_scr_base + worst_k * 3u] = target_key;
+            side_mem_all_rw[ee_scr_base + worst_k * 3u + 1u] = oct_bits;
+            side_mem_all_rw[ee_scr_base + worst_k * 3u + 2u] = bitcast<u32>(dist);
+            worst_k = 0u;
+            worst_d = bitcast<f32>(side_mem_all_rw[ee_scr_base + 2u]);
+            worst_key = side_mem_all_rw[ee_scr_base];
+            for (var k = 1u; k < EE_SIDE_SLOTS; k = k + 1u) {
+                let kd = bitcast<f32>(side_mem_all_rw[ee_scr_base + k * 3u + 2u]);
+                let kk = side_mem_all_rw[ee_scr_base + k * 3u];
+                if (kd > worst_d || (kd == worst_d && kk > worst_key)) {
+                    worst_k = k;
+                    worst_d = kd;
+                    worst_key = kk;
+                }
+            }
+        }
+
+        if (dist <= cand_reach) {
+            let slot = atomicAdd(&ogc_state_cd[OGC_OFF_CAND_CNT], 1u);
+            if (slot < u_cd.max_contacts) {
+                cands_rw_cd[slot] = ContactCandidateGpu(
+                    a_v0, a_v1, b_v0, b_v1,
+                    0x80000000u | ea, eb, 1u, 0i,
+                    sn.x, sn.y, sn.z, eff_d,
+                );
+            }
+        }
+    }
+
+    if (use_ogc_cd && a_min_b < init_b_bits) {
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + a_v0], a_min_b);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + a_v1], a_min_b);
+    }
+
+    if (n_next > 0u || has_prev_any) {
+        for (var s = 0u; s < n_next; s = s + 1u) {
+            side_mem_all_rw[ee_tile + s * 64u] = side_mem_all_rw[ee_scr_base + s * 3u];
+            side_mem_all_rw[ee_tile + s * 64u + 32u] = side_mem_all_rw[ee_scr_base + s * 3u + 1u];
+        }
+        if (n_next < EE_SIDE_SLOTS) {
+            side_mem_all_rw[ee_tile + n_next * 64u] = 0u;
+        }
     }
 }
 
 // ============================================================================
-// PASS 7C: Bit-Deterministic In-Loop XPBD Signorini Projection, Friction & Force Gather
-// (7 storage buffers)
+// PASS 7B: Multi-WG Detection-Only CSR Build + Non-Atomic Shell Sort + In-Place Refresh
+//   CSR buffer layout (n_pad = align256(num_verts)):
+//     [0 .. n_pad):                 counts[v] (zeroed in lbvh_refit_bottom!)
+//     [n_pad .. 2*n_pad + 1):       starts[0..=n_pad]
+//     [2*n_pad + 1 .. 3*n_pad + 1): cursor[v]
+//     [3*n_pad + 1]:                n_cand = min(OGC_OFF_CAND_CNT, max_contacts)
+//     [3*n_pad + 2]:                n_active_verts
+//     [3*n_pad + 3 .. 4*n_pad + 3): active_verts[0..n_active_verts)
+//     [4*n_pad + 3 .. ):            entries[0..4*n_cand) packed as (ci << 2) | k
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_cb: SimUniforms;
+@group(0) @binding(1) var<storage, read> cands_r_cb: array<ContactCandidateGpu>;
+@group(0) @binding(2) var<storage, read_write> csr_rw_cb: array<atomic<u32>>;
+@group(0) @binding(3) var<storage, read> ogc_state_r_cb: array<u32>;
+
+@compute @workgroup_size(64)
+fn csr_count_cands(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    if ((d_arg.flags & 1u) != 0u && ogc_state_r_cb[OGC_OFF_REDET_ACTIVE] == 0u) { return; }
+    let n_v = u_cb.num_verts;
+    let n_pad = max(((n_v + 255u) / 256u) * 256u, 256u);
+    let n_cand = min(ogc_state_r_cb[OGC_OFF_CAND_CNT], u_cb.max_contacts);
+    if (gid.x == 0u) {
+        atomicStore(&csr_rw_cb[3u * n_pad + 1u], n_cand);
+        atomicStore(&csr_rw_cb[3u * n_pad + 2u], 0u);
+    }
+    if (n_cand == 0u) { return; }
+    let stride = num_wgs.x * 64u;
+    for (var ci = gid.x; ci < n_cand; ci = ci + stride) {
+        let cand = cands_r_cb[ci];
+        atomicAdd(&csr_rw_cb[cand.v0], 1u);
+        atomicAdd(&csr_rw_cb[cand.v1], 1u);
+        atomicAdd(&csr_rw_cb[cand.v2], 1u);
+        atomicAdd(&csr_rw_cb[cand.v3], 1u);
+    }
+}
+
+var<workgroup> wg_csr_scan: array<u32, 256>;
+var<workgroup> wg_csr_act: array<u32, 256>;
+var<workgroup> wg_csr_ncand: u32;
+
+@compute @workgroup_size(256)
+fn csr_scan_1wg(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let n_v = u_cb.num_verts;
+    let n_pad = max(((n_v + 255u) / 256u) * 256u, 256u);
+    let starts_off = n_pad;
+    let cursor_off = 2u * n_pad + 1u;
+    let off_n_cand = 3u * n_pad + 1u;
+    let off_n_active = 3u * n_pad + 2u;
+    let active_off = 3u * n_pad + 3u;
+
+    if (tid == 0u) {
+        let skip = (d_arg.flags & 1u) != 0u && ogc_state_r_cb[OGC_OFF_REDET_ACTIVE] == 0u;
+        wg_csr_ncand = select(atomicLoad(&csr_rw_cb[off_n_cand]), 0u, skip);
+    }
+    let n_cand = workgroupUniformLoad(&wg_csr_ncand);
+    if (n_cand == 0u) { return; }
+
+    var deg_carry = 0u;
+    var act_carry = 0u;
+    for (var blk = 0u; blk < n_pad; blk = blk + 256u) {
+        let v = blk + tid;
+        let val = select(0u, atomicLoad(&csr_rw_cb[v]), v < n_v);
+        let is_act = select(0u, 1u, val > 0u);
+        wg_csr_scan[tid] = val;
+        wg_csr_act[tid] = is_act;
+        workgroupBarrier();
+
+        var offset = 1u;
+        for (var s = 0u; s < 8u; s = s + 1u) {
+            var add_d = 0u;
+            var add_a = 0u;
+            if (tid >= offset) {
+                add_d = wg_csr_scan[tid - offset];
+                add_a = wg_csr_act[tid - offset];
+            }
+            workgroupBarrier();
+            wg_csr_scan[tid] = wg_csr_scan[tid] + add_d;
+            wg_csr_act[tid] = wg_csr_act[tid] + add_a;
+            workgroupBarrier();
+            offset = offset << 1u;
+        }
+
+        let excl_deg = deg_carry + (wg_csr_scan[tid] - val);
+        let excl_act = act_carry + (wg_csr_act[tid] - is_act);
+        atomicStore(&csr_rw_cb[starts_off + v], excl_deg);
+        atomicStore(&csr_rw_cb[cursor_off + v], excl_deg);
+        if (is_act != 0u) {
+            atomicStore(&csr_rw_cb[active_off + excl_act], v);
+        }
+        deg_carry = deg_carry + wg_csr_scan[255];
+        act_carry = act_carry + wg_csr_act[255];
+        workgroupBarrier();
+    }
+    if (tid == 0u) {
+        atomicStore(&csr_rw_cb[starts_off + n_pad], deg_carry);
+        atomicStore(&csr_rw_cb[off_n_active], act_carry);
+    }
+}
+
+@compute @workgroup_size(64)
+fn csr_scatter_cands(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    if ((d_arg.flags & 1u) != 0u && ogc_state_r_cb[OGC_OFF_REDET_ACTIVE] == 0u) { return; }
+    let n_v = u_cb.num_verts;
+    let n_pad = max(((n_v + 255u) / 256u) * 256u, 256u);
+    let n_cand = atomicLoad(&csr_rw_cb[3u * n_pad + 1u]);
+    if (n_cand == 0u) { return; }
+    let cursor_off = 2u * n_pad + 1u;
+    let entries_off = 4u * n_pad + 3u;
+    let max_ent = u_cb.max_contacts * 4u;
+    let stride = num_wgs.x * 64u;
+    for (var ci = gid.x; ci < n_cand; ci = ci + stride) {
+        let cand = cands_r_cb[ci];
+        let d0 = atomicAdd(&csr_rw_cb[cursor_off + cand.v0], 1u);
+        if (d0 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d0], (ci << 2u) | 0u); }
+        let d1 = atomicAdd(&csr_rw_cb[cursor_off + cand.v1], 1u);
+        if (d1 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d1], (ci << 2u) | 1u); }
+        let d2 = atomicAdd(&csr_rw_cb[cursor_off + cand.v2], 1u);
+        if (d2 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d2], (ci << 2u) | 2u); }
+        let d3 = atomicAdd(&csr_rw_cb[cursor_off + cand.v3], 1u);
+        if (d3 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d3], (ci << 2u) | 3u); }
+    }
+}
+
+@compute @workgroup_size(256)
+fn build_csr_from_cands_wg(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let n_v = u_cb.num_verts;
+    let n_pad = max(((n_v + 255u) / 256u) * 256u, 256u);
+    let starts_off = n_pad;
+    let cursor_off = 2u * n_pad + 1u;
+    let off_n_cand = 3u * n_pad + 1u;
+    let off_n_active = 3u * n_pad + 2u;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+
+    if (tid == 0u) {
+        let skip = (d_arg.flags & 1u) != 0u && ogc_state_r_cb[OGC_OFF_REDET_ACTIVE] == 0u;
+        if (skip) {
+            wg_csr_ncand = 0u;
+        } else {
+            let nc = min(ogc_state_r_cb[OGC_OFF_CAND_CNT], u_cb.max_contacts);
+            wg_csr_ncand = nc;
+            atomicStore(&csr_rw_cb[off_n_cand], nc);
+            atomicStore(&csr_rw_cb[off_n_active], 0u);
+        }
+    }
+    let n_cand = workgroupUniformLoad(&wg_csr_ncand);
+    if (n_cand == 0u) { return; }
+
+    for (var ci = tid; ci < n_cand; ci = ci + 256u) {
+        let cand = cands_r_cb[ci];
+        atomicAdd(&csr_rw_cb[cand.v0], 1u);
+        atomicAdd(&csr_rw_cb[cand.v1], 1u);
+        atomicAdd(&csr_rw_cb[cand.v2], 1u);
+        atomicAdd(&csr_rw_cb[cand.v3], 1u);
+    }
+    storageBarrier();
+
+    var deg_carry = 0u;
+    var act_carry = 0u;
+    for (var blk = 0u; blk < n_pad; blk = blk + 256u) {
+        let v = blk + tid;
+        let val = select(0u, atomicLoad(&csr_rw_cb[v]), v < n_v);
+        let is_act = select(0u, 1u, val > 0u);
+        wg_csr_scan[tid] = val;
+        wg_csr_act[tid] = is_act;
+        workgroupBarrier();
+
+        var offset = 1u;
+        for (var s = 0u; s < 8u; s = s + 1u) {
+            var add_d = 0u;
+            var add_a = 0u;
+            if (tid >= offset) {
+                add_d = wg_csr_scan[tid - offset];
+                add_a = wg_csr_act[tid - offset];
+            }
+            workgroupBarrier();
+            wg_csr_scan[tid] = wg_csr_scan[tid] + add_d;
+            wg_csr_act[tid] = wg_csr_act[tid] + add_a;
+            workgroupBarrier();
+            offset = offset << 1u;
+        }
+
+        let excl_deg = deg_carry + (wg_csr_scan[tid] - val);
+        let excl_act = act_carry + (wg_csr_act[tid] - is_act);
+        atomicStore(&csr_rw_cb[starts_off + v], excl_deg);
+        atomicStore(&csr_rw_cb[cursor_off + v], excl_deg);
+        if (is_act != 0u) {
+            atomicStore(&csr_rw_cb[active_off + excl_act], v);
+        }
+        deg_carry = deg_carry + wg_csr_scan[255];
+        act_carry = act_carry + wg_csr_act[255];
+        workgroupBarrier();
+    }
+    if (tid == 0u) {
+        atomicStore(&csr_rw_cb[starts_off + n_pad], deg_carry);
+        atomicStore(&csr_rw_cb[off_n_active], act_carry);
+    }
+    storageBarrier();
+
+    let max_ent = u_cb.max_contacts * 4u;
+    for (var ci = tid; ci < n_cand; ci = ci + 256u) {
+        let cand = cands_r_cb[ci];
+        let d0 = atomicAdd(&csr_rw_cb[cursor_off + cand.v0], 1u);
+        if (d0 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d0], (ci << 2u) | 0u); }
+        let d1 = atomicAdd(&csr_rw_cb[cursor_off + cand.v1], 1u);
+        if (d1 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d1], (ci << 2u) | 1u); }
+        let d2 = atomicAdd(&csr_rw_cb[cursor_off + cand.v2], 1u);
+        if (d2 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d2], (ci << 2u) | 2u); }
+        let d3 = atomicAdd(&csr_rw_cb[cursor_off + cand.v3], 1u);
+        if (d3 < max_ent) { atomicStore(&csr_rw_cb[entries_off + d3], (ci << 2u) | 3u); }
+    }
+}
+
+// Parallel SMEM Bitonic Sort per active vertex (1 WG of 128 threads sorts len <= 256 in ~0.5 us!)
+// Fallback to Knuth 3h+1 Shell sort if len > 256 (3 storage buffers)
+@group(0) @binding(0) var<uniform> u_srt: SimUniforms;
+@group(0) @binding(1) var<storage, read> cands_r_srt: array<ContactCandidateGpu>;
+@group(0) @binding(2) var<storage, read_write> csr_rw_srt: array<u32>;
+@group(0) @binding(3) var<storage, read> ogc_state_r_srt: array<u32>;
+
+var<workgroup> sm_hi: array<u32, 256>;
+var<workgroup> sm_lo: array<u32, 256>;
+var<workgroup> sm_ent: array<u32, 256>;
+var<workgroup> wg_srt_nact: u32;
+var<workgroup> wg_srt_se: vec2<u32>;
+
+@compute @workgroup_size(128)
+fn csr_sort_active_verts(
+    @builtin(workgroup_id) wgid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let tid = lid.x;
+    let n_pad = max(((u_srt.num_verts + 255u) / 256u) * 256u, 256u);
+    let starts_off = n_pad;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    let max_ent = u_srt.max_contacts * 4u;
+
+    if (tid == 0u) {
+        let skip = (d_arg.flags & 1u) != 0u && ogc_state_r_srt[OGC_OFF_REDET_ACTIVE] == 0u;
+        wg_srt_nact = select(csr_rw_srt[3u * n_pad + 2u], 0u, skip);
+    }
+    let n_act = workgroupUniformLoad(&wg_srt_nact);
+    if (n_act == 0u) { return; }
+
+    for (var ai = wgid.x; ai < n_act; ai = ai + num_wgs.x) {
+        if (tid == 0u) {
+            let v = csr_rw_srt[active_off + ai];
+            let s = csr_rw_srt[starts_off + v];
+            let e = min(csr_rw_srt[starts_off + v + 1u], max_ent);
+            wg_srt_se = vec2<u32>(s, e);
+        }
+        let se = workgroupUniformLoad(&wg_srt_se);
+        let s = se.x;
+        let e = se.y;
+        if (e <= s + 1u) { continue; }
+        let len = e - s;
+
+        if (len <= 256u) {
+            var m = 2u;
+            while (m < len) {
+                m = m << 1u;
+            }
+            for (var i = tid; i < m; i = i + 128u) {
+                if (i < len) {
+                    let ent = csr_rw_srt[entries_off + s + i];
+                    let ci = ent >> 2u;
+                    sm_hi[i] = cands_r_srt[ci].key_hi;
+                    sm_lo[i] = cands_r_srt[ci].key_lo;
+                    sm_ent[i] = ent;
+                } else {
+                    sm_hi[i] = 0xFFFFFFFFu;
+                    sm_lo[i] = 0xFFFFFFFFu;
+                    sm_ent[i] = 0xFFFFFFFFu;
+                }
+            }
+            workgroupBarrier();
+
+            let half_m = m >> 1u;
+            var k = 2u;
+            while (k <= m) {
+                var j = k >> 1u;
+                while (j >= 1u) {
+                    if (tid < half_m) {
+                        let blk = tid / j;
+                        let rem = tid - blk * j;
+                        let ix0 = blk * (j << 1u) + rem;
+                        let ix1 = ix0 + j;
+                        let asc = (ix0 & k) == 0u;
+                        let hi0 = sm_hi[ix0];
+                        let lo0 = sm_lo[ix0];
+                        let en0 = sm_ent[ix0];
+                        let hi1 = sm_hi[ix1];
+                        let lo1 = sm_lo[ix1];
+                        let en1 = sm_ent[ix1];
+                        let gt = (hi0 > hi1)
+                            || (hi0 == hi1 && lo0 > lo1)
+                            || (hi0 == hi1 && lo0 == lo1 && (en0 & 3u) > (en1 & 3u));
+                        if (gt == asc) {
+                            sm_hi[ix0] = hi1;
+                            sm_lo[ix0] = lo1;
+                            sm_ent[ix0] = en1;
+                            sm_hi[ix1] = hi0;
+                            sm_lo[ix1] = lo0;
+                            sm_ent[ix1] = en0;
+                        }
+                    }
+                    workgroupBarrier();
+                    j = j >> 1u;
+                }
+                k = k << 1u;
+            }
+
+            for (var i = tid; i < len; i = i + 128u) {
+                csr_rw_srt[entries_off + s + i] = sm_ent[i];
+            }
+            workgroupBarrier();
+        } else {
+            if (tid == 0u) {
+                var gap = 1u;
+                while (gap < len / 3u) {
+                    gap = gap * 3u + 1u;
+                }
+                while (gap >= 1u) {
+                    for (var i = gap; i < len; i = i + 1u) {
+                        let cur = csr_rw_srt[entries_off + s + i];
+                        let cur_ci = cur >> 2u;
+                        let cur_k = cur & 3u;
+                        let cur_hi = cands_r_srt[cur_ci].key_hi;
+                        let cur_lo = cands_r_srt[cur_ci].key_lo;
+                        var j = i;
+                        while (j >= gap) {
+                            let prev = csr_rw_srt[entries_off + s + j - gap];
+                            let p_ci = prev >> 2u;
+                            let p_k = prev & 3u;
+                            let p_hi = cands_r_srt[p_ci].key_hi;
+                            let p_lo = cands_r_srt[p_ci].key_lo;
+                            let gt = (p_hi > cur_hi)
+                                || (p_hi == cur_hi && p_lo > cur_lo)
+                                || (p_hi == cur_hi && p_lo == cur_lo && p_k > cur_k);
+                            if (!gt) { break; }
+                            csr_rw_srt[entries_off + s + j] = prev;
+                            j = j - gap;
+                        }
+                        csr_rw_srt[entries_off + s + j] = cur;
+                    }
+                    gap = gap / 3u;
+                }
+            }
+            workgroupBarrier();
+        }
+    }
+}
+
+// Per-substep direct grid-stride contact geometry refresh (ZERO atomics, ZERO indirect!)
+@group(0) @binding(0) var<uniform> u_rf2: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_rf2: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> cands_r_rf2: array<ContactCandidateGpu>;
+@group(0) @binding(3) var<storage, read> csr_r_rf2: array<u32>;
+@group(0) @binding(4) var<storage, read_write> contacts_rw_rf2: array<ContactConstraintGpu>;
+
+@compute @workgroup_size(64)
+fn refresh_contacts_substep(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_rf2.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_cand = csr_r_rf2[3u * n_pad + 1u];
+    if (n_cand == 0u) { return; }
+    let stride = num_wgs.x * 64u;
+    let r_keep = u_rf2.r_query * 1.5;
+
+    for (var ci = gid.x; ci < n_cand; ci = ci + stride) {
+        let cand = cands_r_rf2[ci];
+        var w0 = 0.0;
+        var w1 = 0.0;
+        var w2 = 0.0;
+        var w3 = 0.0;
+        var sn = vec3<f32>(0.0);
+        var valid = false;
+
+        if (cand.kind == 0u) {
+            let p = pos_r_rf2[cand.v0].xyz;
+            let a = pos_r_rf2[cand.v1].xyz;
+            let b = pos_r_rf2[cand.v2].xyz;
+            let c = pos_r_rf2[cand.v3].xyz;
+            let res = vt_signed_distance_gpu(p, a, b, c, f32(cand.side_i32), cand.d_target);
+            if (res.valid && res.dist <= r_keep) {
+                w0 = 1.0;
+                w1 = -res.bary.x;
+                w2 = -res.bary.y;
+                w3 = -res.bary.z;
+                sn = res.sn;
+                valid = true;
+            }
+        } else {
+            let p0 = pos_r_rf2[cand.v0].xyz;
+            let p1 = pos_r_rf2[cand.v1].xyz;
+            let q0 = pos_r_rf2[cand.v2].xyz;
+            let q1 = pos_r_rf2[cand.v3].xyz;
+            let psn = vec3<f32>(cand.snx, cand.sny, cand.snz);
+            let res = ee_signed_distance_gpu(p0, p1, q0, q1, psn);
+            if (res.valid && res.dist <= r_keep) {
+                w0 = 1.0 - res.s;
+                w1 = res.s;
+                w2 = -(1.0 - res.r);
+                w3 = -res.r;
+                sn = res.sn;
+                valid = true;
+            }
+        }
+
+        if (valid) {
+            contacts_rw_rf2[ci] = ContactConstraintGpu(
+                cand.v0, cand.v1, cand.v2, cand.v3,
+                w0, w1, w2, w3,
+                sn.x, sn.y, sn.z, cand.d_target,
+                0.0, 0.0, 0.0, 0.0,
+            );
+        } else {
+            contacts_rw_rf2[ci].d_target = -1.0;
+            contacts_rw_rf2[ci].lambda_n = 0.0;
+        }
+    }
+}
+
+// ============================================================================
+// PASS 7C: Bit-Deterministic XPBD Contact Projection, Friction, Force Gather & Damping
+//   - Small/medium meshes (n_v <= 3000): Single-WG 256-thread fused kernels with 4096-bit
+//     SMEM active/lambda bitmasks (ZERO global reads for 90% inactive contacts + 1 dispatch!)
+//   - Large meshes (n_v > 3000): Multi-WG direct non-atomic kernels with field-only early-out
+//     & RO L1-cached contacts_r_cg (ALL 30 SMs saturated!)
 // ============================================================================
 @group(0) @binding(0) var<uniform> u_cp: SimUniforms;
 @group(0) @binding(1) var<storage, read_write> pos_rw_cp: array<vec4<f32>>;
@@ -2704,12 +3059,22 @@ fn csr_sort_vert_lists(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(5) var<storage, read> csr_r_cp: array<u32>;
 @group(0) @binding(6) var<storage, read_write> vcf_rw_cp: array<vec4<f32>>; // .xyz = force accum, .w = vert_deg / pressure_kpa
 @group(0) @binding(7) var<storage, read_write> state_atomic_cp: array<atomic<i32>>;
+@group(0) @binding(8) var<storage, read_write> contact_bits_rw_cp: array<u32>; // [0..bits_stride): act_bits, [bits_stride..2*bits_stride): lam_bits
 
-fn corner_weight(c: ContactConstraintGpu, k: u32) -> f32 {
-    if (k == 0u) { return c.w0; }
-    if (k == 1u) { return c.w1; }
-    if (k == 2u) { return c.w2; }
-    return c.w3;
+var<workgroup> wg_cp_hdr: vec2<u32>;
+var<workgroup> wg_bitmask: array<atomic<u32>, 128>;
+var<workgroup> wg_mask_ro: array<u32, 128>;
+var<workgroup> wg_act_c: array<u32, 1024>;
+var<workgroup> wg_act_cnt: atomic<u32>;
+var<workgroup> wg_act_cnt_u: u32;
+var<workgroup> wg_bits2: array<atomic<u32>, 2>;
+var<workgroup> wg_bits8: array<atomic<u32>, 8>;
+
+fn corner_weight_rw(ci: u32, k: u32) -> f32 {
+    if (k == 0u) { return contacts_rw_cp[ci].w0; }
+    if (k == 1u) { return contacts_rw_cp[ci].w1; }
+    if (k == 2u) { return contacts_rw_cp[ci].w2; }
+    return contacts_rw_cp[ci].w3;
 }
 
 @compute @workgroup_size(64)
@@ -2719,291 +3084,764 @@ fn clear_vert_contact_force(@builtin(global_invocation_id) gid: vec3<u32>) {
     vcf_rw_cp[i] = vec4<f32>(0.0);
 }
 
-@compute @workgroup_size(64)
-fn contact_eval_active(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let cnt = csr_r_cp[3u * n_pad + 257u];
-    if (ci >= cnt) { return; }
-    var c = contacts_rw_cp[ci];
-    let p0 = pos_rw_cp[c.v0].xyz;
-    let p1 = pos_rw_cp[c.v1].xyz;
-    let p2 = pos_rw_cp[c.v2].xyz;
-    let p3 = pos_rw_cp[c.v3].xyz;
-    let r = c.w0 * p0 + c.w1 * p1 + c.w2 * p2 + c.w3 * p3;
-    let sn = vec3<f32>(c.snx, c.sny, c.snz);
-    let c_val = dot(r, sn) - c.d_target;
-    c.is_active = select(0u, 1u, c_val < 0.0 || c.lambda_n > 0.0);
-    c.step_ix = 0.0;
-    c.step_iy = 0.0;
-    c.step_iz = 0.0;
-    contacts_rw_cp[ci] = c;
-}
-
-@compute @workgroup_size(64)
-fn contact_eval_vert_deg(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v = gid.x;
-    if (v >= u_cp.num_verts) { return; }
+// --- Single-WG SMEM-Bitmask + Compacted Active-List Fused Kernels (used when n_v <= 3000) ---
+@compute @workgroup_size(256)
+fn contact_proj_2sweeps_wg(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
     let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
     let starts_off = n_pad;
-    let entries_off = 3u * n_pad + 258u;
-    let s = csr_r_cp[starts_off + v];
-    let e = min(csr_r_cp[starts_off + v + 1u], u_cp.max_contacts * 4u);
-    var deg = 0.0;
-    let use_lambda_only = (d_arg.flags & 1u) != 0u;
-    for (var idx = s; idx < e; idx = idx + 1u) {
-        let ent = csr_r_cp[entries_off + idx];
-        let ci = ent >> 2u;
-        let k = ent & 3u;
-        let c = contacts_rw_cp[ci];
-        let is_on = select(c.is_active != 0u, c.lambda_n > 0.0, use_lambda_only);
-        if (is_on) {
-            deg = deg + abs(corner_weight(c, k));
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    if (tid == 0u) {
+        wg_cp_hdr = vec2<u32>(csr_r_cp[3u * n_pad + 1u], csr_r_cp[3u * n_pad + 2u]);
+    }
+    let hdr = workgroupUniformLoad(&wg_cp_hdr);
+    let n_cand = hdr.x;
+    let n_act = hdr.y;
+    if (n_cand == 0u) { return; }
+    let max_ent = u_cp.max_contacts * 4u;
+    let bits_stride = (u_cp.max_contacts + 31u) / 32u;
+    let use_mask = n_cand <= 4096u;
+
+    for (var sweep = 0u; sweep < 2u; sweep = sweep + 1u) {
+        if (use_mask && tid < 128u) {
+            atomicStore(&wg_bitmask[tid], 0u);
+        }
+        if (tid == 0u) {
+            atomicStore(&wg_act_cnt, 0u);
+        }
+        workgroupBarrier();
+
+        // 1. Evaluate active set, stash c_val in step_ix, populate bitmask & compact active list
+        if (use_mask) {
+            for (var ci = tid; ci < n_cand; ci = ci + 256u) {
+                let d_tgt = contacts_rw_cp[ci].d_target;
+                if (d_tgt <= 0.0) { continue; }
+                let c = contacts_rw_cp[ci];
+                let p0 = pos_rw_cp[c.v0].xyz;
+                let p1 = pos_rw_cp[c.v1].xyz;
+                let p2 = pos_rw_cp[c.v2].xyz;
+                let p3 = pos_rw_cp[c.v3].xyz;
+                let r = c.w0 * p0 + c.w1 * p1 + c.w2 * p2 + c.w3 * p3;
+                let sn = vec3<f32>(c.snx, c.sny, c.snz);
+                let c_val = dot(r, sn) - d_tgt;
+                if (c_val < 0.0 || c.lambda_n > 0.0) {
+                    atomicOr(&wg_bitmask[ci >> 5u], 1u << (ci & 31u));
+                    let s_idx = atomicAdd(&wg_act_cnt, 1u);
+                    if (s_idx < 1024u) {
+                        wg_act_c[s_idx] = ci;
+                    }
+                    contacts_rw_cp[ci].step_ix = c_val;
+                }
+            }
+            workgroupBarrier();
+            if (tid < 128u) {
+                wg_mask_ro[tid] = atomicLoad(&wg_bitmask[tid]);
+            }
+        } else {
+            for (var base = 0u; base < n_cand; base = base + 256u) {
+                if (tid < 8u) { atomicStore(&wg_bits8[tid], 0u); }
+                workgroupBarrier();
+                let ci = base + tid;
+                if (ci < n_cand) {
+                    let d_tgt = contacts_rw_cp[ci].d_target;
+                    if (d_tgt > 0.0) {
+                        let c = contacts_rw_cp[ci];
+                        let p0 = pos_rw_cp[c.v0].xyz;
+                        let p1 = pos_rw_cp[c.v1].xyz;
+                        let p2 = pos_rw_cp[c.v2].xyz;
+                        let p3 = pos_rw_cp[c.v3].xyz;
+                        let r = c.w0 * p0 + c.w1 * p1 + c.w2 * p2 + c.w3 * p3;
+                        let sn = vec3<f32>(c.snx, c.sny, c.snz);
+                        let c_val = dot(r, sn) - d_tgt;
+                        if (c_val < 0.0 || c.lambda_n > 0.0) {
+                            atomicOr(&wg_bits8[tid >> 5u], 1u << (tid & 31u));
+                            let s_idx = atomicAdd(&wg_act_cnt, 1u);
+                            if (s_idx < 1024u) {
+                                wg_act_c[s_idx] = ci;
+                            }
+                            contacts_rw_cp[ci].step_ix = c_val;
+                        }
+                    }
+                }
+                workgroupBarrier();
+                if (tid < 8u) {
+                    let word = (base >> 5u) + tid;
+                    if (word < bits_stride) {
+                        contact_bits_rw_cp[word] = atomicLoad(&wg_bits8[tid]);
+                    }
+                }
+                workgroupBarrier();
+            }
+        }
+        if (tid == 0u) {
+            wg_act_cnt_u = atomicLoad(&wg_act_cnt);
+        }
+        storageBarrier();
+        let n_act_c = workgroupUniformLoad(&wg_act_cnt_u);
+        if (n_act_c == 0u) { return; }
+
+        // 2. Active-set per-vertex degree (non-atomic SMEM bitmask skips ~90% inactive contacts!)
+        for (var ai = tid; ai < n_act; ai = ai + 256u) {
+            let v = csr_r_cp[active_off + ai];
+            let s = csr_r_cp[starts_off + v];
+            let e = min(csr_r_cp[starts_off + v + 1u], max_ent);
+            var deg = 0.0;
+            for (var idx = s; idx < e; idx = idx + 1u) {
+                let ent = csr_r_cp[entries_off + idx];
+                let ci = ent >> 2u;
+                let word = ci >> 5u;
+                let bit = 1u << (ci & 31u);
+                let is_on = select(
+                    (contact_bits_rw_cp[word] & bit) != 0u,
+                    (wg_mask_ro[word] & bit) != 0u,
+                    use_mask,
+                );
+                if (is_on) {
+                    let wk = abs(corner_weight_rw(ci, ent & 3u));
+                    if (wk > 1e-8) {
+                        deg = deg + wk;
+                    }
+                }
+            }
+            let cur = vcf_rw_cp[v];
+            vcf_rw_cp[v] = vec4<f32>(cur.xyz, deg);
+        }
+        storageBarrier();
+
+        // 3. Evaluate Signorini delta-lambda & impulse (iterates ONLY active contacts + reuses c_val!)
+        let use_list = n_act_c <= 1024u;
+        let loop_end = select(n_cand, n_act_c, use_list);
+        for (var k = tid; k < loop_end; k = k + 256u) {
+            var ci = k;
+            if (use_list) {
+                ci = wg_act_c[k];
+            } else {
+                let word = ci >> 5u;
+                let bit = 1u << (ci & 31u);
+                let is_on = select(
+                    (contact_bits_rw_cp[word] & bit) != 0u,
+                    (wg_mask_ro[word] & bit) != 0u,
+                    use_mask,
+                );
+                if (!is_on) { continue; }
+            }
+            let c = contacts_rw_cp[ci];
+            let c_val = c.step_ix;
+            var imp = vec3<f32>(0.0);
+            if (c_val < 0.0 || c.lambda_n > 0.0) {
+                let im0 = pos_rw_cp[c.v0].w * u_cp.inv_mass_scale;
+                let im1 = pos_rw_cp[c.v1].w * u_cp.inv_mass_scale;
+                let im2 = pos_rw_cp[c.v2].w * u_cp.inv_mass_scale;
+                let im3 = pos_rw_cp[c.v3].w * u_cp.inv_mass_scale;
+                let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+                if (w_sum >= 1e-12) {
+                    let alpha_c = u_cp.alpha_contact;
+                    let raw_dl = (-c_val - alpha_c * c.lambda_n) / (w_sum + alpha_c);
+                    let target_l = max(c.lambda_n + raw_dl, 0.0);
+                    let diff_l = target_l - c.lambda_n;
+                    if (abs(diff_l) >= 1e-14) {
+                        let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
+                            + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
+                            + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
+                            + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
+                        let omega = select(1.0, clamp(w_sum / maj_den, 0.0, 1.0), maj_den > 1e-12);
+                        let dl = omega * diff_l;
+                        let sn = vec3<f32>(c.snx, c.sny, c.snz);
+                        imp = sn * dl;
+                        contacts_rw_cp[ci].lambda_n = max(c.lambda_n + dl, 0.0);
+                    }
+                }
+            }
+            contacts_rw_cp[ci].step_ix = imp.x;
+            contacts_rw_cp[ci].step_iy = imp.y;
+            contacts_rw_cp[ci].step_iz = imp.z;
+        }
+        storageBarrier();
+
+        // 4. Deterministic CSR position gather (non-atomic SMEM bitmask!)
+        for (var ai = tid; ai < n_act; ai = ai + 256u) {
+            let v = csr_r_cp[active_off + ai];
+            let p4 = pos_rw_cp[v];
+            let im = p4.w * u_cp.inv_mass_scale;
+            if (im <= 0.0) { continue; }
+            let s = csr_r_cp[starts_off + v];
+            let e = min(csr_r_cp[starts_off + v + 1u], max_ent);
+            var dp = vec3<f32>(0.0);
+            var any_hit = false;
+            for (var idx = s; idx < e; idx = idx + 1u) {
+                let ent = csr_r_cp[entries_off + idx];
+                let ci = ent >> 2u;
+                let word = ci >> 5u;
+                let bit = 1u << (ci & 31u);
+                let is_on = select(
+                    (contact_bits_rw_cp[word] & bit) != 0u,
+                    (wg_mask_ro[word] & bit) != 0u,
+                    use_mask,
+                );
+                if (!is_on) { continue; }
+                let wk = corner_weight_rw(ci, ent & 3u);
+                if (abs(wk) <= 1e-8) { continue; }
+                let imp = vec3<f32>(contacts_rw_cp[ci].step_ix, contacts_rw_cp[ci].step_iy, contacts_rw_cp[ci].step_iz);
+                dp = dp + imp * (wk * im);
+                any_hit = true;
+            }
+            if (any_hit) {
+                pos_rw_cp[v] = vec4<f32>(p4.xyz + dp, p4.w);
+            }
+        }
+        storageBarrier();
+    }
+}
+
+@compute @workgroup_size(256)
+fn contact_fric_force_wg(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
+    let starts_off = n_pad;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    if (tid == 0u) {
+        wg_cp_hdr = vec2<u32>(csr_r_cp[3u * n_pad + 1u], csr_r_cp[3u * n_pad + 2u]);
+        atomicStore(&wg_act_cnt, 0u);
+    }
+    let hdr = workgroupUniformLoad(&wg_cp_hdr);
+    let n_cand = hdr.x;
+    let n_act = hdr.y;
+    if (n_cand == 0u) { return; }
+    let max_ent = u_cp.max_contacts * 4u;
+    let has_fric = (d_arg.flags & 1u) != 0u;
+    let use_mask = n_cand <= 4096u;
+
+    // 0. Build lambda_n > 0 SMEM bitmask & compacted active list in 1 fast 4-byte pass
+    if (use_mask && tid < 128u) {
+        atomicStore(&wg_bitmask[tid], 0u);
+    }
+    workgroupBarrier();
+    for (var ci = tid; ci < n_cand; ci = ci + 256u) {
+        if (contacts_rw_cp[ci].lambda_n > 0.0) {
+            if (use_mask) {
+                atomicOr(&wg_bitmask[ci >> 5u], 1u << (ci & 31u));
+            }
+            let s_idx = atomicAdd(&wg_act_cnt, 1u);
+            if (s_idx < 1024u) {
+                wg_act_c[s_idx] = ci;
+            }
         }
     }
-    let cur = vcf_rw_cp[v];
-    vcf_rw_cp[v] = vec4<f32>(cur.xyz, deg);
-}
-
-@compute @workgroup_size(64)
-fn contact_eval_dl(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let cnt = csr_r_cp[3u * n_pad + 257u];
-    if (ci >= cnt) { return; }
-    var c = contacts_rw_cp[ci];
-    if (c.is_active == 0u) { return; }
-    let p0 = pos_rw_cp[c.v0];
-    let p1 = pos_rw_cp[c.v1];
-    let p2 = pos_rw_cp[c.v2];
-    let p3 = pos_rw_cp[c.v3];
-    let sn = vec3<f32>(c.snx, c.sny, c.snz);
-    let r = c.w0 * p0.xyz + c.w1 * p1.xyz + c.w2 * p2.xyz + c.w3 * p3.xyz;
-    let c_val = dot(r, sn) - c.d_target;
-    if (c_val >= 0.0 && c.lambda_n <= 0.0) {
-        c.step_ix = 0.0;
-        c.step_iy = 0.0;
-        c.step_iz = 0.0;
-        contacts_rw_cp[ci] = c;
-        return;
+    workgroupBarrier();
+    if (use_mask && tid < 128u) {
+        wg_mask_ro[tid] = atomicLoad(&wg_bitmask[tid]);
     }
-    let im0 = p0.w * u_cp.inv_mass_scale;
-    let im1 = p1.w * u_cp.inv_mass_scale;
-    let im2 = p2.w * u_cp.inv_mass_scale;
-    let im3 = p3.w * u_cp.inv_mass_scale;
-    let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
-    if (w_sum < 1e-12) {
-        c.step_ix = 0.0;
-        c.step_iy = 0.0;
-        c.step_iz = 0.0;
-        contacts_rw_cp[ci] = c;
-        return;
+    if (tid == 0u) {
+        wg_act_cnt_u = atomicLoad(&wg_act_cnt);
     }
-    let alpha_c = u_cp.alpha_contact;
-    let raw_dl = (-c_val - alpha_c * c.lambda_n) / (w_sum + alpha_c);
-    let target_l = max(c.lambda_n + raw_dl, 0.0);
-    let diff_l = target_l - c.lambda_n;
-    if (abs(diff_l) < 1e-14) {
-        c.step_ix = 0.0;
-        c.step_iy = 0.0;
-        c.step_iz = 0.0;
-        contacts_rw_cp[ci] = c;
-        return;
+    let n_lam = workgroupUniformLoad(&wg_act_cnt_u);
+    if (n_lam == 0u) { return; }
+
+    // 1. Compute lambda_n > 0 vertex degrees ONCE (reused by contact_damp_vel_wg!)
+    for (var ai = tid; ai < n_act; ai = ai + 256u) {
+        let v = csr_r_cp[active_off + ai];
+        let s = csr_r_cp[starts_off + v];
+        let e = min(csr_r_cp[starts_off + v + 1u], max_ent);
+        var deg = 0.0;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cp[entries_off + idx];
+            let ci = ent >> 2u;
+            if (use_mask) {
+                if ((wg_mask_ro[ci >> 5u] & (1u << (ci & 31u))) == 0u) { continue; }
+            } else {
+                if (contacts_rw_cp[ci].lambda_n <= 0.0) { continue; }
+            }
+            let wk = abs(corner_weight_rw(ci, ent & 3u));
+            if (wk > 1e-8) {
+                deg = deg + wk;
+            }
+        }
+        let cur = vcf_rw_cp[v];
+        vcf_rw_cp[v] = vec4<f32>(cur.xyz, deg);
     }
-    let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
-        + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
-        + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
-        + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
-    let omega = select(1.0, clamp(w_sum / maj_den, 0.0, 1.0), maj_den > 1e-12);
-    let dl = omega * diff_l;
-    c.lambda_n = max(c.lambda_n + dl, 0.0);
-    let imp = sn * dl;
-    c.step_ix = imp.x;
-    c.step_iy = imp.y;
-    c.step_iz = imp.z;
-    contacts_rw_cp[ci] = c;
-}
+    storageBarrier();
 
-@compute @workgroup_size(64)
-fn contact_gather_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v = gid.x;
-    if (v >= u_cp.num_verts) { return; }
-    let p4 = pos_rw_cp[v];
-    let im = p4.w * u_cp.inv_mass_scale;
-    if (im <= 0.0) { return; }
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let starts_off = n_pad;
-    let entries_off = 3u * n_pad + 258u;
-    let s = csr_r_cp[starts_off + v];
-    let e = min(csr_r_cp[starts_off + v + 1u], u_cp.max_contacts * 4u);
-    if (s >= e) { return; }
-    var dp = vec3<f32>(0.0);
-    for (var idx = s; idx < e; idx = idx + 1u) {
-        let ent = csr_r_cp[entries_off + idx];
-        let ci = ent >> 2u;
-        let k = ent & 3u;
-        let c = contacts_rw_cp[ci];
-        let imp = vec3<f32>(c.step_ix, c.step_iy, c.step_iz);
-        dp = dp + imp * (corner_weight(c, k) * im);
-    }
-    pos_rw_cp[v] = vec4<f32>(p4.xyz + dp, p4.w);
-}
-
-@compute @workgroup_size(64)
-fn contact_friction_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let cnt = csr_r_cp[3u * n_pad + 257u];
-    if (ci >= cnt) { return; }
-    var c = contacts_rw_cp[ci];
-    c.step_ix = 0.0;
-    c.step_iy = 0.0;
-    c.step_iz = 0.0;
-    if (c.lambda_n <= 0.0) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-
-    let fn_c = c.lambda_n * u_cp.inv_dt_sq;
-    atomicAdd(&state_atomic_cp[ST_CONTACT_FORCE_MN], i32(clamp(fn_c * CONTACT_FORCE_MN_SCALE, 0.0, 2e8)));
-
+    // 2. Evaluate Coulomb tangential friction & sum total normal contact force
+    var force_mn_sum = 0i;
     let mu = u_cp.contact_friction;
-    if (mu <= 1e-4) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-    let p0 = pos_rw_cp[c.v0];
-    let p1 = pos_rw_cp[c.v1];
-    let p2 = pos_rw_cp[c.v2];
-    let p3 = pos_rw_cp[c.v3];
-    let dp = c.w0 * (p0.xyz - prev_pos_r_cp[c.v0].xyz)
-        + c.w1 * (p1.xyz - prev_pos_r_cp[c.v1].xyz)
-        + c.w2 * (p2.xyz - prev_pos_r_cp[c.v2].xyz)
-        + c.w3 * (p3.xyz - prev_pos_r_cp[c.v3].xyz);
-    let sn = vec3<f32>(c.snx, c.sny, c.snz);
-    let t_vec = dp - dot(dp, sn) * sn;
-    let t_len = length(t_vec);
-    if (t_len <= 1e-11) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-    let im0 = p0.w * u_cp.inv_mass_scale;
-    let im1 = p1.w * u_cp.inv_mass_scale;
-    let im2 = p2.w * u_cp.inv_mass_scale;
-    let im3 = p3.w * u_cp.inv_mass_scale;
-    let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
-    if (w_sum < 1e-12) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-    let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
-        + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
-        + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
-        + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
-    let omega = select(1.0, clamp(w_sum / maj_den, 0.0, 1.0), maj_den > 1e-12);
-    let dl_t = min(omega * t_len / w_sum, mu * c.lambda_n);
-    let imp_t = t_vec * (-dl_t / t_len);
-    c.step_ix = imp_t.x;
-    c.step_iy = imp_t.y;
-    c.step_iz = imp_t.z;
-    contacts_rw_cp[ci] = c;
-}
-
-@compute @workgroup_size(64)
-fn contact_accum_force(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v = gid.x;
-    if (v >= u_cp.num_verts) { return; }
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let starts_off = n_pad;
-    let entries_off = 3u * n_pad + 258u;
-    let s = csr_r_cp[starts_off + v];
-    let e = min(csr_r_cp[starts_off + v + 1u], u_cp.max_contacts * 4u);
-    if (s >= e) { return; }
-    var f_add = vec3<f32>(0.0);
-    for (var idx = s; idx < e; idx = idx + 1u) {
-        let ent = csr_r_cp[entries_off + idx];
-        let ci = ent >> 2u;
-        let k = ent & 3u;
+    let use_list = n_lam <= 1024u;
+    let loop_end = select(n_cand, n_lam, use_list);
+    for (var k = tid; k < loop_end; k = k + 256u) {
+        var ci = k;
+        if (use_list) {
+            ci = wg_act_c[k];
+        } else if (use_mask) {
+            if ((wg_mask_ro[ci >> 5u] & (1u << (ci & 31u))) == 0u) { continue; }
+        } else {
+            if (contacts_rw_cp[ci].lambda_n <= 0.0) { continue; }
+        }
         let c = contacts_rw_cp[ci];
-        if (c.lambda_n > 0.0) {
-            let fn_c = c.lambda_n * u_cp.inv_dt_sq;
+        let fn_c = c.lambda_n * u_cp.inv_dt_sq;
+        force_mn_sum = force_mn_sum + i32(clamp(fn_c * CONTACT_FORCE_MN_SCALE, 0.0, 2e8));
+        var imp_t = vec3<f32>(0.0);
+        if (mu > 1e-4) {
+            let p0 = pos_rw_cp[c.v0];
+            let p1 = pos_rw_cp[c.v1];
+            let p2 = pos_rw_cp[c.v2];
+            let p3 = pos_rw_cp[c.v3];
+            let dp = c.w0 * (p0.xyz - prev_pos_r_cp[c.v0].xyz)
+                + c.w1 * (p1.xyz - prev_pos_r_cp[c.v1].xyz)
+                + c.w2 * (p2.xyz - prev_pos_r_cp[c.v2].xyz)
+                + c.w3 * (p3.xyz - prev_pos_r_cp[c.v3].xyz);
             let sn = vec3<f32>(c.snx, c.sny, c.snz);
-            f_add = f_add + sn * (fn_c * corner_weight(c, k));
+            let t_vec = dp - dot(dp, sn) * sn;
+            let t_len = length(t_vec);
+            if (t_len > 1e-11) {
+                let im0 = p0.w * u_cp.inv_mass_scale;
+                let im1 = p1.w * u_cp.inv_mass_scale;
+                let im2 = p2.w * u_cp.inv_mass_scale;
+                let im3 = p3.w * u_cp.inv_mass_scale;
+                let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+                if (w_sum >= 1e-12) {
+                    let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
+                        + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
+                        + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
+                        + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
+                    let omega = select(1.0, clamp(w_sum / maj_den, 0.0, 1.0), maj_den > 1e-12);
+                    let dl_t = min(omega * t_len / w_sum, mu * c.lambda_n);
+                    imp_t = t_vec * (-dl_t / t_len);
+                }
+            }
+        }
+        contacts_rw_cp[ci].step_ix = imp_t.x;
+        contacts_rw_cp[ci].step_iy = imp_t.y;
+        contacts_rw_cp[ci].step_iz = imp_t.z;
+    }
+    if (force_mn_sum != 0i) {
+        atomicAdd(&state_atomic_cp[ST_CONTACT_FORCE_MN], force_mn_sum);
+    }
+    storageBarrier();
+
+    // 3. Fused friction position gather + contact force accumulation
+    for (var ai = tid; ai < n_act; ai = ai + 256u) {
+        let v = csr_r_cp[active_off + ai];
+        let s = csr_r_cp[starts_off + v];
+        let e = min(csr_r_cp[starts_off + v + 1u], max_ent);
+        let p4 = pos_rw_cp[v];
+        let im = p4.w * u_cp.inv_mass_scale;
+        let do_pos = has_fric && im > 0.0;
+        var dp = vec3<f32>(0.0);
+        var f_add = vec3<f32>(0.0);
+        var any_hit = false;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cp[entries_off + idx];
+            let ci = ent >> 2u;
+            if (use_mask) {
+                if ((wg_mask_ro[ci >> 5u] & (1u << (ci & 31u))) == 0u) { continue; }
+            } else {
+                if (contacts_rw_cp[ci].lambda_n <= 0.0) { continue; }
+            }
+            let wk = corner_weight_rw(ci, ent & 3u);
+            if (abs(wk) <= 1e-8) { continue; }
+            any_hit = true;
+            if (do_pos) {
+                let imp = vec3<f32>(contacts_rw_cp[ci].step_ix, contacts_rw_cp[ci].step_iy, contacts_rw_cp[ci].step_iz);
+                dp = dp + imp * (wk * im);
+            }
+            let fn_c = contacts_rw_cp[ci].lambda_n * u_cp.inv_dt_sq;
+            let sn = vec3<f32>(contacts_rw_cp[ci].snx, contacts_rw_cp[ci].sny, contacts_rw_cp[ci].snz);
+            f_add = f_add + sn * (fn_c * wk);
+        }
+        if (any_hit) {
+            if (do_pos) {
+                pos_rw_cp[v] = vec4<f32>(p4.xyz + dp, p4.w);
+            }
+            let cur = vcf_rw_cp[v];
+            vcf_rw_cp[v] = vec4<f32>(cur.xyz + f_add, cur.w);
         }
     }
-    let cur = vcf_rw_cp[v];
-    vcf_rw_cp[v] = vec4<f32>(cur.xyz + f_add, cur.w);
 }
 
-@compute @workgroup_size(64)
-fn contact_damp_vel_eval(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let cnt = csr_r_cp[3u * n_pad + 257u];
-    if (ci >= cnt) { return; }
-    var c = contacts_rw_cp[ci];
-    c.step_ix = 0.0;
-    c.step_iy = 0.0;
-    c.step_iz = 0.0;
-    if (c.lambda_n <= 0.0) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-    let rv = c.w0 * vel_rw_cp[c.v0].xyz
-        + c.w1 * vel_rw_cp[c.v1].xyz
-        + c.w2 * vel_rw_cp[c.v2].xyz
-        + c.w3 * vel_rw_cp[c.v3].xyz;
-    let sn = vec3<f32>(c.snx, c.sny, c.snz);
-    let rel_vn = dot(rv, sn);
-    if (rel_vn >= -1e-8) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-    let im0 = pos_rw_cp[c.v0].w;
-    let im1 = pos_rw_cp[c.v1].w;
-    let im2 = pos_rw_cp[c.v2].w;
-    let im3 = pos_rw_cp[c.v3].w;
-    let denom = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
-    if (denom < 1e-11) {
-        contacts_rw_cp[ci] = c;
-        return;
-    }
-    let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
-        + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
-        + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
-        + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
-    let omega = select(1.0, clamp(denom / maj_den, 0.0, 1.0), maj_den > 1e-11);
-    let j_n = omega * (rel_vn * 0.75) / denom;
-    let imp = -sn * j_n;
-    c.step_ix = imp.x;
-    c.step_iy = imp.y;
-    c.step_iz = imp.z;
-    contacts_rw_cp[ci] = c;
-}
-
-@compute @workgroup_size(64)
-fn contact_gather_vel(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v = gid.x;
-    if (v >= u_cp.num_verts) { return; }
-    let im = pos_rw_cp[v].w;
-    if (im <= 0.0) { return; }
+@compute @workgroup_size(256)
+fn contact_damp_vel_wg(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
     let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
     let starts_off = n_pad;
-    let entries_off = 3u * n_pad + 258u;
-    let s = csr_r_cp[starts_off + v];
-    let e = min(csr_r_cp[starts_off + v + 1u], u_cp.max_contacts * 4u);
-    if (s >= e) { return; }
-    var dv = vec3<f32>(0.0);
-    for (var idx = s; idx < e; idx = idx + 1u) {
-        let ent = csr_r_cp[entries_off + idx];
-        let ci = ent >> 2u;
-        let k = ent & 3u;
-        let c = contacts_rw_cp[ci];
-        let imp = vec3<f32>(c.step_ix, c.step_iy, c.step_iz);
-        dv = dv + imp * (corner_weight(c, k) * im);
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    if (tid == 0u) {
+        wg_cp_hdr = vec2<u32>(csr_r_cp[3u * n_pad + 1u], csr_r_cp[3u * n_pad + 2u]);
     }
-    let v4 = vel_rw_cp[v];
-    vel_rw_cp[v] = vec4<f32>(v4.xyz + dv, v4.w);
+    let hdr = workgroupUniformLoad(&wg_cp_hdr);
+    let n_cand = hdr.x;
+    let n_act = hdr.y;
+    if (n_cand == 0u) { return; }
+    let max_ent = u_cp.max_contacts * 4u;
+    let is_last_sub = (d_arg.flags & 1u) != 0u;
+    let use_mask = n_cand <= 4096u;
+
+    if (use_mask && tid < 128u) {
+        atomicStore(&wg_bitmask[tid], 0u);
+    }
+    workgroupBarrier();
+
+    // 1. Evaluate pairwise contact damping + populate SMEM bitmask + optional last-substep telemetry
+    var max_pen = 0.0;
+    var active_cnt = 0i;
+    for (var ci = tid; ci < n_cand; ci = ci + 256u) {
+        let lam = contacts_rw_cp[ci].lambda_n;
+        if (!is_last_sub && lam <= 0.0) { continue; }
+        let d_tgt = contacts_rw_cp[ci].d_target;
+        if (d_tgt <= 0.0) { continue; }
+        let c = contacts_rw_cp[ci];
+        if (is_last_sub) {
+            let r = c.w0 * pos_rw_cp[c.v0].xyz
+                + c.w1 * pos_rw_cp[c.v1].xyz
+                + c.w2 * pos_rw_cp[c.v2].xyz
+                + c.w3 * pos_rw_cp[c.v3].xyz;
+            let sep = dot(r, vec3<f32>(c.snx, c.sny, c.snz));
+            let pen_mm = max(d_tgt - sep, 0.0) * 1000.0;
+            max_pen = max(max_pen, pen_mm);
+            if (lam > 0.0 || sep < d_tgt) {
+                active_cnt = active_cnt + 1i;
+            }
+        }
+        if (lam <= 0.0) { continue; }
+        if (use_mask) {
+            atomicOr(&wg_bitmask[ci >> 5u], 1u << (ci & 31u));
+        }
+        var imp = vec3<f32>(0.0);
+        let rv = c.w0 * vel_rw_cp[c.v0].xyz
+            + c.w1 * vel_rw_cp[c.v1].xyz
+            + c.w2 * vel_rw_cp[c.v2].xyz
+            + c.w3 * vel_rw_cp[c.v3].xyz;
+        let sn = vec3<f32>(c.snx, c.sny, c.snz);
+        let rel_vn = dot(rv, sn);
+        if (rel_vn < -1e-8) {
+            let im0 = pos_rw_cp[c.v0].w;
+            let im1 = pos_rw_cp[c.v1].w;
+            let im2 = pos_rw_cp[c.v2].w;
+            let im3 = pos_rw_cp[c.v3].w;
+            let denom = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+            if (denom >= 1e-11) {
+                let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
+                    + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
+                    + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
+                    + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
+                let omega = select(1.0, clamp(denom / maj_den, 0.0, 1.0), maj_den > 1e-11);
+                let j_n = omega * (rel_vn * 0.75) / denom;
+                imp = -sn * j_n;
+            }
+        }
+        contacts_rw_cp[ci].step_ix = imp.x;
+        contacts_rw_cp[ci].step_iy = imp.y;
+        contacts_rw_cp[ci].step_iz = imp.z;
+    }
+    if (is_last_sub) {
+        if (max_pen > 0.0) {
+            atomicMax(&state_atomic_cp[ST_MAX_PEN_BITS], bitcast<i32>(max_pen));
+        }
+        if (active_cnt > 0i) {
+            atomicAdd(&state_atomic_cp[ST_CONTACT_CNT], active_cnt);
+        }
+    }
+    workgroupBarrier();
+    if (use_mask && tid < 128u) {
+        wg_mask_ro[tid] = atomicLoad(&wg_bitmask[tid]);
+    }
+    storageBarrier();
+    workgroupBarrier();
+
+    // 2. Deterministic CSR velocity gather
+    for (var ai = tid; ai < n_act; ai = ai + 256u) {
+        let v = csr_r_cp[active_off + ai];
+        let im = pos_rw_cp[v].w;
+        if (im <= 0.0) { continue; }
+        let s = csr_r_cp[starts_off + v];
+        let e = min(csr_r_cp[starts_off + v + 1u], max_ent);
+        var dv = vec3<f32>(0.0);
+        var any_hit = false;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cp[entries_off + idx];
+            let ci = ent >> 2u;
+            if (use_mask) {
+                if ((wg_mask_ro[ci >> 5u] & (1u << (ci & 31u))) == 0u) { continue; }
+            } else {
+                if (contacts_rw_cp[ci].lambda_n <= 0.0) { continue; }
+            }
+            let wk = corner_weight_rw(ci, ent & 3u);
+            if (abs(wk) <= 1e-8) { continue; }
+            let imp = vec3<f32>(contacts_rw_cp[ci].step_ix, contacts_rw_cp[ci].step_iy, contacts_rw_cp[ci].step_iz);
+            dv = dv + imp * (wk * im);
+            any_hit = true;
+        }
+        if (any_hit) {
+            let v4 = vel_rw_cp[v];
+            vel_rw_cp[v] = vec4<f32>(v4.xyz + dv, v4.w);
+        }
+    }
+}
+
+// --- Multi-WG Direct Non-Atomic Kernels with L1-Resident Bitmasks & c_val Reuse ---
+@compute @workgroup_size(64)
+fn contact_eval_active(
+    @builtin(workgroup_id) wgid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let tid = lid.x;
+    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
+    if (tid == 0u) {
+        wg_cp_hdr = vec2<u32>(csr_r_cp[3u * n_pad + 1u], 0u);
+    }
+    let n_cand = workgroupUniformLoad(&wg_cp_hdr).x;
+    if (n_cand == 0u) { return; }
+    let bits_stride = (u_cp.max_contacts + 31u) / 32u;
+    let stride = num_wgs.x * 64u;
+    for (var base = wgid.x * 64u; base < n_cand; base = base + stride) {
+        if (tid < 2u) { atomicStore(&wg_bits2[tid], 0u); }
+        workgroupBarrier();
+        let ci = base + tid;
+        if (ci < n_cand) {
+            let d_tgt = contacts_rw_cp[ci].d_target;
+            if (d_tgt > 0.0) {
+                let c = contacts_rw_cp[ci];
+                let p0 = pos_rw_cp[c.v0].xyz;
+                let p1 = pos_rw_cp[c.v1].xyz;
+                let p2 = pos_rw_cp[c.v2].xyz;
+                let p3 = pos_rw_cp[c.v3].xyz;
+                let r = c.w0 * p0 + c.w1 * p1 + c.w2 * p2 + c.w3 * p3;
+                let sn = vec3<f32>(c.snx, c.sny, c.snz);
+                let c_val = dot(r, sn) - d_tgt;
+                if (c_val < 0.0 || c.lambda_n > 0.0) {
+                    atomicOr(&wg_bits2[tid >> 5u], 1u << (tid & 31u));
+                    contacts_rw_cp[ci].step_ix = c_val;
+                }
+            }
+        }
+        workgroupBarrier();
+        if (tid < 2u) {
+            let word = (base >> 5u) + tid;
+            if (word < bits_stride) {
+                contact_bits_rw_cp[word] = atomicLoad(&wg_bits2[tid]);
+            }
+        }
+        workgroupBarrier();
+    }
+}
+
+@compute @workgroup_size(64)
+fn contact_eval_dl(
+    @builtin(workgroup_id) wgid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let tid = lid.x;
+    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
+    if (tid == 0u) {
+        wg_cp_hdr = vec2<u32>(csr_r_cp[3u * n_pad + 1u], 0u);
+    }
+    let n_cand = workgroupUniformLoad(&wg_cp_hdr).x;
+    if (n_cand == 0u) { return; }
+    let write_lam = (d_arg.flags & 1u) != 0u;
+    let bits_stride = (u_cp.max_contacts + 31u) / 32u;
+    let stride = num_wgs.x * 64u;
+
+    for (var base = wgid.x * 64u; base < n_cand; base = base + stride) {
+        let w_base = base >> 5u;
+        if (tid == 0u) {
+            let m0 = contact_bits_rw_cp[w_base];
+            let m1 = select(0u, contact_bits_rw_cp[w_base + 1u], w_base + 1u < bits_stride);
+            wg_cp_hdr = vec2<u32>(m0, m1);
+            if (write_lam) {
+                atomicStore(&wg_bits2[0u], 0u);
+                atomicStore(&wg_bits2[1u], 0u);
+            }
+        }
+        let masks = workgroupUniformLoad(&wg_cp_hdr);
+        if ((masks.x | masks.y) == 0u) {
+            if (write_lam && tid < 2u && w_base + tid < bits_stride) {
+                contact_bits_rw_cp[bits_stride + w_base + tid] = 0u;
+            }
+            continue;
+        }
+        let ci = base + tid;
+        if (ci < n_cand) {
+            let mask_w = select(masks.x, masks.y, (tid & 32u) != 0u);
+            if ((mask_w & (1u << (tid & 31u))) != 0u) {
+                let c = contacts_rw_cp[ci];
+                let c_val = c.step_ix;
+                var final_lam = c.lambda_n;
+                var imp = vec3<f32>(0.0);
+                if (c_val < 0.0 || c.lambda_n > 0.0) {
+                    let im0 = pos_rw_cp[c.v0].w * u_cp.inv_mass_scale;
+                    let im1 = pos_rw_cp[c.v1].w * u_cp.inv_mass_scale;
+                    let im2 = pos_rw_cp[c.v2].w * u_cp.inv_mass_scale;
+                    let im3 = pos_rw_cp[c.v3].w * u_cp.inv_mass_scale;
+                    let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+                    if (w_sum >= 1e-12) {
+                        let alpha_c = u_cp.alpha_contact;
+                        let raw_dl = (-c_val - alpha_c * c.lambda_n) / (w_sum + alpha_c);
+                        let target_l = max(c.lambda_n + raw_dl, 0.0);
+                        let diff_l = target_l - c.lambda_n;
+                        if (abs(diff_l) >= 1e-14) {
+                            let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
+                                + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
+                                + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
+                                + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
+                            let omega = select(1.0, clamp(w_sum / maj_den, 0.0, 1.0), maj_den > 1e-12);
+                            let dl = omega * diff_l;
+                            let sn = vec3<f32>(c.snx, c.sny, c.snz);
+                            imp = sn * dl;
+                            final_lam = max(c.lambda_n + dl, 0.0);
+                            contacts_rw_cp[ci].lambda_n = final_lam;
+                        }
+                    }
+                }
+                contacts_rw_cp[ci].step_ix = imp.x;
+                contacts_rw_cp[ci].step_iy = imp.y;
+                contacts_rw_cp[ci].step_iz = imp.z;
+                if (write_lam && final_lam > 0.0) {
+                    atomicOr(&wg_bits2[tid >> 5u], 1u << (tid & 31u));
+                }
+            }
+        }
+        if (write_lam) {
+            workgroupBarrier();
+            if (tid < 2u) {
+                let word = (base >> 5u) + tid;
+                if (word < bits_stride) {
+                    contact_bits_rw_cp[bits_stride + word] = atomicLoad(&wg_bits2[tid]);
+                }
+            }
+            workgroupBarrier();
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn contact_friction_eval(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_cand = csr_r_cp[3u * n_pad + 1u];
+    if (n_cand == 0u) { return; }
+    let bits_stride = (u_cp.max_contacts + 31u) / 32u;
+    let stride = num_wgs.x * 64u;
+    let mu = u_cp.contact_friction;
+    var force_mn_sum = 0i;
+
+    for (var ci = gid.x; ci < n_cand; ci = ci + stride) {
+        if ((contact_bits_rw_cp[bits_stride + (ci >> 5u)] & (1u << (ci & 31u))) == 0u) { continue; }
+        let c = contacts_rw_cp[ci];
+        let fn_c = c.lambda_n * u_cp.inv_dt_sq;
+        force_mn_sum = force_mn_sum + i32(clamp(fn_c * CONTACT_FORCE_MN_SCALE, 0.0, 2e8));
+        var imp_t = vec3<f32>(0.0);
+        if (mu > 1e-4) {
+            let p0 = pos_rw_cp[c.v0];
+            let p1 = pos_rw_cp[c.v1];
+            let p2 = pos_rw_cp[c.v2];
+            let p3 = pos_rw_cp[c.v3];
+            let dp = c.w0 * (p0.xyz - prev_pos_r_cp[c.v0].xyz)
+                + c.w1 * (p1.xyz - prev_pos_r_cp[c.v1].xyz)
+                + c.w2 * (p2.xyz - prev_pos_r_cp[c.v2].xyz)
+                + c.w3 * (p3.xyz - prev_pos_r_cp[c.v3].xyz);
+            let sn = vec3<f32>(c.snx, c.sny, c.snz);
+            let t_vec = dp - dot(dp, sn) * sn;
+            let t_len = length(t_vec);
+            if (t_len > 1e-11) {
+                let im0 = p0.w * u_cp.inv_mass_scale;
+                let im1 = p1.w * u_cp.inv_mass_scale;
+                let im2 = p2.w * u_cp.inv_mass_scale;
+                let im3 = p3.w * u_cp.inv_mass_scale;
+                let w_sum = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+                if (w_sum >= 1e-12) {
+                    let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
+                        + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
+                        + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
+                        + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
+                    let omega = select(1.0, clamp(w_sum / maj_den, 0.0, 1.0), maj_den > 1e-12);
+                    let dl_t = min(omega * t_len / w_sum, mu * c.lambda_n);
+                    imp_t = t_vec * (-dl_t / t_len);
+                }
+            }
+        }
+        contacts_rw_cp[ci].step_ix = imp_t.x;
+        contacts_rw_cp[ci].step_iy = imp_t.y;
+        contacts_rw_cp[ci].step_iz = imp_t.z;
+    }
+    if (force_mn_sum != 0i) {
+        atomicAdd(&state_atomic_cp[ST_CONTACT_FORCE_MN], force_mn_sum);
+    }
+}
+
+@compute @workgroup_size(64)
+fn contact_damp_vel_eval(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_cand = csr_r_cp[3u * n_pad + 1u];
+    if (n_cand == 0u) { return; }
+    let is_last_sub = (d_arg.flags & 1u) != 0u;
+    let bits_stride = (u_cp.max_contacts + 31u) / 32u;
+    let stride = num_wgs.x * 64u;
+    var max_pen = 0.0;
+    var active_cnt = 0i;
+
+    for (var ci = gid.x; ci < n_cand; ci = ci + stride) {
+        let has_lam = (contact_bits_rw_cp[bits_stride + (ci >> 5u)] & (1u << (ci & 31u))) != 0u;
+        if (!is_last_sub && !has_lam) { continue; }
+        let d_tgt = contacts_rw_cp[ci].d_target;
+        if (d_tgt <= 0.0) { continue; }
+        let c = contacts_rw_cp[ci];
+        let lam = c.lambda_n;
+        if (is_last_sub) {
+            let r = c.w0 * pos_rw_cp[c.v0].xyz
+                + c.w1 * pos_rw_cp[c.v1].xyz
+                + c.w2 * pos_rw_cp[c.v2].xyz
+                + c.w3 * pos_rw_cp[c.v3].xyz;
+            let sep = dot(r, vec3<f32>(c.snx, c.sny, c.snz));
+            let pen_mm = max(d_tgt - sep, 0.0) * 1000.0;
+            max_pen = max(max_pen, pen_mm);
+            if (lam > 0.0 || sep < d_tgt) {
+                active_cnt = active_cnt + 1i;
+            }
+        }
+        if (!has_lam) { continue; }
+        var imp = vec3<f32>(0.0);
+        let rv = c.w0 * vel_rw_cp[c.v0].xyz
+            + c.w1 * vel_rw_cp[c.v1].xyz
+            + c.w2 * vel_rw_cp[c.v2].xyz
+            + c.w3 * vel_rw_cp[c.v3].xyz;
+        let sn = vec3<f32>(c.snx, c.sny, c.snz);
+        let rel_vn = dot(rv, sn);
+        if (rel_vn < -1e-8) {
+            let im0 = pos_rw_cp[c.v0].w;
+            let im1 = pos_rw_cp[c.v1].w;
+            let im2 = pos_rw_cp[c.v2].w;
+            let im3 = pos_rw_cp[c.v3].w;
+            let denom = c.w0 * c.w0 * im0 + c.w1 * c.w1 * im1 + c.w2 * c.w2 * im2 + c.w3 * c.w3 * im3;
+            if (denom >= 1e-11) {
+                let maj_den = im0 * abs(c.w0) * vcf_rw_cp[c.v0].w
+                    + im1 * abs(c.w1) * vcf_rw_cp[c.v1].w
+                    + im2 * abs(c.w2) * vcf_rw_cp[c.v2].w
+                    + im3 * abs(c.w3) * vcf_rw_cp[c.v3].w;
+                let omega = select(1.0, clamp(denom / maj_den, 0.0, 1.0), maj_den > 1e-11);
+                let j_n = omega * (rel_vn * 0.75) / denom;
+                imp = -sn * j_n;
+            }
+        }
+        contacts_rw_cp[ci].step_ix = imp.x;
+        contacts_rw_cp[ci].step_iy = imp.y;
+        contacts_rw_cp[ci].step_iz = imp.z;
+    }
+    if (is_last_sub) {
+        if (max_pen > 0.0) {
+            atomicMax(&state_atomic_cp[ST_MAX_PEN_BITS], bitcast<i32>(max_pen));
+        }
+        if (active_cnt > 0i) {
+            atomicAdd(&state_atomic_cp[ST_CONTACT_CNT], active_cnt);
+        }
+    }
 }
 
 @compute @workgroup_size(64)
@@ -3020,22 +3858,184 @@ fn finalize_vert_contact_force(@builtin(global_invocation_id) gid: vec3<u32>) {
     vcf_rw_cp[i] = vec4<f32>(f_avg, p_kpa);
 }
 
+// ============================================================================
+// PASS 7D: RO L1-Cached Multi-WG Contact Gather Passes with L1 Bitmask Skip!
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_cg: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> pos_rw_cg: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel_rw_cg: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> contacts_r_cg: array<ContactConstraintGpu>;
+@group(0) @binding(4) var<storage, read> csr_r_cg: array<u32>;
+@group(0) @binding(5) var<storage, read_write> vcf_rw_cg: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> contact_bits_r_cg: array<u32>;
+
+fn corner_weight_ro(ci: u32, k: u32) -> f32 {
+    if (k == 0u) { return contacts_r_cg[ci].w0; }
+    if (k == 1u) { return contacts_r_cg[ci].w1; }
+    if (k == 2u) { return contacts_r_cg[ci].w2; }
+    return contacts_r_cg[ci].w3;
+}
+
 @compute @workgroup_size(64)
-fn contact_post_telemetry(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let ci = gid.x;
-    let n_pad = max(((u_cp.num_verts + 255u) / 256u) * 256u, 256u);
-    let cnt = csr_r_cp[3u * n_pad + 257u];
-    if (ci >= cnt) { return; }
-    let c = contacts_rw_cp[ci];
-    let r = c.w0 * pos_rw_cp[c.v0].xyz
-        + c.w1 * pos_rw_cp[c.v1].xyz
-        + c.w2 * pos_rw_cp[c.v2].xyz
-        + c.w3 * pos_rw_cp[c.v3].xyz;
-    let sep = dot(r, vec3<f32>(c.snx, c.sny, c.snz));
-    let pen_mm = max(c.d_target - sep, 0.0) * 1000.0;
-    atomicMax(&state_atomic_cp[ST_MAX_PEN_BITS], bitcast<i32>(pen_mm));
-    if (c.lambda_n > 0.0 || sep < c.d_target) {
-        atomicAdd(&state_atomic_cp[ST_CONTACT_CNT], 1);
+fn contact_eval_vert_deg(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_cg.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_act = csr_r_cg[3u * n_pad + 2u];
+    if (n_act == 0u) { return; }
+    let starts_off = n_pad;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    let max_ent = u_cg.max_contacts * 4u;
+    let use_lambda_only = (d_arg.flags & 1u) != 0u;
+    let bits_off = select(0u, (u_cg.max_contacts + 31u) / 32u, use_lambda_only);
+    let stride = num_wgs.x * 64u;
+
+    for (var ai = gid.x; ai < n_act; ai = ai + stride) {
+        let v = csr_r_cg[active_off + ai];
+        let s = csr_r_cg[starts_off + v];
+        let e = min(csr_r_cg[starts_off + v + 1u], max_ent);
+        var deg = 0.0;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cg[entries_off + idx];
+            let ci = ent >> 2u;
+            if ((contact_bits_r_cg[bits_off + (ci >> 5u)] & (1u << (ci & 31u))) == 0u) { continue; }
+            let wk = abs(corner_weight_ro(ci, ent & 3u));
+            if (wk > 1e-8) { deg = deg + wk; }
+        }
+        let cur = vcf_rw_cg[v];
+        vcf_rw_cg[v] = vec4<f32>(cur.xyz, deg);
+    }
+}
+
+@compute @workgroup_size(64)
+fn contact_gather_pos(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_cg.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_act = csr_r_cg[3u * n_pad + 2u];
+    if (n_act == 0u) { return; }
+    let starts_off = n_pad;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    let max_ent = u_cg.max_contacts * 4u;
+    let stride = num_wgs.x * 64u;
+
+    for (var ai = gid.x; ai < n_act; ai = ai + stride) {
+        let v = csr_r_cg[active_off + ai];
+        let p4 = pos_rw_cg[v];
+        let im = p4.w * u_cg.inv_mass_scale;
+        if (im <= 0.0) { continue; }
+        let s = csr_r_cg[starts_off + v];
+        let e = min(csr_r_cg[starts_off + v + 1u], max_ent);
+        var dp = vec3<f32>(0.0);
+        var any_hit = false;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cg[entries_off + idx];
+            let ci = ent >> 2u;
+            if ((contact_bits_r_cg[ci >> 5u] & (1u << (ci & 31u))) == 0u) { continue; }
+            let wk = corner_weight_ro(ci, ent & 3u);
+            if (abs(wk) <= 1e-8) { continue; }
+            let imp = vec3<f32>(contacts_r_cg[ci].step_ix, contacts_r_cg[ci].step_iy, contacts_r_cg[ci].step_iz);
+            dp = dp + imp * (wk * im);
+            any_hit = true;
+        }
+        if (any_hit) {
+            pos_rw_cg[v] = vec4<f32>(p4.xyz + dp, p4.w);
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn contact_gather_fric_and_force(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_cg.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_act = csr_r_cg[3u * n_pad + 2u];
+    if (n_act == 0u) { return; }
+    let starts_off = n_pad;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    let max_ent = u_cg.max_contacts * 4u;
+    let has_fric = (d_arg.flags & 1u) != 0u;
+    let bits_stride = (u_cg.max_contacts + 31u) / 32u;
+    let stride = num_wgs.x * 64u;
+
+    for (var ai = gid.x; ai < n_act; ai = ai + stride) {
+        let v = csr_r_cg[active_off + ai];
+        let s = csr_r_cg[starts_off + v];
+        let e = min(csr_r_cg[starts_off + v + 1u], max_ent);
+        let p4 = pos_rw_cg[v];
+        let im = p4.w * u_cg.inv_mass_scale;
+        let do_pos = has_fric && im > 0.0;
+        var dp = vec3<f32>(0.0);
+        var f_add = vec3<f32>(0.0);
+        var any_hit = false;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cg[entries_off + idx];
+            let ci = ent >> 2u;
+            if ((contact_bits_r_cg[bits_stride + (ci >> 5u)] & (1u << (ci & 31u))) == 0u) { continue; }
+            let wk = corner_weight_ro(ci, ent & 3u);
+            if (abs(wk) <= 1e-8) { continue; }
+            any_hit = true;
+            if (do_pos) {
+                let imp = vec3<f32>(contacts_r_cg[ci].step_ix, contacts_r_cg[ci].step_iy, contacts_r_cg[ci].step_iz);
+                dp = dp + imp * (wk * im);
+            }
+            let fn_c = contacts_r_cg[ci].lambda_n * u_cg.inv_dt_sq;
+            let sn = vec3<f32>(contacts_r_cg[ci].snx, contacts_r_cg[ci].sny, contacts_r_cg[ci].snz);
+            f_add = f_add + sn * (fn_c * wk);
+        }
+        if (any_hit) {
+            if (do_pos) {
+                pos_rw_cg[v] = vec4<f32>(p4.xyz + dp, p4.w);
+            }
+            let cur = vcf_rw_cg[v];
+            vcf_rw_cg[v] = vec4<f32>(cur.xyz + f_add, cur.w);
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn contact_gather_vel(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let n_pad = max(((u_cg.num_verts + 255u) / 256u) * 256u, 256u);
+    let n_act = csr_r_cg[3u * n_pad + 2u];
+    if (n_act == 0u) { return; }
+    let starts_off = n_pad;
+    let active_off = 3u * n_pad + 3u;
+    let entries_off = 4u * n_pad + 3u;
+    let max_ent = u_cg.max_contacts * 4u;
+    let bits_stride = (u_cg.max_contacts + 31u) / 32u;
+    let stride = num_wgs.x * 64u;
+
+    for (var ai = gid.x; ai < n_act; ai = ai + stride) {
+        let v = csr_r_cg[active_off + ai];
+        let im = pos_rw_cg[v].w;
+        if (im <= 0.0) { continue; }
+        let s = csr_r_cg[starts_off + v];
+        let e = min(csr_r_cg[starts_off + v + 1u], max_ent);
+        var dv = vec3<f32>(0.0);
+        var any_hit = false;
+        for (var idx = s; idx < e; idx = idx + 1u) {
+            let ent = csr_r_cg[entries_off + idx];
+            let ci = ent >> 2u;
+            if ((contact_bits_r_cg[bits_stride + (ci >> 5u)] & (1u << (ci & 31u))) == 0u) { continue; }
+            let wk = corner_weight_ro(ci, ent & 3u);
+            if (abs(wk) <= 1e-8) { continue; }
+            let imp = vec3<f32>(contacts_r_cg[ci].step_ix, contacts_r_cg[ci].step_iy, contacts_r_cg[ci].step_iz);
+            dv = dv + imp * (wk * im);
+            any_hit = true;
+        }
+        if (any_hit) {
+            let v4 = vel_rw_cg[v];
+            vel_rw_cg[v] = vec4<f32>(v4.xyz + dv, v4.w);
+        }
     }
 }
 
@@ -3336,117 +4336,84 @@ fn build_seam_lines(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // ============================================================================
-// PASS 11: GPU Spatial-Hash Non-Adjacent Edge-Triangle Intersection Counter (6 storage buffers)
+// PASS 11: GPU Stackless Rope LBVH Non-Adjacent Edge-Triangle Intersection Counter (5 storage buffers)
 // ============================================================================
 @group(0) @binding(0) var<uniform> u_isect: SimUniforms;
 @group(0) @binding(1) var<storage, read> pos_r_isect: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> edge_geom_r_isect: array<EdgeContactGeomGpu>;
-@group(0) @binding(3) var<storage, read> tri_geom_r_isect: array<TriContactGeomGpu>;
+@group(0) @binding(2) var<storage, read> prim_geom_r_isect: array<u32>;
+@group(0) @binding(3) var<storage, read> lbvh_nodes_r_isect: array<vec4<u32>>;
 @group(0) @binding(4) var<storage, read> vert_cmeta_isect: array<i32>;
-@group(0) @binding(5) var<storage, read> hash_data_isect: array<u32>;
-@group(0) @binding(6) var<storage, read_write> state_atomic_isect: array<atomic<i32>>;
+@group(0) @binding(5) var<storage, read_write> state_atomic_isect: array<atomic<i32>>;
 
 @compute @workgroup_size(64)
 fn detect_mesh_intersections(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let e = gid.x;
-    if (e >= u_isect.num_edges) { return; }
+    let e_li = gid.x;
+    if (e_li >= u_isect.num_edges || u_isect.num_tris == 0u) { return; }
 
-    let eg = edge_geom_r_isect[e];
-    let p0 = pos_r_isect[eg.v0].xyz;
-    let p1 = pos_r_isect[eg.v1].xyz;
+    let n_t = u_isect.num_tris;
+    let eb = n_t * 8u + e_li * 12u;
+    let ev0 = prim_geom_r_isect[eb + 0u];
+    let ev1 = prim_geom_r_isect[eb + 1u];
+    let wg0 = bitcast<i32>(prim_geom_r_isect[eb + 2u]);
+    let wg1 = bitcast<i32>(prim_geom_r_isect[eb + 3u]);
+
+    let p0 = pos_r_isect[ev0].xyz;
+    let p1 = pos_r_isect[ev1].xyz;
     let d = p1 - p0;
     let emin = min(p0, p1);
     let emax = max(p0, p1);
-    let wg0 = i32(eg.wg0);
-    let wg1 = i32(eg.wg1);
+    let t_total = lbvh_node_count(n_t);
+    let qe_lo = lbvh_quant_lo(emin, u_isect.lbvh_qmin.xyz, u_isect.lbvh_qscale.xyz);
+    let qe_hi = lbvh_quant_hi(emax, u_isect.lbvh_qmin.xyz, u_isect.lbvh_qscale.xyz);
 
-    let inv_cell = 1.0 / max(u_isect.contact_cell, 1e-4);
-    let ix0 = i32(floor(emin.x * inv_cell));
-    let ix1 = min(i32(floor(emax.x * inv_cell)), ix0 + 5);
-    let iy0 = i32(floor(emin.y * inv_cell));
-    let iy1 = min(i32(floor(emax.y * inv_cell)), iy0 + 5);
-    let iz0 = i32(floor(emin.z * inv_cell));
-    let iz1 = min(i32(floor(emax.z * inv_cell)), iz0 + 5);
-
-    var seen = array<u32, 32>();
-    var n_seen = 0u;
     var hits = 0i;
-    let pad = vec3<f32>(1e-4);
+    var node = 0u;
+    while (node < t_total) {
+        let nd = lbvh_nodes_r_isect[node];
+        let hit = qe_hi.x >= (nd.x & 0xFFFFu) && qe_lo.x <= (nd.y >> 16u)
+            && qe_hi.y >= (nd.x >> 16u) && qe_lo.y <= (nd.z & 0xFFFFu)
+            && qe_hi.z >= (nd.y & 0xFFFFu) && qe_lo.z <= (nd.z >> 16u);
+        let is_leaf = (nd.w & 0x80000000u) != 0u;
+        if (!hit) {
+            node = select(nd.w, node + 1u, is_leaf);
+            continue;
+        }
+        node = node + 1u;
+        if (!is_leaf) {
+            continue;
+        }
+        let m = nd.w & 0x7FFFFFFFu;
+        let tb = m * 8u;
+        let wga = bitcast<i32>(prim_geom_r_isect[tb + 4u]);
+        let wgb = bitcast<i32>(prim_geom_r_isect[tb + 5u]);
+        let wgc = bitcast<i32>(prim_geom_r_isect[tb + 6u]);
+        if (wg0 == wga || wg0 == wgb || wg0 == wgc
+            || wg1 == wga || wg1 == wgb || wg1 == wgc)
+        {
+            continue;
+        }
 
-    for (var ix = ix0; ix <= ix1; ix = ix + 1) {
-        for (var iy = iy0; iy <= iy1; iy = iy + 1) {
-            for (var iz = iz0; iz <= iz1; iz = iz + 1) {
-                let h = hash_cell(ix, iy, iz);
-                let b_start = hash_data_isect[HASH_OFF_STARTS + h];
-                let b_end = min(hash_data_isect[HASH_OFF_STARTS + h + 1u], u_isect.max_hash_entries);
-                for (var bi = b_start; bi < b_end; bi = bi + 1u) {
-                    let t = hash_data_isect[HASH_OFF_ENTRIES + bi];
-                    let tg = tri_geom_r_isect[t];
-
-                    let pa = pos_r_isect[tg.i0].xyz;
-                    let pb = pos_r_isect[tg.i1].xyz;
-                    let pc = pos_r_isect[tg.i2].xyz;
-                    let tmin = min(min(pa, pb), pc) - pad;
-                    let tmax = max(max(pa, pb), pc) + pad;
-                    let tx0 = i32(floor(tmin.x * inv_cell));
-                    let tx1 = min(i32(floor(tmax.x * inv_cell)), tx0 + 5);
-                    let ty0 = i32(floor(tmin.y * inv_cell));
-                    let ty1 = min(i32(floor(tmax.y * inv_cell)), ty0 + 5);
-                    let tz0 = i32(floor(tmin.z * inv_cell));
-                    let tz1 = min(i32(floor(tmax.z * inv_cell)), tz0 + 5);
-                    if (ix < tx0 || ix > tx1 || iy < ty0 || iy > ty1 || iz < tz0 || iz > tz1) {
-                        continue;
-                    }
-                    if (ix != max(ix0, tx0) || iy != max(iy0, ty0) || iz != max(iz0, tz0)) {
-                        continue;
-                    }
-                    if (emax.x < tmin.x || emin.x > tmax.x
-                        || emax.y < tmin.y || emin.y > tmax.y
-                        || emax.z < tmin.z || emin.z > tmax.z)
-                    {
-                        continue;
-                    }
-
-                    let wga = vert_cmeta_isect[tg.i0 * 4u + 3u];
-                    let wgb = vert_cmeta_isect[tg.i1 * 4u + 3u];
-                    let wgc = vert_cmeta_isect[tg.i2 * 4u + 3u];
-                    if (wg0 == wga || wg0 == wgb || wg0 == wgc
-                        || wg1 == wga || wg1 == wgb || wg1 == wgc)
-                    {
-                        continue;
-                    }
-
-                    var dup = false;
-                    for (var si = 0u; si < n_seen; si = si + 1u) {
-                        if (seen[si] == t) {
-                            dup = true;
-                            break;
-                        }
-                    }
-                    if (dup) { continue; }
-                    if (n_seen < 32u) {
-                        seen[n_seen] = t;
-                        n_seen = n_seen + 1u;
-                    }
-
-                    let e1 = pb - pa;
-                    let e2 = pc - pa;
-                    let hv = cross(d, e2);
-                    let det = dot(e1, hv);
-                    if (abs(det) < 1e-10) { continue; }
-                    let inv_det = 1.0 / det;
-                    let sv = p0 - pa;
-                    let u = dot(sv, hv) * inv_det;
-                    if (u <= 1e-4 || u >= 1.0 - 1e-4) { continue; }
-                    let qv = cross(sv, e1);
-                    let v = dot(d, qv) * inv_det;
-                    if (v <= 1e-4 || u + v >= 1.0 - 1e-4) { continue; }
-                    let seg_t = dot(e2, qv) * inv_det;
-                    if (seg_t > 1e-4 && seg_t < 1.0 - 1e-4) {
-                        hits = hits + 1i;
-                    }
-                }
-            }
+        let ti0 = prim_geom_r_isect[tb + 0u];
+        let ti1 = prim_geom_r_isect[tb + 1u];
+        let ti2 = prim_geom_r_isect[tb + 2u];
+        let pa = pos_r_isect[ti0].xyz;
+        let pb = pos_r_isect[ti1].xyz;
+        let pc = pos_r_isect[ti2].xyz;
+        let e1 = pb - pa;
+        let e2 = pc - pa;
+        let hv = cross(d, e2);
+        let det = dot(e1, hv);
+        if (abs(det) < 1e-10) { continue; }
+        let inv_det = 1.0 / det;
+        let sv = p0 - pa;
+        let u = dot(sv, hv) * inv_det;
+        if (u <= 1e-4 || u >= 1.0 - 1e-4) { continue; }
+        let qv = cross(sv, e1);
+        let v = dot(d, qv) * inv_det;
+        if (v <= 1e-4 || u + v >= 1.0 - 1e-4) { continue; }
+        let seg_t = dot(e2, qv) * inv_det;
+        if (seg_t > 1e-4 && seg_t < 1.0 - 1e-4) {
+            hits = hits + 1i;
         }
     }
 
