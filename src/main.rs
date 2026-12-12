@@ -18,6 +18,10 @@ mod tests_vbd;
 mod tests_gpu_perf;
 #[cfg(test)]
 mod tests_gpu_containers;
+#[cfg(test)]
+mod tests_arm50_opt;
+#[cfg(test)]
+mod tests_gpu_vbd;
 
 use eframe::egui;
 

@@ -151,7 +151,11 @@ fn build_solver(
 ) -> ActiveSolver {
     let method = prefs.solver_method;
     let mut solver = if use_gpu && method.supports_gpu() {
-        ActiveSolver::Gpu(Box::new(GpuInflatableSolver::new(gpu_ctx.clone(), project)))
+        let mut g = GpuInflatableSolver::new(gpu_ctx.clone(), project);
+        if method == SolverMethod::Vbd {
+            g.set_use_vbd(true);
+        }
+        ActiveSolver::Gpu(Box::new(g))
     } else {
         let mut c = InflatableSolver::new(project);
         c.set_method(method);
@@ -1369,6 +1373,9 @@ impl PressurePatternLabApp {
                 .on_hover_text("Solver method. Newton-IPC runs on the CPU.\nSwitching restarts the simulation.");
             if self.prefs.solver_method != prev_m {
                 let m = self.prefs.solver_method;
+                if m == SolverMethod::Vbd && !self.use_gpu {
+                    self.use_gpu = true;
+                }
                 self.rebuild_solver(false);
                 self.sync_prefs_from_state();
                 self.status_log.push(if m.is_available() {
@@ -1391,7 +1398,7 @@ impl PressurePatternLabApp {
             if ui
                 .add_enabled(gpu_ok, egui::Button::selectable(self.use_gpu && gpu_ok, backend_lbl))
                 .on_hover_text(backend_tip)
-                .on_disabled_hover_text("GPU backend supports only the XPBD solver.")
+                .on_disabled_hover_text("GPU backend supports XPBD and VBD solvers.")
                 .clicked()
             {
                 self.use_gpu = !self.use_gpu;

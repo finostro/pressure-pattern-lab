@@ -1244,6 +1244,9 @@ pub struct GpuInflatableSolver {
     vert_contact_force_buf: wgpu::Buffer,
     ogc_state_buf: wgpu::Buffer,
     vel_buf: wgpu::Buffer,
+    tri_aux_buf: wgpu::Buffer,
+    vert_tri_csr_buf: wgpu::Buffer,
+    tri_woven_buf: wgpu::Buffer,
     tri_lambdas_buf: wgpu::Buffer,
     stitches_buf: wgpu::Buffer,
     edges_buf: wgpu::Buffer,
@@ -1295,6 +1298,9 @@ pub struct GpuInflatableSolver {
 
     pipelines: ComputePipelines,
     smem_pipes: Option<SmemFastPipes>,
+    pub use_vbd: bool,
+    pub vbd_config: crate::sim::gpu_vbd::VbdGpuConfig,
+    vbd: Option<crate::sim::gpu_vbd::GpuVbdState>,
 
     // Double-buffered async telemetry readback
     readback_slots: [ReadbackSlot; 2],
@@ -3355,6 +3361,9 @@ impl GpuInflatableSolver {
             vert_contact_force_buf,
             ogc_state_buf,
             vel_buf,
+            tri_aux_buf,
+            vert_tri_csr_buf,
+            tri_woven_buf,
             tri_lambdas_buf,
             stitches_buf,
             edges_buf,
@@ -3401,6 +3410,9 @@ impl GpuInflatableSolver {
             delta_fixed_slots,
             pipelines,
             smem_pipes,
+            use_vbd: false,
+            vbd_config: crate::sim::gpu_vbd::VbdGpuConfig::default(),
+            vbd: None,
             readback_slots,
             readback_cursor: 0,
             readback_generation: 0,
@@ -4042,6 +4054,102 @@ impl GpuInflatableSolver {
         self.global_clamps_enabled = !enabled;
     }
 
+    pub fn set_use_vbd(&mut self, enabled: bool) {
+        self.use_vbd = enabled;
+        if enabled && self.vbd.is_none() {
+            let vbd = crate::sim::gpu_vbd::build_gpu_vbd_state(
+                &self.ctx.device,
+                self.ctx.is_hardware_gpu,
+                &self.mesh,
+                &self.sim_uniform_buf,
+                &self.pos_buf,
+                &self.prev_pos_buf,
+                &self.vel_buf,
+                &self.tri_aux_buf,
+                &self.vert_tri_csr_buf,
+                &self.tri_woven_buf,
+                &self.tri_lambdas_buf,
+                &self.mat_buf,
+                &self.bends_buf,
+                &self.stitches_buf,
+            );
+            self.vbd = Some(vbd);
+        }
+        self.sync_vbd_masses();
+    }
+
+    pub fn set_vbd_config(&mut self, cfg: crate::sim::gpu_vbd::VbdGpuConfig) {
+        self.vbd_config = cfg;
+        self.sync_vbd_masses();
+    }
+
+    pub fn vbd_color_stats(&self) -> Option<(u32, usize, u32, usize)> {
+        self.vbd
+            .as_ref()
+            .map(|v| (v.num_nodes, v.num_colors, v.num_hubs, v.num_hub_colors))
+    }
+
+    pub fn vbd_debug_summary(&self) -> Option<&str> {
+        self.vbd.as_ref().map(|v| v.debug_summary.as_str())
+    }
+
+    /// Estimate per-frame elastic constraint compute dispatches (XPBD vs VBD) for RTX barrier analysis.
+    pub fn elastic_dispatches_per_frame(&self, substeps: usize, iterations: usize) -> (usize, usize) {
+        let xpbd_per_it = self.stitch_color_plan.steps.len()
+            + if self.material.is_orthotropic() {
+                self.tri_color_plan.steps.len()
+            } else {
+                self.edge_color_plan.steps.len()
+            };
+        let xpbd_bends = self.bend_color_plan.steps.len();
+        let xpbd_total = substeps * (iterations * xpbd_per_it + xpbd_bends);
+        let vbd_total = if let Some(ref vbd) = self.vbd {
+            let (vs, vi) = self.vbd_config.resolve_budget(substeps, iterations);
+            vs * vbd.node_dispatches_per_substep(vi)
+        } else {
+            0
+        };
+        (xpbd_total, vbd_total)
+    }
+
+    fn sync_vbd_masses(&mut self) {
+        if self.use_vbd && self.vbd_config.real_mass {
+            for i in 0..self.mesh.num_vertices {
+                if self.base_inv_mass[i] <= 0.0 {
+                    self.inv_mass[i] = 0.0;
+                } else {
+                    let mut m = self.true_mass[i].max(1e-7);
+                    for bw in &self.bound_weights {
+                        if bw.enabled && bw.mass_kg > 0.0 {
+                            for &(vi, wt) in &bw.bindings {
+                                if vi == i {
+                                    m += bw.mass_kg * wt;
+                                }
+                            }
+                        }
+                    }
+                    self.inv_mass[i] = 1.0 / m;
+                }
+            }
+            self.upload_vertex_forces_and_masses(self.step_count > 0);
+        } else if !self.use_vbd || !self.vbd_config.real_mass {
+            // Recompute standard effective inv_mass with bound weights
+            self.inv_mass.copy_from_slice(&self.base_inv_mass);
+            for bw in &self.bound_weights {
+                if !bw.enabled || bw.mass_kg <= 0.0 {
+                    continue;
+                }
+                for &(vi, wt) in &bw.bindings {
+                    if vi < self.inv_mass.len() && self.inv_mass[vi] > 0.0 {
+                        let m_eff = 1.0 / self.inv_mass[vi] + bw.mass_kg * wt;
+                        self.inv_mass[vi] = 1.0 / m_eff;
+                    }
+                }
+            }
+            self.upload_vertex_forces_and_masses(self.step_count > 0);
+        }
+    }
+
     fn effective_mass_ratio(&self) -> f64 {
         let s = self.last_inv_mass_scale.get().max(1e-9);
         let (eff, real) = self
@@ -4601,7 +4709,21 @@ impl GpuInflatableSolver {
             } else {
                 1.0
             };
-        let inv_mass_scale = fine_inertia_restore / (max_p / 20_000.0).max(1.0);
+        let inv_mass_scale = if self.use_vbd && self.vbd_config.real_mass {
+            1.0
+        } else if self.use_vbd {
+            // VBD's exact 3x3 Hessian handles high pressure with gentler sqrt mass scaling
+            // (exact 1.0x at <= 20 kPa, ~1.58x more responsive at 50 kPa than XPBD's linear floor).
+            let p_scale = (max_p / 20_000.0).max(1.0).sqrt();
+            let base = fine_inertia_restore / p_scale;
+            if self.settings.true_time_dynamics {
+                fine_inertia_restore / (max_p / 20_000.0).max(1.0)
+            } else {
+                base * (self.vbd_config.inv_mass_boost.clamp(0.5, 16.0) as f64)
+            }
+        } else {
+            fine_inertia_restore / (max_p / 20_000.0).max(1.0)
+        };
         self.last_inv_mass_scale.set(inv_mass_scale);
         let d_contact = enforcement_thickness_m(&self.material, avg_edge);
         let r_query = capture_radius_m(d_contact, avg_edge);
@@ -4830,8 +4952,12 @@ impl GpuInflatableSolver {
         ov: GpuStepOverrides,
         mut profiler: Option<(&wgpu::QuerySet, &mut Vec<(&'static str, u32, u32)>, &mut u32)>,
     ) {
-        let substeps = substeps.max(1);
-        let iterations = iterations.max(1);
+        let vbd_active = self.use_vbd && self.vbd.is_some();
+        let (substeps, iterations) = if vbd_active {
+            self.vbd_config.resolve_budget(substeps, iterations)
+        } else {
+            (substeps.max(1), iterations.max(1))
+        };
         let dt = frame_dt / (substeps as f64);
 
         // Smooth chamber pressure ramp (waits `seam_close_steps` for large open dart seams to zip shut)
@@ -5010,6 +5136,37 @@ impl GpuInflatableSolver {
             .queue
             .write_buffer(&self.sim_uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
+        if let Some(ref mut vbd) = self.vbd {
+            if self.use_vbd {
+                let mut vu = vbd.base_uniforms;
+                let mut vf = 0u32;
+                if self.material.is_orthotropic() {
+                    vf |= 1;
+                }
+                if !self.mesh.bending_pairs.is_empty() && uniforms.bend_alpha < 1e25 {
+                    vf |= 2;
+                }
+                if self.vbd_config.chebyshev_rho > 1e-4 {
+                    vf |= 4;
+                }
+                vu.flags = vf;
+                vu.sor_omega = self.vbd_config.sor_omega.clamp(1.0, 1.75);
+                vu.max_sweep_step = ((self.mesh.avg_edge_length_m * 0.5).max(0.005) * ov.disp_scale) as f32;
+                vu.e_warp_0 = if uniforms.inv_e_warp > 1e-24 { uniforms.inv_dt_sq / uniforms.inv_e_warp } else { 0.0 };
+                vu.e_weft_0 = if uniforms.inv_e_weft > 1e-24 { uniforms.inv_dt_sq / uniforms.inv_e_weft } else { 0.0 };
+                vu.e_warp_c0 = if uniforms.inv_e_warp_comp > 1e-24 { uniforms.inv_dt_sq / uniforms.inv_e_warp_comp } else { 0.0 };
+                vu.e_weft_c0 = if uniforms.inv_e_weft_comp > 1e-24 { uniforms.inv_dt_sq / uniforms.inv_e_weft_comp } else { 0.0 };
+                vu.g_bias_0 = if uniforms.inv_g_bias > 1e-24 { uniforms.inv_dt_sq / uniforms.inv_g_bias } else { 0.0 };
+                vu.g_lock_0 = if uniforms.inv_g_lock > 1e-24 { uniforms.inv_dt_sq / uniforms.inv_g_lock } else { 0.0 };
+                let b_ref = if uniforms.bend_alpha < 1e25 { uniforms.inv_dt_sq / uniforms.bend_alpha } else { 0.0 };
+                vu.b_ref_bits = b_ref.to_bits();
+                self.ctx
+                    .queue
+                    .write_buffer(&vbd.uniform_buf, 0, bytemuck::bytes_of(&vu));
+                vbd.sync_cheb_omegas(&self.ctx.queue, self.vbd_config.chebyshev_rho);
+            }
+        }
+
         let n_v = self.mesh.num_vertices as u32;
         let n_t = self.mesh.num_triangles as u32;
         let n_s = self.mesh.seam_stitches.len() as u32;
@@ -5046,18 +5203,35 @@ impl GpuInflatableSolver {
         } else {
             24
         };
-        let res_contact_boost = (0.025 / avg_edge_c).clamp(1.0, 2.0);
+        let res_contact_boost = if vbd_active {
+            1.0
+        } else {
+            (0.025 / avg_edge_c).clamp(1.0, 2.0)
+        };
         let bt_contact_boost = if ov.seam_gap_scale < 0.99 { 2.0 } else { 1.0 };
-        let base_contacts = if use_ogc { 6.0 } else { 9.0 };
+        let base_contacts = if vbd_active {
+            4.0
+        } else if use_ogc {
+            6.0
+        } else {
+            9.0
+        };
         let target_contacts =
             (base_contacts * res_contact_boost * bt_contact_boost).round() as usize;
-        let active_contact_stride = (substeps / target_contacts.max(6)).max(1);
+        let min_targets = if vbd_active { 4 } else { 6 };
+        let active_contact_stride = if vbd_active {
+            substeps.div_ceil(target_contacts.max(min_targets)).max(1)
+        } else {
+            (substeps / target_contacts.max(min_targets)).max(1)
+        };
         let contact_stride = if self.ogc_saturated_last_frame {
             (active_contact_stride / 2).max(1)
         } else if self.had_contacts_last_step || self.step_count < contact_warmup_until {
             active_contact_stride
+        } else if vbd_active {
+            substeps.div_ceil(min_targets).max(1)
         } else {
-            (substeps / 6).max(1)
+            (substeps / min_targets).max(1)
         };
         let has_friction = uniforms.contact_friction > 1e-4;
 
@@ -5105,6 +5279,13 @@ impl GpuInflatableSolver {
                 pass.dispatch_workgroups(wg_v, 1, 1);
             });
 
+            let vbd_pressure_stride = if vbd_active {
+                self.vbd_config.pressure_stride.max(1)
+            } else {
+                1
+            };
+            let vbd_use_cheb = vbd_active && self.vbd_config.chebyshev_rho > 1e-4 && iterations >= 2;
+
             for sub in 0..substeps {
                 let is_last_sub = sub + 1 == substeps;
 
@@ -5126,20 +5307,22 @@ impl GpuInflatableSolver {
                 }
 
                 // 1. Copy & seam-weld positions for watertight Step-1 pressure (single fused pass)
-                ts_mark!("pressure", {
-                    if n_wg > 0 {
-                        pass.set_pipeline(&self.pipelines.copy_and_weld_pressure_pos);
-                        pass.set_bind_group(0, &self.bg_weld, &[]);
-                        pass.dispatch_workgroups(n_wg.div_ceil(64), 1, 1);
-                    }
+                if sub == 0 || sub % vbd_pressure_stride == 0 || is_last_sub {
+                    ts_mark!("pressure", {
+                        if n_wg > 0 {
+                            pass.set_pipeline(&self.pipelines.copy_and_weld_pressure_pos);
+                            pass.set_bind_group(0, &self.bg_weld, &[]);
+                            pass.dispatch_workgroups(n_wg.div_ceil(64), 1, 1);
+                        }
 
-                    // 1b. Per-triangle pressure forces
-                    if n_t > 0 {
-                        pass.set_pipeline(&self.pipelines.compute_pressure_tris);
-                        pass.set_bind_group(0, &self.bg_ptri, &[]);
-                        pass.dispatch_workgroups(wg_t, 1, 1);
-                    }
-                });
+                        // 1b. Per-triangle pressure forces
+                        if n_t > 0 {
+                            pass.set_pipeline(&self.pipelines.compute_pressure_tris);
+                            pass.set_bind_group(0, &self.bg_ptri, &[]);
+                            pass.dispatch_workgroups(wg_t, 1, 1);
+                        }
+                    });
+                }
 
                 // 1c. Contact candidate detection, OGC bounds & detection-only CSR build via 1-Prim Morton LBVH
                 let use_1wg_contact = n_v <= 3000;
@@ -5232,9 +5415,17 @@ impl GpuInflatableSolver {
 
                 // 2. Gather forces + gravity + mounted weights & Symplectic Euler predict
                 ts_mark!("euler_reset", {
-                    pass.set_pipeline(&self.pipelines.euler_predict);
-                    pass.set_bind_group(0, &self.bg_euler, &[]);
-                    pass.dispatch_workgroups(wg_v, 1, 1);
+                    if let Some(ref vbd) = self.vbd {
+                        if vbd_active {
+                            let wg_b = (self.mesh.bending_pairs.len() as u32).div_ceil(64);
+                            vbd.dispatch_init_substep(&mut pass, wg_v, wg_b);
+                        }
+                    }
+                    if !vbd_active {
+                        pass.set_pipeline(&self.pipelines.euler_predict);
+                        pass.set_bind_group(0, &self.bg_euler, &[]);
+                        pass.dispatch_workgroups(wg_v, 1, 1);
+                    }
 
                     if self.settings.press_plate_enabled {
                         pass.set_pipeline(&self.pipelines.plate_predict);
@@ -5253,77 +5444,111 @@ impl GpuInflatableSolver {
                     });
                 }
 
-                // 3. Symmetric Graph-Colored Gauss-Seidel XPBD iterations
+                // 3. Symmetric Graph-Colored Gauss-Seidel (XPBD or Pure-GPU VBD) iterations
                 for it in 0..iterations {
                     let rev = ((sub + it) & 1) == 1;
+                    let is_final_iter = it + 1 == iterations;
 
-                    // 3a. Seam stitches (fuses lambda reset on it == 0 + multi-color single-WG fusion!)
-                    if !self.stitch_color_plan.steps.is_empty() {
-                        ts_mark!("stitches", {
-                            pass.set_bind_group(0, &self.bg_stitches, &[]);
-                            dispatch_color_plan(
-                                &mut pass,
-                                &self.stitch_color_plan,
-                                &self.pipelines.project_stitches,
-                                &self.pipelines.project_stitches_fused,
-                                &self.bg_dispatch_arg,
-                                rev,
-                                it == 0,
-                            );
-                        });
+                    if let Some(ref vbd) = self.vbd {
+                        if vbd_active {
+                            let track_cheb = vbd_use_cheb && iterations >= 3;
+                            vbd.bind_solve_group(&mut pass);
+                            if track_cheb {
+                                vbd.dispatch_cheb_pre(&mut pass, wg_v);
+                            }
+                            let use_sor = !is_final_iter && self.vbd_config.sor_omega > 1.001;
+                            // Run warp-parallel multi-way hub common-mode BEFORE vbd_single on every sweep
+                            // so vbd_single immediately relaxes hub vertices' stitch gaps in parallel!
+                            ts_mark!("vbd_hubs", {
+                                vbd.dispatch_hubs(&mut pass, use_sor);
+                            });
+                            ts_mark!("vbd_single", {
+                                vbd.dispatch_single_sweep(&mut pass, rev, use_sor);
+                            });
+                            ts_mark!("vbd_pair", {
+                                vbd.dispatch_pair_sweep(&mut pass, rev, use_sor);
+                            });
+                            if track_cheb {
+                                vbd.dispatch_cheb_update(&mut pass, wg_v, it, !is_final_iter);
+                            }
+                            if is_last_sub && is_final_iter {
+                                ts_mark!("vbd_tensions", {
+                                    vbd.dispatch_write_tensions(&mut pass, wg_t, wg_s, n_t > 0, n_s > 0);
+                                });
+                            }
+                        }
                     }
-
-                    // 3b. Woven orthotropic triangles OR isotropic cloth edges
-                    ts_mark!("woven_tris", {
-                        if use_ortho {
-                            if !self.tri_color_plan.steps.is_empty() {
-                                pass.set_bind_group(0, &self.bg_woven, &[]);
+                    if !vbd_active {
+                        // 3a. Seam stitches (fuses lambda reset on it == 0 + multi-color single-WG fusion!)
+                        if !self.stitch_color_plan.steps.is_empty() {
+                            ts_mark!("stitches", {
+                                pass.set_bind_group(0, &self.bg_stitches, &[]);
                                 dispatch_color_plan(
                                     &mut pass,
-                                    &self.tri_color_plan,
-                                    &self.pipelines.project_woven_tris,
-                                    &self.pipelines.project_woven_tris_fused,
+                                    &self.stitch_color_plan,
+                                    &self.pipelines.project_stitches,
+                                    &self.pipelines.project_stitches_fused,
+                                    &self.bg_dispatch_arg,
+                                    rev,
+                                    it == 0,
+                                );
+                            });
+                        }
+
+                        // 3b. Woven orthotropic triangles OR isotropic cloth edges
+                        ts_mark!("woven_tris", {
+                            if use_ortho {
+                                if !self.tri_color_plan.steps.is_empty() {
+                                    pass.set_bind_group(0, &self.bg_woven, &[]);
+                                    dispatch_color_plan(
+                                        &mut pass,
+                                        &self.tri_color_plan,
+                                        &self.pipelines.project_woven_tris,
+                                        &self.pipelines.project_woven_tris_fused,
+                                        &self.bg_dispatch_arg,
+                                        rev,
+                                        it == 0,
+                                    );
+                                }
+                            } else if !self.edge_color_plan.steps.is_empty() {
+                                pass.set_bind_group(0, &self.bg_edges, &[]);
+                                dispatch_color_plan(
+                                    &mut pass,
+                                    &self.edge_color_plan,
+                                    &self.pipelines.project_cloth_edges,
+                                    &self.pipelines.project_cloth_edges_fused,
                                     &self.bg_dispatch_arg,
                                     rev,
                                     it == 0,
                                 );
                             }
-                        } else if !self.edge_color_plan.steps.is_empty() {
-                            pass.set_bind_group(0, &self.bg_edges, &[]);
-                            dispatch_color_plan(
-                                &mut pass,
-                                &self.edge_color_plan,
-                                &self.pipelines.project_cloth_edges,
-                                &self.pipelines.project_cloth_edges_fused,
-                                &self.bg_dispatch_arg,
-                                rev,
-                                it == 0,
-                            );
-                        }
-                    });
-
-                    // 3c. Isometric bending resistance (every substep)
-                    if it == 0 && !self.bend_color_plan.steps.is_empty() {
-                        ts_mark!("bends", {
-                            let fused_pipe = self
-                                .smem_pipes
-                                .as_ref()
-                                .map_or(&self.pipelines.project_bending_pairs_fused, |s| &s.bends);
-                            pass.set_bind_group(0, &self.bg_bends, &[]);
-                            dispatch_color_plan(
-                                &mut pass,
-                                &self.bend_color_plan,
-                                &self.pipelines.project_bending_pairs,
-                                fused_pipe,
-                                &self.bg_dispatch_arg,
-                                false,
-                                false,
-                            );
                         });
+
+                        // 3c. Isometric bending resistance (once per substep via 32 KB SMEM kernel, ~35 us!)
+                        if it == 0 && !self.bend_color_plan.steps.is_empty() {
+                            ts_mark!("bends", {
+                                let fused_pipe = self
+                                    .smem_pipes
+                                    .as_ref()
+                                    .map_or(&self.pipelines.project_bending_pairs_fused, |s| &s.bends);
+                                pass.set_bind_group(0, &self.bg_bends, &[]);
+                                dispatch_color_plan(
+                                    &mut pass,
+                                    &self.bend_color_plan,
+                                    &self.pipelines.project_bending_pairs,
+                                    fused_pipe,
+                                    &self.bg_dispatch_arg,
+                                    false,
+                                    false,
+                                );
+                            });
+                        }
                     }
 
                     // 3c2. XPBD Signorini unilateral contact projection
-                    if contact_allowed && n_t > 0 {
+                    // In VBD mode, run once per substep (final sweep) since contact_proj_2sweeps_wg
+                    // already executes 2 Signorini sweeps per dispatch!
+                    if contact_allowed && n_t > 0 && (!vbd_active || is_final_iter) {
                         ts_mark!("contact_proj", {
                             if use_1wg_contact {
                                 let pipe = self
@@ -5365,24 +5590,31 @@ impl GpuInflatableSolver {
                     }
 
                     // 3d-3f. Stabilize base, floor, plate, ogc clamp
-                    ts_mark!("floor_plate_ogc", {
-                        if self.settings.stabilize_base && n_bs > 0 {
-                            pass.set_pipeline(&self.pipelines.stabilize_base);
-                            pass.set_bind_group(0, &self.bg_constraints, &[]);
-                            pass.dispatch_workgroups(n_bs.div_ceil(64), 1, 1);
-                        }
-
-                        if !self.settings.press_plate_enabled {
-                            if self.settings.floor_enabled || use_ogc {
-                                let f_flag = usize::from(self.settings.floor_enabled && it == 0)
-                                    | (usize::from(self.settings.floor_enabled) << 1)
-                                    | (usize::from(use_ogc) << 2);
-                                pass.set_pipeline(&self.pipelines.project_floor_and_ogc_clamp);
-                                pass.set_bind_group(0, &self.bg_ogc_post, &[]);
-                                pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flags[f_flag]]);
-                                pass.dispatch_workgroups(wg_v, 1, 1);
+                    // Keep OGC clamp active on every sweep (~7 us) so intermediate sweeps never breach safe spheres,
+                    // while stabilize_base runs ONLY once per substep (final sweep, AFTER vbd_write_tensions) so
+                    // it never pulls one side of a base seam apart mid-sweep!
+                    {
+                        ts_mark!("floor_plate_ogc", {
+                            if self.settings.stabilize_base
+                                && n_bs > 0
+                                && (!vbd_active || is_final_iter)
+                            {
+                                pass.set_pipeline(&self.pipelines.stabilize_base);
+                                pass.set_bind_group(0, &self.bg_constraints, &[]);
+                                pass.dispatch_workgroups(n_bs.div_ceil(64), 1, 1);
                             }
-                        } else {
+
+                            if !self.settings.press_plate_enabled {
+                                if self.settings.floor_enabled || use_ogc {
+                                    let f_flag = usize::from(self.settings.floor_enabled && it == 0)
+                                        | (usize::from(self.settings.floor_enabled) << 1)
+                                        | (usize::from(use_ogc) << 2);
+                                    pass.set_pipeline(&self.pipelines.project_floor_and_ogc_clamp);
+                                    pass.set_bind_group(0, &self.bg_ogc_post, &[]);
+                                    pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flags[f_flag]]);
+                                    pass.dispatch_workgroups(wg_v, 1, 1);
+                                }
+                            } else {
                             // 3e. Floor plane (Coulomb friction once per substep: it == 0)
                             if self.settings.floor_enabled {
                                 let floor_flag = self.slot_flags[usize::from(it == 0)];
@@ -5408,13 +5640,14 @@ impl GpuInflatableSolver {
                             pass.set_bind_group(1, &self.bg_dispatch_arg, &[clamp_flag]);
                             pass.dispatch_workgroups(wg_v, 1, 1);
 
-                            if use_ogc {
-                                pass.set_pipeline(&self.pipelines.clamp_ogc_pos);
-                                pass.set_bind_group(0, &self.bg_ogc, &[]);
-                                pass.dispatch_workgroups(wg_v, 1, 1);
+                                if use_ogc {
+                                    pass.set_pipeline(&self.pipelines.clamp_ogc_pos);
+                                    pass.set_bind_group(0, &self.bg_ogc, &[]);
+                                    pass.dispatch_workgroups(wg_v, 1, 1);
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
 
                 // 3g. Once-per-substep Coulomb tangential friction & contact force accumulation
@@ -5496,8 +5729,11 @@ impl GpuInflatableSolver {
                         }
                     }
 
-                    // 4b. Rayleigh edge damping (strided ~6/frame)
-                    if (sub % damp_stride == 0 || is_last_sub) && !self.edge_color_plan.steps.is_empty() {
+                    // 4b. Rayleigh edge damping (strided ~6/frame; VBD integrates strain-rate Rayleigh implicitly!)
+                    if !vbd_active
+                        && (sub % damp_stride == 0 || is_last_sub)
+                        && !self.edge_color_plan.steps.is_empty()
+                    {
                         pass.set_bind_group(0, &self.bg_edges, &[]);
                         dispatch_color_plan(
                             &mut pass,
