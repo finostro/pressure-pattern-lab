@@ -92,6 +92,10 @@ pub struct UiPrefs {
     pub theme_dark: bool,
     pub colormap: ColormapKind,
     pub recent_files: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_project_dir: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_export_dir: Option<PathBuf>,
     pub editor_snap_to_center: bool,
     pub editor_snap_to_vertices: bool,
     pub show_stitch_links: bool,
@@ -119,6 +123,8 @@ impl Default for UiPrefs {
             theme_dark: true,
             colormap: ColormapKind::Turbo,
             recent_files: Vec::new(),
+            last_project_dir: None,
+            last_export_dir: None,
             editor_snap_to_center: true,
             editor_snap_to_vertices: true,
             show_stitch_links: true,
@@ -195,6 +201,54 @@ impl UiPrefs {
         self.recent_files.retain(|p| p != &canonical);
         self.recent_files.insert(0, canonical);
         self.recent_files.truncate(MAX_RECENT_FILES);
+    }
+
+    pub fn record_project_dir(&mut self, file_path: &Path) {
+        if let Some(parent) = file_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            self.last_project_dir = Some(parent.to_path_buf());
+        }
+    }
+
+    pub fn record_export_dir(&mut self, file_path: &Path) {
+        if let Some(parent) = file_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            self.last_export_dir = Some(parent.to_path_buf());
+        }
+    }
+
+    pub fn effective_project_dir(&self, current_path: Option<&Path>) -> Option<PathBuf> {
+        if let Some(dir) = &self.last_project_dir
+            && dir.is_dir()
+        {
+            return Some(dir.clone());
+        }
+        if let Some(parent) = current_path.and_then(Path::parent)
+            && !parent.as_os_str().is_empty()
+            && parent.is_dir()
+        {
+            return Some(parent.to_path_buf());
+        }
+        for recent in &self.recent_files {
+            if let Some(parent) = recent.parent()
+                && !parent.as_os_str().is_empty()
+                && parent.is_dir()
+            {
+                return Some(parent.to_path_buf());
+            }
+        }
+        None
+    }
+
+    pub fn effective_export_dir(&self, current_path: Option<&Path>) -> Option<PathBuf> {
+        if let Some(dir) = &self.last_export_dir
+            && dir.is_dir()
+        {
+            return Some(dir.clone());
+        }
+        self.effective_project_dir(current_path)
     }
 
     pub fn prune_missing_recent(&mut self) {

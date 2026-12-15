@@ -239,7 +239,7 @@ pub(crate) fn build_chain(cfg: &ChainCfg) -> InflatableProject {
     let mut seams: Vec<Seam> = Vec::new();
     let push_seam = |seams: &mut Vec<Seam>, id: String, name: String, members: Vec<SeamMember>, cons: SeamConstruction| {
         let color = SEAM_COLORS[seams.len() % SEAM_COLORS.len()].to_string();
-        seams.push(Seam { id, name, members, lock_length: false, color, fold_hint: SeamFoldHint::Auto, construction: cons });
+        seams.push(Seam { id, name, members, lock_length: false, color, fold_hint: SeamFoldHint::Auto, construction: cons , symmetry: crate::model::types::SeamSymmetryMode::Off});
     };
 
     let mut collar = create_rectangle_piece(Some("arm_root_collar"), "Root Mounting Collar (Fixed)", c, cfg.collar, 0.0, -cfg.collar - 5.0, Some(1), None);
@@ -740,7 +740,7 @@ pub(crate) fn build_cone_joint(cfg: &ConeCfg) -> InflatableProject {
     let mut seams: Vec<Seam> = Vec::new();
     let push_seam = |seams: &mut Vec<Seam>, id: String, members: Vec<SeamMember>, cons: SeamConstruction| {
         let color = SEAM_COLORS[seams.len() % SEAM_COLORS.len()].to_string();
-        seams.push(Seam { name: id.clone(), id, members, lock_length: false, color, fold_hint: SeamFoldHint::Auto, construction: cons });
+        seams.push(Seam { name: id.clone(), id, members, lock_length: false, color, fold_hint: SeamFoldHint::Auto, construction: cons , symmetry: crate::model::types::SeamSymmetryMode::Off});
     };
 
     let mut collar = create_rectangle_piece(Some("arm_root_collar"), "Root Mounting Collar (Fixed)", c, collar_len, 0.0, -collar_len - 5.0, Some(1), None);
@@ -1154,7 +1154,7 @@ pub(crate) fn add_rubber_foot_patch(p: &mut InflatableProject, cuff_cm: f64, mu_
     }
     let push_seam = |seams: &mut Vec<Seam>, id: String, name: String, members: Vec<SeamMember>, cons: SeamConstruction| {
         let color = SEAM_COLORS[seams.len() % SEAM_COLORS.len()].to_string();
-        seams.push(Seam { id, name, members, lock_length: false, color, fold_hint: SeamFoldHint::Auto, construction: cons });
+        seams.push(Seam { id, name, members, lock_length: false, color, fold_hint: SeamFoldHint::Auto, construction: cons , symmetry: crate::model::types::SeamSymmetryMode::Off});
     };
     push_seam(
         &mut p.seams,

@@ -747,6 +747,44 @@ impl SeamConstruction {
     }
 }
 
+/// Seam-only vertex symmetry mode: synchronizes vertex shape & length solely across the
+/// edges belonging to this seam, leaving the rest of each joined piece independent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SeamSymmetryMode {
+    /// No automatic vertex synchronization across seam members.
+    #[default]
+    Off,
+    /// Outward curvature on one piece mirrors as outward curvature on partner piece(s)
+    /// (e.g. symmetric clamshell halves or matching gusset edges).
+    MirrorOutward,
+    /// Outward curvature on one piece maps as inward curvature on partner piece(s)
+    /// (e.g. convex tab sewn into a concave recess).
+    NestedOpposite,
+}
+
+impl SeamSymmetryMode {
+    pub fn is_off(&self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::MirrorOutward => "Mirror (Outward)",
+            Self::NestedOpposite => "Nested (Opposite)",
+        }
+    }
+
+    pub fn badge_tag(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::MirrorOutward => "SYM",
+            Self::NestedOpposite => "SYM-N",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Seam {
@@ -759,6 +797,8 @@ pub struct Seam {
     pub fold_hint: SeamFoldHint,
     #[serde(default, skip_serializing_if = "SeamConstruction::is_auto")]
     pub construction: SeamConstruction,
+    #[serde(default, skip_serializing_if = "SeamSymmetryMode::is_off")]
+    pub symmetry: SeamSymmetryMode,
 }
 
 fn default_valve_orifice_mm() -> f64 {

@@ -18,6 +18,7 @@ use crate::sim::{
     set_lens_rotation_in_place,
 };
 use crate::ui::colormap::{parse_hex_color32, safety_factor_rgb};
+use crate::ui::icons::{self, IconKind};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
@@ -73,14 +74,14 @@ impl Default for InspectorState {
     }
 }
 
-/// Accessible ≥ 18×18 px delete `×` button with spacing, tooltip, and error-colored hover (L10 + A5).
+/// Accessible >= 18x18 px delete button with vector icon, spacing, tooltip, and error-colored hover (L10 + A5).
 fn delete_icon_button(ui: &mut egui::Ui, tooltip: &str, pal: &theme::Palette) -> egui::Response {
     ui.add_space(6.0);
-    let resp = ui.add_sized([20.0, 20.0], egui::Button::new("×"));
+    let resp = icons::icon_button(ui, IconKind::Close, egui::vec2(20.0, 20.0));
     if resp.hovered() {
         ui.painter().rect_stroke(
             resp.rect,
-            3.0,
+            4.0,
             Stroke::new(1.2, pal.err),
             egui::StrokeKind::Inside,
         );
@@ -88,7 +89,7 @@ fn delete_icon_button(ui: &mut egui::Ui, tooltip: &str, pal: &theme::Palette) ->
     resp.on_hover_text(tooltip)
 }
 
-/// Frameless-look inline name editor that reveals a frame on hover + `✎` affordance (A5).
+/// Frameless-look inline name editor that reveals a frame on hover + vector edit-pencil affordance (A5).
 fn editable_name_field(
     ui: &mut egui::Ui,
     text: &mut String,
@@ -115,26 +116,24 @@ fn editable_name_field(
             egui::StrokeKind::Outside,
         );
     } else {
-        ui.painter().text(
-            Pos2::new(resp.rect.max.x - 4.0, resp.rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            "✎",
-            theme::font_small(),
-            pal.text_weak,
+        let icon_rect = egui::Rect::from_center_size(
+            Pos2::new(resp.rect.max.x - 8.0, resp.rect.center().y),
+            egui::vec2(11.0, 11.0),
         );
+        icons::paint_icon(ui.painter(), icon_rect, IconKind::Edit, pal.text_weak);
     }
     resp = resp.on_hover_text("Click to rename");
     resp
 }
 
 /// Safety factor badge with color + icon + text (A2 — readable in grayscale!).
-fn sf_status(tel: &SimTelemetry, pal: &theme::Palette) -> (&'static str, Color32) {
+fn sf_status(tel: &SimTelemetry, pal: &theme::Palette) -> (IconKind, &'static str, Color32) {
     if tel.will_break || tel.overall_safety_factor < 1.0 {
-        ("✖ Fail", pal.err)
+        (IconKind::Error, "Fail", pal.err)
     } else if tel.overall_safety_factor < 2.0 {
-        ("⚠ Low", pal.warn)
+        (IconKind::Warning, "Low", pal.warn)
     } else {
-        ("✔ OK", pal.ok)
+        (IconKind::Success, "OK", pal.ok)
     }
 }
 
@@ -335,25 +334,28 @@ pub fn render_sim_inspector_panel(
     if telemetry.will_break {
         egui::Frame::new()
             .fill(pal.err_banner_bg)
-            .corner_radius(4.0)
+            .corner_radius(5.0)
             .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "✖ FAILURE PREDICTED: {} (SF {:.2}×)",
-                            telemetry.failure_mode, telemetry.overall_safety_factor
-                        ))
-                        .strong()
-                        .color(pal.err_banner_fg),
-                    )
-                    .wrap(),
-                );
+                ui.horizontal(|ui| {
+                    icons::icon_inline(ui, IconKind::Error, 14.0, pal.err_banner_fg);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "FAILURE PREDICTED: {} (SF {:.2}×)",
+                                telemetry.failure_mode, telemetry.overall_safety_factor
+                            ))
+                            .strong()
+                            .color(pal.err_banner_fg),
+                        )
+                        .wrap(),
+                    );
+                });
             });
     }
 
     // Pinned 2x2 status strip above ScrollArea (L5 + A2)
-    let (sf_lbl, sf_col) = sf_status(telemetry, pal);
+    let (sf_icon, sf_lbl, sf_col) = sf_status(telemetry, pal);
     let max_p = telemetry
         .volumes
         .iter()
@@ -364,24 +366,18 @@ pub fn render_sim_inspector_panel(
     } else {
         None
     };
-    let rtf_text = match compute_rtf {
+    let (rtf_icon, rtf_text, rtf_col) = match compute_rtf {
         Some(r) => {
             let paced = r.min(1.0);
             if paced >= 0.90 {
-                format!("✔ {paced:.2}× RT")
+                (Some(IconKind::Success), format!("{paced:.2}× RT"), pal.ok)
             } else if paced >= 0.40 {
-                format!("⚠ {paced:.2}× RT")
+                (Some(IconKind::Warning), format!("{paced:.2}× RT"), pal.warn)
             } else {
-                format!("✖ {paced:.2}× RT")
+                (Some(IconKind::Error), format!("{paced:.2}× RT"), pal.err)
             }
         }
-        None => "—".to_string(),
-    };
-    let rtf_col = match compute_rtf.map(|r| r.min(1.0)) {
-        Some(r) if r >= 0.90 => pal.ok,
-        Some(r) if r >= 0.40 => pal.warn,
-        Some(_) => pal.err,
-        None => pal.text_muted,
+        None => (None, "—".to_string(), pal.text_muted),
     };
 
     egui::Frame::group(ui.style())
@@ -391,15 +387,22 @@ pub fn render_sim_inspector_panel(
                 .num_columns(2)
                 .spacing([12.0, 3.0])
                 .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!("{sf_lbl} · SF {:.2}×", telemetry.overall_safety_factor))
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        icons::icon_inline(ui, sf_icon, 12.5, sf_col);
+                        ui.label(
+                            RichText::new(format!(
+                                "{sf_lbl} · SF {:.2}×",
+                                telemetry.overall_safety_factor
+                            ))
                             .strong()
                             .small()
                             .color(sf_col),
-                    )
-                    .on_hover_text(
-                        "Safety factor = break strength ÷ peak tension. Below 1.0 means failure is predicted.",
-                    );
+                        )
+                        .on_hover_text(
+                            "Safety factor = break strength ÷ peak tension. Below 1.0 means failure is predicted.",
+                        );
+                    });
                     ui.label(
                         RichText::new(format!("Pmax: {max_p:.1} kPa"))
                             .small()
@@ -413,13 +416,19 @@ pub fn render_sim_inspector_panel(
                             .monospace()
                             .color(pal.text_primary),
                     );
-                    ui.label(
-                        RichText::new(rtf_text)
-                            .small()
-                            .monospace()
-                            .color(rtf_col),
-                    )
-                    .on_hover_text("Real-Time Factor at 60 Hz pacing (1.00× = true real-time)");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if let Some(ic) = rtf_icon {
+                            icons::icon_inline(ui, ic, 12.0, rtf_col);
+                        }
+                        ui.label(
+                            RichText::new(rtf_text)
+                                .small()
+                                .monospace()
+                                .color(rtf_col),
+                        )
+                        .on_hover_text("Real-Time Factor at 60 Hz pacing (1.00× = true real-time)");
+                    });
                     ui.end_row();
                 });
         });
@@ -515,7 +524,7 @@ fn render_simulate_tab(
     // =========================================================================
     // 1. Status & Telemetry (Collapsible, L5 + L8 + A2 + A4)
     // =========================================================================
-    let (sf_lbl, _) = sf_status(tel, pal);
+    let (_, sf_lbl, _) = sf_status(tel, pal);
     egui::CollapsingHeader::new(format!(
         "Status & Telemetry — {sf_lbl} · {:.1}°",
         tel.bend_angle_deg
@@ -531,19 +540,23 @@ fn render_simulate_tab(
                     .on_hover_text(
                         "Design safety factor = break strength ÷ 1.5 cm averaged tension (mesh-independent characteristic length). Below 1.0 means failure is predicted.",
                     );
-                let (lbl, col) = sf_status(tel, pal);
-                ui.label(
-                    RichText::new(format!(
-                        "{lbl} — {} ({:.2}×)",
-                        tel.failure_mode, tel.overall_safety_factor
-                    ))
-                    .strong()
-                    .color(col),
-                )
-                .on_hover_text(format!(
-                    "1.5 cm averaged — Cloth SF: {:.2}× · Seam SF: {:.2}×\nRaw nodal peak SF: {:.2}×",
-                    tel.cloth_safety_factor, tel.seam_safety_factor, tel.peak_nodal_safety_factor
-                ));
+                let (ic, lbl, col) = sf_status(tel, pal);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    icons::icon_inline(ui, ic, 12.5, col);
+                    ui.label(
+                        RichText::new(format!(
+                            "{lbl} — {} ({:.2}×)",
+                            tel.failure_mode, tel.overall_safety_factor
+                        ))
+                        .strong()
+                        .color(col),
+                    )
+                    .on_hover_text(format!(
+                        "1.5 cm averaged — Cloth SF: {:.2}× · Seam SF: {:.2}×\nRaw nodal peak SF: {:.2}×",
+                        tel.cloth_safety_factor, tel.seam_safety_factor, tel.peak_nodal_safety_factor
+                    ));
+                });
                 ui.end_row();
 
                 if let Some(snap) = field_snapshot
@@ -565,17 +578,18 @@ fn render_simulate_tab(
                 }
 
                 ui.label("State:");
-                ui.label(
-                    RichText::new(if is_settled {
-                        "✔ Settled (equilibrium)"
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if is_settled {
+                        icons::icon_inline(ui, IconKind::Success, 12.0, pal.ok);
+                        ui.label(RichText::new("Settled (equilibrium)").small().color(pal.ok));
                     } else if tel.step_count == 0 {
-                        "Idle"
+                        ui.label(RichText::new("Idle").small().color(pal.text_muted));
                     } else {
-                        "● Settling…"
-                    })
-                    .small()
-                    .color(if is_settled { pal.ok } else { pal.text_muted }),
-                );
+                        icons::icon_inline(ui, IconKind::Dot, 10.0, pal.accent);
+                        ui.label(RichText::new("Settling…").small().color(pal.text_muted));
+                    }
+                });
                 ui.end_row();
 
                 ui.label("Stress (1.5 cm):");
@@ -608,46 +622,54 @@ fn render_simulate_tab(
                         }
                         None => String::new(),
                     };
-                    let (ov_tag, ov_col) = if tel.overlap_liters < 0.05 {
-                        ("✔ Low", pal.ok)
+                    let (ov_ic, ov_tag, ov_col) = if tel.overlap_liters < 0.05 {
+                        (IconKind::Success, "Low", pal.ok)
                     } else if tel.overlap_liters < 0.25 {
-                        ("⚠ Med", pal.warn)
+                        (IconKind::Warning, "Med", pal.warn)
                     } else {
-                        ("✖ High", pal.err)
+                        (IconKind::Error, "High", pal.err)
                     };
                     ui.label(if tel.volumes.len() >= 2 {
                         "Chamber Overlap:"
                     } else {
                         "Self-Overlap:"
                     });
-                    ui.label(
-                        RichText::new(format!("{ov_tag} {:.3} L{pct_str}", tel.overlap_liters))
-                            .strong()
-                            .color(ov_col),
-                    )
-                    .on_hover_text(
-                        "Inter-chamber or self-penetration volume. Percentage is relative to the smallest non-empty chamber.",
-                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        icons::icon_inline(ui, ov_ic, 12.0, ov_col);
+                        ui.label(
+                            RichText::new(format!("{ov_tag} {:.3} L{pct_str}", tel.overlap_liters))
+                                .strong()
+                                .color(ov_col),
+                        )
+                        .on_hover_text(
+                            "Inter-chamber or self-penetration volume. Percentage is relative to the smallest non-empty chamber.",
+                        );
+                    });
                     ui.end_row();
                 }
 
                 // Intersections (A2)
-                let (is_tag, is_col) = if tel.intersection_count == 0 {
-                    ("✔ Clean", pal.ok)
+                let (is_ic, is_tag, is_col) = if tel.intersection_count == 0 {
+                    (IconKind::Success, "Clean", pal.ok)
                 } else if tel.intersection_count < 4 {
-                    ("⚠ Minor", pal.warn)
+                    (IconKind::Warning, "Minor", pal.warn)
                 } else {
-                    ("✖ Pierced", pal.err)
+                    (IconKind::Error, "Pierced", pal.err)
                 };
                 ui.label("Intersections:");
-                ui.label(
-                    RichText::new(format!("{is_tag} ({})", tel.intersection_count))
-                        .strong()
-                        .color(is_col),
-                )
-                .on_hover_text(
-                    "Non-adjacent edge-triangle piercings detected via spatial hash.",
-                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    icons::icon_inline(ui, is_ic, 12.0, is_col);
+                    ui.label(
+                        RichText::new(format!("{is_tag} ({})", tel.intersection_count))
+                            .strong()
+                            .color(is_col),
+                    )
+                    .on_hover_text(
+                        "Non-adjacent edge-triangle piercings detected via spatial hash.",
+                    );
+                });
                 ui.end_row();
 
                 if tel.contact_count > 0 {
@@ -730,14 +752,22 @@ fn render_simulate_tab(
         }
 
         if let Some(n) = &tel.newton_ipc {
-            let (txt, col) = if n.converged {
-                ("✔ Newton-IPC converged".to_owned(), pal.accent)
+            let (ic, txt, col) = if n.converged {
+                (IconKind::Success, "Newton-IPC converged".to_owned(), pal.accent)
             } else {
-                (format!("⟳ Newton-IPC solving · load {:.0}%", n.load_factor * 100.0), pal.warn)
+                (
+                    IconKind::Refresh,
+                    format!("Newton-IPC solving · load {:.0}%", n.load_factor * 100.0),
+                    pal.warn,
+                )
             };
-            ui.label(RichText::new(txt).small().color(col)).on_hover_text(
-                "Static equilibrium solve: Newton iterations on the total energy with barrier contact. Results are final once converged.",
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                icons::icon_inline(ui, ic, 12.0, col);
+                ui.label(RichText::new(txt).small().color(col)).on_hover_text(
+                    "Static equilibrium solve: Newton iterations on the total energy with barrier contact. Results are final once converged.",
+                );
+            });
             let dmin = if n.min_distance_m.is_finite() {
                 format!("{:.2} mm", n.min_distance_m * 1e3)
             } else {
@@ -745,17 +775,21 @@ fn render_simulate_tab(
             };
             ui.label(
                 RichText::new(format!(
-                    "‖∇E‖ {:.1e} · iters {} · α {:.2} · barriers {} · gap min {dmin}",
+                    "|grad E| {:.1e} · iters {} · alpha {:.2} · barriers {} · gap min {dmin}",
                     n.residual, n.iterations, n.alpha, n.active_barriers
                 ))
                 .small()
                 .color(pal.text_muted),
             )
             .on_hover_text(
-                "‖∇E‖: largest residual force relative to p·edge² (converged below 1e-4). α: last line-search step. Barriers: active contact pairs within d̂. Gap min: smallest contact distance (never zero).",
+                "|grad E|: largest residual force relative to p*edge^2 (converged below 1e-4). alpha: last line-search step. Barriers: active contact pairs within d_hat. Gap min: smallest contact distance (never zero).",
             );
             if !n.status.is_empty() && !n.converged {
-                ui.label(RichText::new(format!("⚠ {}", n.status)).small().color(pal.warn));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    icons::icon_inline(ui, IconKind::Warning, 12.0, pal.warn);
+                    ui.label(RichText::new(&n.status).small().color(pal.warn));
+                });
             }
         }
 
@@ -765,28 +799,36 @@ fn render_simulate_tab(
             } else {
                 pal.accent
             };
-            ui.label(
-                RichText::new(format!(
-                    "⚠ Adaptive Backtrack: {} recovery step(s)",
-                    tel.backtrack_count
-                ))
-                .small()
-                .color(bt_col),
-            )
-            .on_hover_text(
-                "Detected sudden buckling/instability and automatically re-simulated with smaller substeps + extra damping",
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                icons::icon_inline(ui, IconKind::Warning, 12.0, bt_col);
+                ui.label(
+                    RichText::new(format!(
+                        "Adaptive Backtrack: {} recovery step(s)",
+                        tel.backtrack_count
+                    ))
+                    .small()
+                    .color(bt_col),
+                )
+                .on_hover_text(
+                    "Detected sudden buckling/instability and automatically re-simulated with smaller substeps + extra damping",
+                );
+            });
         }
         let reasons = tel.stabilization_reasons();
         if !reasons.is_empty() {
-            ui.label(
-                RichText::new(format!("⚠ Stabilized: {}", reasons.join(", ")))
-                    .small()
-                    .color(pal.warn),
-            )
-            .on_hover_text(
-                "Numerical stabilizers altered the physics this frame; treat stresses as approximate. Use the Validation quality preset to disable the startup ramp and backtracking.",
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                icons::icon_inline(ui, IconKind::Warning, 12.0, pal.warn);
+                ui.label(
+                    RichText::new(format!("Stabilized: {}", reasons.join(", ")))
+                        .small()
+                        .color(pal.warn),
+                )
+                .on_hover_text(
+                    "Numerical stabilizers altered the physics this frame; treat stresses as approximate. Use the Validation quality preset to disable the startup ramp and backtracking.",
+                );
+            });
         }
         let resid_txt = if tel.convergence_residual.is_finite() {
             format!("{:.1e} edge", tel.convergence_residual)
@@ -805,14 +847,18 @@ fn render_simulate_tab(
             "Residual: largest position correction in the last solver iteration, relative to mean edge length (lower = better converged).\nInertia: effective fabric mass / real fabric mass used by the quasi-static solver.",
         );
         if tel.was_resolution_clamped {
-            ui.label(
-                RichText::new(format!(
-                    "⚠ Mesh clamped to {:.2} cm (interactive cap)",
-                    tel.effective_resolution_cm
-                ))
-                .small()
-                .color(pal.warn),
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                icons::icon_inline(ui, IconKind::Warning, 12.0, pal.warn);
+                ui.label(
+                    RichText::new(format!(
+                        "Mesh clamped to {:.2} cm (interactive cap)",
+                        tel.effective_resolution_cm
+                    ))
+                    .small()
+                    .color(pal.warn),
+                );
+            });
         }
 
         // Rolling Sparkline Plot (~64 px tall with Pmax/Bend min/max axis labels & actual time span — A4)
@@ -1135,7 +1181,7 @@ fn render_simulate_tab(
                             out.project_changed = true;
                         }
                         if let Some(iss) = ch_issue {
-                            ui.label(RichText::new("⚠").color(pal.warn))
+                            icons::icon_inline(ui, IconKind::Warning, 13.0, pal.warn)
                                 .on_hover_text(&iss.message);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1661,7 +1707,7 @@ fn render_simulate_tab(
                                 out.live_sim_update = true;
                             }
                             if let Some(iss) = w_issue {
-                                ui.label(RichText::new("⚠").color(pal.err))
+                                icons::icon_inline(ui, IconKind::Warning, 13.0, pal.err)
                                     .on_hover_text(&iss.message);
                             }
                             ui.with_layout(
@@ -2412,7 +2458,7 @@ fn render_pattern_tab(
                         }
                     }
                     if let Some(iss) = piece_issue {
-                        ui.label(RichText::new("⚠").color(pal.err))
+                        icons::icon_inline(ui, IconKind::Warning, 13.0, pal.err)
                             .on_hover_text(&iss.message);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2940,8 +2986,7 @@ fn render_pattern_tab(
                                 side_edit = Some((s.side_index, Some(val), commit));
                             }
                             if has_ov
-                                && ui
-                                    .small_button("↺")
+                                && icons::icon_button(ui, IconKind::Reset, egui::vec2(20.0, 20.0))
                                     .on_hover_text("Reset side to piece default")
                                     .clicked()
                             {
@@ -4071,7 +4116,7 @@ fn render_pattern_tab(
         .count();
     let seams_header = if mismatched_count > 0 {
         format!(
-            "Seams ({} · ⚠ {} mismatched)",
+            "Seams ({} · {} mismatched)",
             project.seams.len(),
             mismatched_count
         )
@@ -4203,13 +4248,18 @@ fn render_pattern_tab(
                 let row_resp = ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                     ui.painter().circle_filled(r.center(), 3.8, scol);
-                    let arrow = if is_expanded { "▾" } else { "▸" };
-                    if ui
-                        .selectable_label(
-                            is_expanded,
-                            format!("{arrow} {seam_name} ({seam_members_len}-way)"),
-                        )
-                        .clicked()
+                    let chevron = if is_expanded {
+                        IconKind::ChevronDown
+                    } else {
+                        IconKind::ChevronRight
+                    };
+                    if icons::icon_text_button(
+                        ui,
+                        chevron,
+                        &format!("{seam_name} ({seam_members_len}-way)"),
+                        is_expanded,
+                    )
+                    .clicked()
                     {
                         if is_expanded {
                             state.expanded_seam_id = None;
@@ -4264,9 +4314,24 @@ fn render_pattern_tab(
                             .color(badge_col),
                     )
                     .on_hover_text(badge_tip);
-                    if mismatch > 0.5 {
+                    let seam_sym = project.seams[si].symmetry;
+                    if !seam_sym.is_off() {
                         ui.label(
-                            RichText::new(format!("⚠ Δ {mismatch:.1} cm"))
+                            RichText::new(format!("[{}]", seam_sym.badge_tag()))
+                                .small()
+                                .monospace()
+                                .strong()
+                                .color(pal.seam_sym_badge),
+                        )
+                        .on_hover_text(format!(
+                            "Seam-only vertex symmetry: {} — editing vertices/curves on one side syncs partner seam edge(s) while keeping the rest of each piece independent.",
+                            seam_sym.short_label()
+                        ));
+                    }
+                    if mismatch > 0.5 {
+                        icons::icon_inline(ui, IconKind::Warning, 12.0, pal.warn);
+                        ui.label(
+                            RichText::new(format!("Δ {mismatch:.1} cm"))
                                 .small()
                                 .color(pal.warn),
                         )
@@ -4274,7 +4339,7 @@ fn render_pattern_tab(
                             "Member edge lengths differ by {mismatch:.2} cm ({min_len:.1}–{max_len:.1} cm)"
                         ));
                     } else if let Some(iss) = seam_issue {
-                        ui.label(RichText::new("⚠").color(pal.err))
+                        icons::icon_inline(ui, IconKind::Warning, 12.0, pal.err)
                             .on_hover_text(&iss.message);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4507,6 +4572,85 @@ fn render_pattern_tab(
                                 out.project_changed = true;
                                 out.commit_history = true;
                                 out.rebuild_mesh = true;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Symmetry:").small().color(pal.text_muted));
+                            let mut next_sym = project.seams[si].symmetry;
+                            egui::ComboBox::from_id_salt(format!("seam_sym_{si}"))
+                                .selected_text(next_sym.short_label())
+                                .width(142.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut next_sym,
+                                        SeamSymmetryMode::Off,
+                                        "Off",
+                                    );
+                                    ui.selectable_value(
+                                        &mut next_sym,
+                                        SeamSymmetryMode::MirrorOutward,
+                                        "Mirror (Outward)",
+                                    )
+                                    .on_hover_text(
+                                        "Outward curve bulge on one edge mirrors as outward bulge on partner seam edge(s).",
+                                    );
+                                    ui.selectable_value(
+                                        &mut next_sym,
+                                        SeamSymmetryMode::NestedOpposite,
+                                        "Nested (Opposite)",
+                                    )
+                                    .on_hover_text(
+                                        "Outward curve bulge on one edge maps as inward curve on partner seam edge(s).",
+                                    );
+                                });
+                            if next_sym != project.seams[si].symmetry {
+                                edit_ctx.begin_edit(project);
+                                project.seams[si].symmetry = next_sym;
+                                if !next_sym.is_off() {
+                                    let modified = sync_seam_member_shape(
+                                        project,
+                                        si,
+                                        0,
+                                        SeamEndpointAnchor::CenterMidpoint,
+                                    );
+                                    for mpid in modified {
+                                        *project = propagate_symmetry(project, &mpid);
+                                    }
+                                }
+                                out.project_changed = true;
+                                out.commit_history = true;
+                                out.rebuild_mesh = true;
+                                out.set_status(StatusMsg::info(format!(
+                                    "Seam symmetry for '{}': {}.",
+                                    project.seams[si].name,
+                                    next_sym.short_label()
+                                )));
+                            }
+                            if !project.seams[si].symmetry.is_off()
+                                && ui
+                                    .small_button("Sync")
+                                    .on_hover_text(
+                                        "Immediately sync partner seam vertices to match Member #1",
+                                    )
+                                    .clicked()
+                            {
+                                edit_ctx.begin_edit(project);
+                                let modified = sync_seam_member_shape(
+                                    project,
+                                    si,
+                                    0,
+                                    SeamEndpointAnchor::CenterMidpoint,
+                                );
+                                for mpid in modified {
+                                    *project = propagate_symmetry(project, &mpid);
+                                }
+                                out.project_changed = true;
+                                out.commit_history = true;
+                                out.rebuild_mesh = true;
+                                out.set_status(StatusMsg::info(format!(
+                                    "Synced seam vertices for '{}'.",
+                                    project.seams[si].name
+                                )));
                             }
                         });
                     });

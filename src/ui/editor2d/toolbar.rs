@@ -10,7 +10,12 @@ use crate::ui::editor2d::actions::{
     AlignOp, add_shape_smart, align_selected_pieces, commit_pending_seam,
     create_regular_polygon_piece, finish_internal_line,
 };
+use crate::ui::editor2d::vertex::{
+    delete_selected_vertices, rotate_selected_vertices, scale_selected_vertices,
+    set_selected_vertices_anchor, translate_selected_vertices,
+};
 use crate::ui::editor2d::{EditorTool, PatternEditorState};
+use crate::ui::icons::{self, IconKind};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
@@ -26,65 +31,82 @@ pub fn render_toolbar(
     out: &mut UiOutcome,
 ) -> Option<crate::model::types::PatternPiece> {
     let mut piece_to_add = None;
-    let narrow = ui.available_width() < 340.0;
+    let narrow = ui.available_width() < 470.0;
 
-    // Row 1: Key-numbered tool strip (E1)
+    // Row 1: Crisp vector-icon tool strip with keycap badges (E1)
     let prev_tool = state.tool;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
         let tools = [
             (
                 EditorTool::Select,
-                "① ⬚",
-                "① ⬚ Select",
-                "Select, move, resize pieces, drag vertices & weights (1)",
+                1u8,
+                IconKind::Select,
+                "Select",
+                "Select, move, resize pieces, drag single vertices & weights (1)",
+            ),
+            (
+                EditorTool::Vertex,
+                2u8,
+                IconKind::Vertex,
+                "Vertex",
+                "Vertex Mode: box-select or click edges/seams to move, scale, rotate, or edit groups of vertices together (2)",
             ),
             (
                 EditorTool::SplitEdge,
-                "② ✂",
-                "② ✂ Split",
-                "Split an edge or internal line into two sewable segments (2)",
+                3u8,
+                IconKind::Split,
+                "Split",
+                "Split an edge or internal line into two sewable segments (3)",
             ),
             (
                 EditorTool::AddCurvePoint,
-                "③ ∿",
-                "③ ∿ Curve",
-                "Insert a smooth curve control point without splitting the seam side (3)",
+                4u8,
+                IconKind::Curve,
+                "Curve",
+                "Insert a smooth curve control point without splitting the seam side (4)",
             ),
             (
                 EditorTool::DrawInternalLine,
-                "④ ╱",
-                "④ ╱ Sew Line",
-                "Draw an internal sew line or closed polygon inside a piece (4)",
+                5u8,
+                IconKind::SewLine,
+                "Sew Line",
+                "Draw an internal sew line or closed polygon inside a piece (5)",
             ),
             (
                 EditorTool::Sew,
-                "⑤ ⟐",
-                "⑤ ⟐ Sew",
-                "Click 2+ edges or internal lines to create a seam (5)",
+                6u8,
+                IconKind::Sew,
+                "Sew",
+                "Click 2+ edges or internal lines to create a seam (6)",
             ),
             (
                 EditorTool::MountWeight,
-                "⑥ ⚖",
-                "⑥ ⚖ Weight",
-                "Click inside a piece to mount a payload weight (6)",
+                7u8,
+                IconKind::Weight,
+                "Weight",
+                "Click inside a piece to mount a payload weight (7)",
             ),
             (
                 EditorTool::ReinforcementPatch,
-                "⑦ ⊞",
-                "⑦ ⊞ Patch",
-                "Place a reinforcement patch bridging a seam or inside a piece (7)",
+                8u8,
+                IconKind::Patch,
+                "Patch",
+                "Place a reinforcement patch bridging a seam or inside a piece (8)",
             ),
         ];
-        for (tool, short_lbl, full_lbl, tip) in tools {
-            let lbl = if narrow { short_lbl } else { full_lbl };
-            ui.selectable_value(&mut state.tool, tool, lbl)
-                .on_hover_text(tip);
+        for (tool, key_num, icon, label, tip) in tools {
+            if icons::tool_strip_button(ui, key_num, icon, label, narrow, state.tool == tool)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                state.tool = tool;
+            }
         }
 
         if selection.len() >= 2 {
             ui.separator();
-            ui.menu_button(format!("Align ({}) ▾", selection.len()), |ui| {
+            ui.menu_button(format!("Align ({})", selection.len()), |ui| {
                 for (op, label) in [
                     (AlignOp::Left, "Align Left"),
                     (AlignOp::CenterX, "Align Center Horizontal"),
@@ -144,7 +166,7 @@ pub fn render_toolbar(
         let default_ch = project.chambers.first().map(|c| c.id);
         let second_ch = project.chambers.get(1).map(|c| c.id).or(default_ch);
 
-        ui.menu_button("+ Add ▾", |ui| {
+        ui.menu_button("+ Add", |ui| {
             if ui.button("Rectangle (30×20 cm)").clicked() {
                 piece_to_add = Some(create_rectangle_piece(
                     None,
@@ -271,8 +293,7 @@ pub fn render_toolbar(
             .on_hover_text(
                 "Project the live 3D Strain / Tension / Safety Factor heatmap onto the flat 2D pieces (uses Safety Factor when 3D is in Chamber mode)",
             );
-        if ui
-            .button("Fit")
+        if icons::icon_text_button(ui, IconKind::Fit, "Fit", false)
             .on_hover_text("Fit all pattern pieces into view (Home / Ctrl+0)")
             .clicked()
         {
@@ -337,6 +358,223 @@ pub fn render_floating_hint_bar(
                                     "Drag vertices/pieces · Shift+Click/Drag: Multi-select · Ctrl+Resize: Free aspect · Right-Click: Menu".to_string()
                                 };
                                 ui.label(RichText::new(hint).small().color(pal.text_muted));
+                            }
+                            EditorTool::Vertex => {
+                                let nv = state.selected_vertices.len();
+                                if nv == 0 {
+                                    ui.label(
+                                        RichText::new(
+                                            "Vertex Mode: Drag box to select vertices · Click edge (double-click seam) to select its vertices · Shift: Add · Esc: Select",
+                                        )
+                                        .small()
+                                        .color(pal.text_muted),
+                                    );
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{nv} {}",
+                                            if nv == 1 { "vertex" } else { "vertices" }
+                                        ))
+                                        .small()
+                                        .strong()
+                                        .color(pal.accent),
+                                    );
+                                    ui.separator();
+                                    ui.label(RichText::new("dX:").small().color(pal.text_muted));
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.vertex_nudge_dx)
+                                            .range(-500.0..=500.0)
+                                            .speed(0.1)
+                                            .fixed_decimals(1)
+                                            .suffix(" cm"),
+                                    );
+                                    ui.label(RichText::new("dY:").small().color(pal.text_muted));
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.vertex_nudge_dy)
+                                            .range(-500.0..=500.0)
+                                            .speed(0.1)
+                                            .fixed_decimals(1)
+                                            .suffix(" cm"),
+                                    );
+                                    if ui
+                                        .small_button("Move")
+                                        .on_hover_text(
+                                            "Translate selected vertices by (dX, dY) cm (or use Arrow keys)",
+                                        )
+                                        .clicked()
+                                        && (state.vertex_nudge_dx.abs() > 1e-6
+                                            || state.vertex_nudge_dy.abs() > 1e-6)
+                                    {
+                                        edit_ctx.begin_edit(project);
+                                        translate_selected_vertices(
+                                            project,
+                                            &state.selected_vertices,
+                                            state.vertex_nudge_dx,
+                                            state.vertex_nudge_dy,
+                                        );
+                                        out.project_changed = true;
+                                        out.commit_history = true;
+                                        out.rebuild_mesh = true;
+                                        out.set_status(StatusMsg::info(format!(
+                                            "Moved {nv} vertices by ({:+.1}, {:+.1}) cm.",
+                                            state.vertex_nudge_dx, state.vertex_nudge_dy
+                                        )));
+                                    }
+                                    if nv >= 2 {
+                                        ui.separator();
+                                        ui.label(
+                                            RichText::new("Scale:").small().color(pal.text_muted),
+                                        );
+                                        ui.add(
+                                            egui::DragValue::new(&mut state.vertex_scale_pct)
+                                                .range(10.0..=400.0)
+                                                .speed(1.0)
+                                                .fixed_decimals(0)
+                                                .suffix("%"),
+                                        );
+                                        if ui
+                                            .small_button("Apply")
+                                            .on_hover_text(
+                                                "Scale selected vertices around their centroid",
+                                            )
+                                            .clicked()
+                                            && (state.vertex_scale_pct - 100.0).abs() > 1e-4
+                                        {
+                                            let f = (state.vertex_scale_pct / 100.0).clamp(0.1, 4.0);
+                                            edit_ctx.begin_edit(project);
+                                            scale_selected_vertices(
+                                                project,
+                                                &state.selected_vertices,
+                                                f,
+                                                f,
+                                            );
+                                            out.project_changed = true;
+                                            out.commit_history = true;
+                                            out.rebuild_mesh = true;
+                                            out.set_status(StatusMsg::info(format!(
+                                                "Scaled {nv} vertices to {:.0}%.",
+                                                state.vertex_scale_pct
+                                            )));
+                                            state.vertex_scale_pct = 100.0;
+                                        }
+                                        ui.label(
+                                            RichText::new("Rot:").small().color(pal.text_muted),
+                                        );
+                                        ui.add(
+                                            egui::DragValue::new(&mut state.vertex_rot_deg)
+                                                .range(-180.0..=180.0)
+                                                .speed(1.0)
+                                                .fixed_decimals(0)
+                                                .suffix("°"),
+                                        );
+                                        if ui
+                                            .small_button("Turn")
+                                            .on_hover_text(
+                                                "Rotate selected vertices around their centroid",
+                                            )
+                                            .clicked()
+                                            && state.vertex_rot_deg.abs() > 1e-4
+                                        {
+                                            let deg = state.vertex_rot_deg;
+                                            edit_ctx.begin_edit(project);
+                                            rotate_selected_vertices(
+                                                project,
+                                                &state.selected_vertices,
+                                                deg,
+                                            );
+                                            out.project_changed = true;
+                                            out.commit_history = true;
+                                            out.rebuild_mesh = true;
+                                            out.set_status(StatusMsg::info(format!(
+                                                "Rotated {nv} vertices by {deg:+.0}°."
+                                            )));
+                                            state.vertex_rot_deg = 0.0;
+                                        }
+                                    }
+                                    ui.separator();
+                                    if ui
+                                        .small_button("Anchor")
+                                        .on_hover_text("Convert selected vertices to corner anchors")
+                                        .clicked()
+                                    {
+                                        edit_ctx.begin_edit(project);
+                                        let (chg, _) = set_selected_vertices_anchor(
+                                            project,
+                                            &state.selected_vertices,
+                                            true,
+                                        );
+                                        if chg > 0 {
+                                            out.project_changed = true;
+                                            out.commit_history = true;
+                                            out.rebuild_mesh = true;
+                                            out.set_status(StatusMsg::info(format!(
+                                                "Converted {chg} vertices to corner anchors."
+                                            )));
+                                        }
+                                    }
+                                    if ui
+                                        .small_button("Curve")
+                                        .on_hover_text(
+                                            "Convert selected vertices to smooth curve control points",
+                                        )
+                                        .clicked()
+                                    {
+                                        edit_ctx.begin_edit(project);
+                                        let (chg, skip) = set_selected_vertices_anchor(
+                                            project,
+                                            &state.selected_vertices,
+                                            false,
+                                        );
+                                        if chg > 0 {
+                                            out.project_changed = true;
+                                            out.commit_history = true;
+                                            out.rebuild_mesh = true;
+                                            out.set_status(StatusMsg::info(format!(
+                                                "Converted {chg} vertices to curve points{}.",
+                                                if skip > 0 {
+                                                    format!(" ({skip} kept anchored)")
+                                                } else {
+                                                    String::new()
+                                                }
+                                            )));
+                                        } else if skip > 0 {
+                                            out.set_status(StatusMsg::warn(
+                                                "Kept required corner anchors (pieces need >= 2 anchors).",
+                                            ));
+                                        }
+                                    }
+                                    if ui
+                                        .small_button(RichText::new("Delete").color(pal.err))
+                                        .on_hover_text("Delete selected vertices (Del)")
+                                        .clicked()
+                                    {
+                                        edit_ctx.begin_edit(project);
+                                        let (del, skip) = delete_selected_vertices(
+                                            project,
+                                            &mut state.selected_vertices,
+                                        );
+                                        if del > 0 {
+                                            out.project_changed = true;
+                                            out.commit_history = true;
+                                            out.rebuild_mesh = true;
+                                            out.set_status(StatusMsg::info(format!(
+                                                "Deleted {del} vertices{} — Ctrl+Z to undo.",
+                                                if skip > 0 {
+                                                    format!(" ({skip} kept)")
+                                                } else {
+                                                    String::new()
+                                                }
+                                            )));
+                                        } else if skip > 0 {
+                                            out.set_status(StatusMsg::warn(
+                                                "Cannot delete selected vertices (minimum count reached).",
+                                            ));
+                                        }
+                                    }
+                                    if ui.small_button("Clear").clicked() {
+                                        state.selected_vertices.clear();
+                                    }
+                                }
                             }
                             EditorTool::SplitEdge => {
                                 ui.label(
@@ -422,7 +660,7 @@ pub fn render_floating_hint_bar(
                                         .suffix(" cm"),
                                 )
                                 .on_hover_text("Total patch height across seam (half on each side) or local Y");
-                                ui.label(RichText::new("∠:").small().color(pal.text_muted));
+                                ui.label(RichText::new("Rot:").small().color(pal.text_muted));
                                 ui.add(
                                     egui::DragValue::new(&mut state.patch_spec.angle_deg)
                                         .range(-180.0..=180.0)

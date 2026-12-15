@@ -3363,7 +3363,7 @@ pub fn render_viewport_3d(
                     if ui.small_button("Top").on_hover_text("Top view (+Y)").clicked() {
                         camera.apply_preset(CameraPreset::Top);
                     }
-                    ui.menu_button("▾", |ui| {
+                    ui.menu_button("More", |ui| {
                         if ui.button("Back (-Z)").clicked() {
                             camera.apply_preset(CameraPreset::Back);
                             ui.close();
@@ -4122,9 +4122,9 @@ fn render_legend(
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui
                                         .small_button(if cache.strain_scale_popup_open {
-                                            "Scale ▴"
+                                            "Scale -"
                                         } else {
-                                            "Scale ▾"
+                                            "Scale +"
                                         })
                                         .on_hover_text("Adjust Strain Scale Max or enable Auto-range")
                                         .clicked()

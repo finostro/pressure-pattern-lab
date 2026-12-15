@@ -719,6 +719,7 @@ fn ui_cad_helpers_and_chamber_overlap_measurement() {
         ],
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
     let cleaned = remove_internal_sew_line(&proj, "p1", &lid);
     assert!(cleaned.pieces[0].internal_lines.is_empty());
@@ -873,6 +874,7 @@ fn internal_seams_splits_curves_and_closed_polygons() {
         color: "#2563EB".into(),
         fold_hint: SeamFoldHint::default(),
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     }];
 
     // Split open line at midpoint -> 2 segments (15 cm each); seam on side 1 shifts to side 2 if we split seg 0
@@ -957,6 +959,7 @@ fn internal_seams_splits_curves_and_closed_polygons() {
         color: "#0D9488".into(),
         fold_hint: SeamFoldHint::default(),
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     }];
 
     // Build 3D mesh: verify stitches are generated AND interior triangles get chamber_out = 2!
@@ -1106,6 +1109,7 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_top".into(),
@@ -1130,6 +1134,7 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_bot".into(),
@@ -1154,6 +1159,7 @@ fn verify_pressurized_cylinder_barlow_hoop_axial_and_seams() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -1598,6 +1604,7 @@ fn verify_pouch_motor_niiyama_geometry() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s1".into(),
@@ -1622,6 +1629,7 @@ fn verify_pouch_motor_niiyama_geometry() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s2".into(),
@@ -1646,6 +1654,7 @@ fn verify_pouch_motor_niiyama_geometry() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s3".into(),
@@ -1670,6 +1679,7 @@ fn verify_pouch_motor_niiyama_geometry() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
     let mut mat = fabric_presets()[2].clone();
@@ -1968,6 +1978,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_lc".into(),
@@ -1992,6 +2003,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_top".into(),
@@ -2016,6 +2028,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_bot".into(),
@@ -2040,6 +2053,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_mid".into(),
@@ -2071,6 +2085,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -2337,6 +2352,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_bot".into(),
@@ -2361,6 +2377,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_top".into(),
@@ -2385,6 +2402,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         // Sew Patch C2 (sides 0=B, 1=R, 2=T, 3=L) onto the 4 internal lines of Tube
         Seam {
@@ -2410,6 +2428,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_pr".into(),
@@ -2434,6 +2453,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_pb".into(),
@@ -2458,6 +2478,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_pl".into(),
@@ -2482,6 +2503,7 @@ fn verify_internal_sew_loop_pouch_zero_net_force() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -2847,6 +2869,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 10, false), b_mem("piece_332", 11, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_373".into(),
@@ -2856,6 +2879,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 2, false), b_mem("piece_185", 0, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_374".into(),
@@ -2865,6 +2889,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 0, false), b_mem("piece_156", 0, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_375".into(),
@@ -2874,6 +2899,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 1, false), b_mem("piece_332", 3, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_378".into(),
@@ -2883,6 +2909,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 7, false), b_mem("piece_332", 6, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_381".into(),
@@ -2892,6 +2919,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 8, false), b_mem("piece_332", 9, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_382".into(),
@@ -2901,6 +2929,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             members: vec![b_mem("piece_332", 5, false), b_mem("piece_332", 4, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_391".into(),
@@ -2913,6 +2942,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_392".into(),
@@ -2925,6 +2955,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_393".into(),
@@ -2937,6 +2968,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_394".into(),
@@ -2949,6 +2981,7 @@ fn verify_knee_v2_hole_and_217deg_internal_pouch() {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -4412,6 +4445,7 @@ fn verify_2d_seam_allowance_geometry_and_plotter_export() {
         ],
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
     set_piece_allowance_sewn_edges_only(&mut proj, 0);
     let cut_sewn = compute_piece_cut_outline(&proj.pieces[0], &proj);
@@ -4764,6 +4798,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#D9532F".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_cap_l".into(),
@@ -4788,6 +4823,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#2563EB".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_cap_r".into(),
@@ -4812,6 +4848,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#0D9488".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         let ideal_l = std::f64::consts::PI * r * r * len / 1000.0;
         out.push(("2_horizontal_self_close", p, ideal_l));
@@ -4885,6 +4922,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#D9532F".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         // Back right (1) <-> Front left (3)
         p.seams.push(Seam {
@@ -4910,6 +4948,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#EA580C".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         // Bottom cap halves
         p.seams.push(Seam {
@@ -4935,6 +4974,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#2563EB".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_bot_b".into(),
@@ -4959,6 +4999,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#3B82F6".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         // Top cap halves
         p.seams.push(Seam {
@@ -4984,6 +5025,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#0D9488".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_top_b".into(),
@@ -5008,6 +5050,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#14B8A6".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         let ideal_l = std::f64::consts::PI * r * r * height / 1000.0;
         out.push(("3_two_panel_split_tube", p, ideal_l));
@@ -5075,6 +5118,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 color: "#D9532F".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             });
             p.seams.push(Seam {
                 id: format!("sb_{i}"),
@@ -5099,6 +5143,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 color: "#2563EB".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             });
             p.seams.push(Seam {
                 id: format!("st_{i}"),
@@ -5123,6 +5168,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 color: "#0D9488".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             });
         }
         let r_eq = (4.0 * w) / (2.0 * std::f64::consts::PI);
@@ -5200,6 +5246,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
                 color: "#D9532F".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             });
         }
         // Join seg1 top (side 2) <-> seg2 bottom (side 0)
@@ -5226,6 +5273,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#9333EA".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_bot".into(),
@@ -5250,6 +5298,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#2563EB".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_top".into(),
@@ -5274,6 +5323,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#0D9488".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         let ideal_l = std::f64::consts::PI * r * r * (2.0 * seg_h) / 1000.0;
         out.push(("5_two_segment_inline", p, ideal_l));
@@ -5342,6 +5392,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#D9532F".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_bot".into(),
@@ -5366,6 +5417,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#2563EB".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_top".into(),
@@ -5390,6 +5442,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#0D9488".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         let ideal_l = std::f64::consts::PI * r * r * 46.0 / 1000.0;
         out.push(("6_miter_silnylon_45kpa", p, ideal_l));
@@ -5454,6 +5507,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#D9532F".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_bot".into(),
@@ -5478,6 +5532,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#2563EB".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         p.seams.push(Seam {
             id: "s_top".into(),
@@ -5502,6 +5557,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
             color: "#0D9488".into(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
         let ideal_l = std::f64::consts::PI * r * r * h / 1000.0;
         out.push(("7_mid_sim_shock", p, ideal_l));
@@ -5719,6 +5775,7 @@ fn verify_seam_fold_hint_3d_initialization_angles() {
                 color: "#D9532F".into(),
                 fold_hint: hint,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             }],
             weights: Vec::new(),
             sim_settings: SimSettings::default(),
@@ -7325,6 +7382,7 @@ fn verify_lifting_arm_plotting_exports() {
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
             members: vec![
                 SeamMember {
                     piece_id: "arm_prox_tube".into(),
@@ -7349,6 +7407,7 @@ fn verify_lifting_arm_plotting_exports() {
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
             members: vec![
                 SeamMember {
                     piece_id: "arm_c1_port_sleeve".into(),
@@ -7373,6 +7432,7 @@ fn verify_lifting_arm_plotting_exports() {
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
             members: vec![
                 SeamMember {
                     piece_id: "arm_bottom_lens".into(),
@@ -7397,6 +7457,7 @@ fn verify_lifting_arm_plotting_exports() {
             lock_length: true,
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
             members: vec![
                 SeamMember {
                     piece_id: "arm_c2_port_sleeve".into(),
@@ -7815,6 +7876,7 @@ fn verify_angled_port_seam_stress() {
                 lock_length: true,
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
                 members: vec![
                     SeamMember {
                         piece_id: "tube".into(),
@@ -7839,6 +7901,7 @@ fn verify_angled_port_seam_stress() {
                 lock_length: true,
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
                 members: vec![
                     SeamMember {
                         piece_id: "tube".into(),
@@ -7863,6 +7926,7 @@ fn verify_angled_port_seam_stress() {
                 lock_length: true,
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
                 members: vec![
                     SeamMember {
                         piece_id: "tube".into(),
@@ -7887,6 +7951,7 @@ fn verify_angled_port_seam_stress() {
                 lock_length: true,
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
                 members: vec![
                     SeamMember {
                         piece_id: "port_sleeve".into(),
@@ -7911,6 +7976,7 @@ fn verify_angled_port_seam_stress() {
                 lock_length: true,
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
                 members: vec![
                     SeamMember {
                         piece_id: "port_sleeve".into(),
@@ -7935,6 +8001,7 @@ fn verify_angled_port_seam_stress() {
                 lock_length: true,
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
                 members: vec![
                     SeamMember {
                         piece_id: "tube".into(),
@@ -8340,6 +8407,7 @@ mod ui_improvement_tests {
                 color: "#38bdf8".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_missing".into(),
@@ -8364,6 +8432,7 @@ mod ui_improvement_tests {
                 color: "#38bdf8".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_mismatch".into(),
@@ -8388,6 +8457,7 @@ mod ui_improvement_tests {
                 color: "#38bdf8".into(),
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
         ];
 
@@ -8614,6 +8684,7 @@ fn verify_cross_seam_bending_star_tjunction_and_small_fixes() {
         lock_length: false,
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
         members: vec![
             SeamMember {
                 piece_id: "pa".into(),
@@ -10401,4 +10472,323 @@ fn verify_lens_curved_3axis_rotation_and_in_place_centroid() {
         Init3DHint::LensCurved { rot_euler_deg, .. } => assert_eq!(rot_euler_deg, [0.0, 0.0, 0.0]),
         _ => panic!("expected LensCurved"),
     }
+}
+
+#[test]
+fn prefs_last_directory_memory_and_fallbacks() {
+    use crate::ui::prefs::UiPrefs;
+    use std::path::PathBuf;
+
+    let tmp_root = std::env::temp_dir().join(format!(
+        "ppl_dir_prefs_test_{}",
+        std::process::id()
+    ));
+    let proj_dir = tmp_root.join("projects");
+    let export_dir = tmp_root.join("exports");
+    let _ = std::fs::create_dir_all(&proj_dir);
+    let _ = std::fs::create_dir_all(&export_dir);
+
+    let mut prefs = UiPrefs::default();
+    assert!(prefs.effective_project_dir(None).is_none());
+    assert!(prefs.effective_export_dir(None).is_none());
+
+    // Fallback to current_path parent when last_project_dir is unset
+    let fake_cur = proj_dir.join("arm.json");
+    assert_eq!(
+        prefs.effective_project_dir(Some(&fake_cur)),
+        Some(proj_dir.clone())
+    );
+    assert_eq!(
+        prefs.effective_export_dir(Some(&fake_cur)),
+        Some(proj_dir.clone())
+    );
+
+    // Record project dir & separate export dir
+    prefs.record_project_dir(&fake_cur);
+    prefs.record_export_dir(&export_dir.join("arm_plot.svg"));
+    assert_eq!(prefs.effective_project_dir(None), Some(proj_dir.clone()));
+    assert_eq!(prefs.effective_export_dir(None), Some(export_dir.clone()));
+
+    // Missing directory falls back cleanly to recent_files parent
+    prefs.last_project_dir = Some(PathBuf::from("/nonexistent_ppl_dir_xyz_98765"));
+    prefs.recent_files.push(fake_cur.clone());
+    assert_eq!(prefs.effective_project_dir(None), Some(proj_dir.clone()));
+
+    // JSON round-trip preserves separate directories and loads legacy JSON cleanly
+    prefs.record_project_dir(&fake_cur);
+    let json = serde_json::to_string(&prefs).unwrap();
+    let parsed: UiPrefs = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed.last_project_dir, Some(proj_dir.clone()));
+    assert_eq!(parsed.last_export_dir, Some(export_dir.clone()));
+
+    let legacy: UiPrefs = serde_json::from_str("{}").unwrap();
+    assert!(legacy.last_project_dir.is_none());
+    assert!(legacy.last_export_dir.is_none());
+
+    let _ = std::fs::remove_dir_all(&tmp_root);
+}
+
+#[test]
+fn seam_only_vertex_symmetry_mirror_nested_endpoints_and_curves() {
+    let a = create_rectangle_piece(Some("pa"), "Panel A", 10.0, 20.0, 0.0, 0.0, Some(1), None);
+    let b = create_rectangle_piece(Some("pb"), "Panel B", 14.0, 20.0, 20.0, 0.0, Some(1), None);
+    // Piece C has its bottom edge (side 0, length 20) horizontal so we verify rotated local-frame sync!
+    let c = create_rectangle_piece(Some("pc"), "Panel C", 20.0, 8.0, 0.0, 30.0, Some(1), None);
+
+    let mut proj = create_blank_project();
+    proj.name = "SeamSymTest".into();
+    proj.pieces = vec![a, b, c];
+    proj.seams = vec![Seam {
+        id: "s1".into(),
+        name: "Seam 1".into(),
+        members: vec![
+            SeamMember {
+                piece_id: "pa".into(),
+                kind: SeamMemberKind::Boundary,
+                side_index: Some(1), // Right edge of A: (10,0) -> (10,20), outward = (+1, 0)
+                internal_line_id: None,
+                reverse: false,
+            },
+            SeamMember {
+                piece_id: "pb".into(),
+                kind: SeamMemberKind::Boundary,
+                side_index: Some(3), // Left edge of B: (0,20) -> (0,0), reverse -> (0,0)->(0,20), outward = (-1, 0)
+                internal_line_id: None,
+                reverse: true,
+            },
+            SeamMember {
+                piece_id: "pc".into(),
+                kind: SeamMemberKind::Boundary,
+                side_index: Some(0), // Bottom edge of C: (0,0) -> (20,0), outward = (0, -1)
+                internal_line_id: None,
+                reverse: false,
+            },
+        ],
+        lock_length: false,
+        color: "#a855f7".into(),
+        fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
+        symmetry: SeamSymmetryMode::MirrorOutward,
+    }];
+
+    // 1. Add a curve point at midpoint of A Side 1 -> partner B Side 3 & C Side 0 get curve points automatically!
+    proj = add_curve_point_on_side(&proj, "pa", 1, 0.5);
+    assert_eq!(proj.pieces[0].vertices.len(), 5);
+    assert_eq!(proj.pieces[1].vertices.len(), 5);
+    assert_eq!(proj.pieces[2].vertices.len(), 5);
+
+    // 2. Move the curve point on A Side 1 outward by +3 cm -> (13, 10)
+    let curve_idx_a = proj.pieces[0]
+        .vertices
+        .iter()
+        .position(|v| !v.is_anchor)
+        .expect("curve point on A");
+    let orig_a = proj.pieces[0].clone();
+    proj.pieces[0].vertices[curve_idx_a].x = 13.0;
+    proj.pieces[0].vertices[curve_idx_a].y = 10.0;
+    propagate_seam_symmetry_for_piece(&mut proj, "pa", Some(&orig_a));
+
+    // Under MirrorOutward: B's left edge bulges outward (-3, 10); C's bottom edge bulges outward (10, -3)!
+    let curve_b = proj.pieces[1]
+        .vertices
+        .iter()
+        .find(|v| !v.is_anchor)
+        .expect("curve point on B");
+    assert!(
+        (curve_b.x - (-3.0)).abs() < 1e-4 && (curve_b.y - 10.0).abs() < 1e-4,
+        "Expected B curve at (-3, 10), got ({:.3}, {:.3})",
+        curve_b.x,
+        curve_b.y
+    );
+    let curve_c = proj.pieces[2]
+        .vertices
+        .iter()
+        .find(|v| !v.is_anchor)
+        .expect("curve point on C");
+    assert!(
+        (curve_c.x - 10.0).abs() < 1e-4 && (curve_c.y - (-3.0)).abs() < 1e-4,
+        "Expected C curve at (10, -3), got ({:.3}, {:.3})",
+        curve_c.x,
+        curve_c.y
+    );
+
+    // Non-seam vertices on B (x = 14) and C (y = 8) must remain completely untouched!
+    assert!((proj.pieces[1].vertices[1].x - 14.0).abs() < 1e-6);
+    assert!((proj.pieces[1].vertices[2].x - 14.0).abs() < 1e-6);
+    assert!((proj.pieces[2].vertices[3].y - 8.0).abs() < 1e-6);
+
+    // 3. Switch to NestedOpposite and re-sync -> B's left edge curves INWARD to (+3, 10)!
+    proj.seams[0].symmetry = SeamSymmetryMode::NestedOpposite;
+    sync_seam_member_shape(&mut proj, 0, 0, SeamEndpointAnchor::CenterMidpoint);
+    let curve_b_nested = proj.pieces[1]
+        .vertices
+        .iter()
+        .find(|v| !v.is_anchor)
+        .unwrap();
+    assert!(
+        (curve_b_nested.x - 3.0).abs() < 1e-4 && (curve_b_nested.y - 10.0).abs() < 1e-4,
+        "Expected Nested B curve at (+3, 10), got ({:.3}, {:.3})",
+        curve_b_nested.x,
+        curve_b_nested.y
+    );
+
+    // 4. Endpoint drag on A (top-right corner (10, 20) -> (10, 24)) anchors B's bottom-left (0, 0) and extends top-left to (0, 24)
+    let orig_a2 = proj.pieces[0].clone();
+    let tr_a = proj.pieces[0]
+        .vertices
+        .iter()
+        .position(|v| v.is_anchor && (v.x - 10.0).abs() < 1e-4 && (v.y - 20.0).abs() < 1e-4)
+        .unwrap();
+    proj.pieces[0].vertices[tr_a].y = 24.0;
+    propagate_seam_symmetry_for_piece(&mut proj, "pa", Some(&orig_a2));
+    let bl_b = &proj.pieces[1].vertices[0];
+    let tl_b = proj.pieces[1]
+        .vertices
+        .iter()
+        .find(|v| v.is_anchor && v.x.abs() < 1e-4 && v.y > 10.0)
+        .unwrap();
+    assert!(
+        bl_b.y.abs() < 1e-4 && (tl_b.y - 24.0).abs() < 1e-4,
+        "Expected B anchored at y=0 and extended to y=24, got bl={:.2}, tl={:.2}",
+        bl_b.y,
+        tl_b.y
+    );
+
+    // 5. Deleting curve point on A removes the curve point on B & C cleanly!
+    proj = remove_vertex_with_remap(&proj, "pa", curve_idx_a);
+    assert_eq!(proj.pieces[0].vertices.len(), 4);
+    assert_eq!(proj.pieces[1].vertices.len(), 4);
+    assert_eq!(proj.pieces[2].vertices.len(), 4);
+
+    // 6. JSON round-trip preserves SeamSymmetryMode and omits Off
+    let json = serde_json::to_string(&proj.seams[0]).unwrap();
+    assert!(json.contains("nested-opposite"));
+    let parsed_seam: Seam = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed_seam.symmetry, SeamSymmetryMode::NestedOpposite);
+
+    let mut off_seam = proj.seams[0].clone();
+    off_seam.symmetry = SeamSymmetryMode::Off;
+    let off_json = serde_json::to_string(&off_seam).unwrap();
+    assert!(!off_json.contains("symmetry"));
+}
+
+#[test]
+fn vertex_mode_group_selection_transform_bulk_delete_and_symmetry() {
+    use crate::ui::editor2d::vertex::{
+        VertexRef, collect_seam_vertices, delete_selected_vertices, rotate_selected_vertices,
+        scale_selected_vertices, set_selected_vertices_anchor, translate_selected_vertices,
+    };
+
+    let mut a = create_rectangle_piece(Some("pa"), "A", 20.0, 10.0, 0.0, 0.0, Some(1), None);
+    a.self_symmetry = SelfSymmetryConfig::from_axes(Some(10.0), None);
+    let b = create_rectangle_piece(Some("pb"), "B", 20.0, 10.0, 30.0, 0.0, Some(1), None);
+
+    let mut proj = create_blank_project();
+    proj.name = "VertexModeTest".into();
+    proj.pieces = vec![a, b];
+    proj.seams = vec![Seam {
+        id: "s_ab".into(),
+        name: "A-B Seam".into(),
+        members: vec![
+            SeamMember {
+                piece_id: "pa".into(),
+                kind: SeamMemberKind::Boundary,
+                side_index: Some(1),
+                internal_line_id: None,
+                reverse: false,
+            },
+            SeamMember {
+                piece_id: "pb".into(),
+                kind: SeamMemberKind::Boundary,
+                side_index: Some(3),
+                internal_line_id: None,
+                reverse: true,
+            },
+        ],
+        lock_length: false,
+        color: "#a855f7".into(),
+        fold_hint: SeamFoldHint::Auto,
+        construction: SeamConstruction::Auto,
+        symmetry: SeamSymmetryMode::MirrorOutward,
+    }];
+
+    // 1. Collect all vertices across seam -> 2 from A + 2 from B = 4 vertices
+    let seam_verts = collect_seam_vertices(&proj, 0);
+    assert_eq!(seam_verts.len(), 4);
+
+    // 2. Co-selected self-symmetric pair on A (top-left v3=(0,10) and top-right v2=(20,10)):
+    // translating both by (0, +5) moves both to y=15 without double-applying symmetry!
+    let top_pair = vec![
+        VertexRef::Outer {
+            piece_id: "pa".into(),
+            vertex_idx: 2,
+        },
+        VertexRef::Outer {
+            piece_id: "pa".into(),
+            vertex_idx: 3,
+        },
+    ];
+    translate_selected_vertices(&mut proj, &top_pair, 0.0, 5.0);
+    assert!((proj.pieces[0].vertices[2].y - 15.0).abs() < 1e-4);
+    assert!((proj.pieces[0].vertices[3].y - 15.0).abs() < 1e-4);
+    // And seam-only symmetry extended B's left edge to height 15 too!
+    let b_side3_len = get_seam_member_length(&proj.pieces[1], &proj.seams[0].members[1]);
+    assert!(
+        (b_side3_len - 15.0).abs() < 1e-4,
+        "Expected B side 3 length 15.0 via seam symmetry, got {b_side3_len:.3}"
+    );
+
+    // 3. Centroid scale on B's right edge (v1=(20,0), v2=(20,10)) by 2x -> spans y in [-5, 15]
+    let b_right = vec![
+        VertexRef::Outer {
+            piece_id: "pb".into(),
+            vertex_idx: 1,
+        },
+        VertexRef::Outer {
+            piece_id: "pb".into(),
+            vertex_idx: 2,
+        },
+    ];
+    scale_selected_vertices(&mut proj, &b_right, 1.0, 2.0);
+    assert!((proj.pieces[1].vertices[1].y - (-5.0)).abs() < 1e-4);
+    assert!((proj.pieces[1].vertices[2].y - 15.0).abs() < 1e-4);
+
+    // 4. Centroid rotate on B's right edge by 90 deg -> horizontal segment of length 20 centered at (20, 5)
+    rotate_selected_vertices(&mut proj, &b_right, 90.0);
+    assert!((proj.pieces[1].vertices[1].x - 30.0).abs() < 1e-4);
+    assert!((proj.pieces[1].vertices[1].y - 5.0).abs() < 1e-4);
+    assert!((proj.pieces[1].vertices[2].x - 10.0).abs() < 1e-4);
+    assert!((proj.pieces[1].vertices[2].y - 5.0).abs() < 1e-4);
+
+    // 5. Bulk Anchor->Curve conversion respects >= 2 anchors on piece B
+    let all_b: Vec<VertexRef> = (0..proj.pieces[1].vertices.len())
+        .map(|vi| VertexRef::Outer {
+            piece_id: "pb".into(),
+            vertex_idx: vi,
+        })
+        .collect();
+    let (chg, skip) = set_selected_vertices_anchor(&mut proj, &all_b, false);
+    assert_eq!(chg, 2);
+    assert_eq!(skip, 2);
+    assert_eq!(
+        proj.pieces[1].vertices.iter().filter(|v| v.is_anchor).count(),
+        2
+    );
+
+    // 6. Bulk delete removes curve vertices while keeping >= 3 vertices & >= 2 anchors
+    proj = add_curve_point_on_side(&proj, "pb", 0, 0.5);
+    let mut del_list: Vec<VertexRef> = proj.pieces[1]
+        .vertices
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| !v.is_anchor)
+        .map(|(vi, _)| VertexRef::Outer {
+            piece_id: "pb".into(),
+            vertex_idx: vi,
+        })
+        .collect();
+    let (del_cnt, _) = delete_selected_vertices(&mut proj, &mut del_list);
+    assert!(del_cnt >= 1);
+    assert!(proj.pieces[1].vertices.len() >= 3);
+    assert!(del_list.is_empty());
 }

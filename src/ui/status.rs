@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText};
 
+use crate::ui::icons::{self, IconKind};
 use crate::ui::theme;
 
 const MAX_LOG_ENTRIES: usize = 50;
@@ -17,12 +18,21 @@ pub enum Severity {
 }
 
 impl Severity {
-    pub fn icon(self) -> &'static str {
+    pub fn icon_kind(self) -> IconKind {
         match self {
-            Severity::Info => "ℹ",
-            Severity::Success => "✔",
-            Severity::Warn => "⚠",
-            Severity::Error => "✖",
+            Severity::Info => IconKind::Info,
+            Severity::Success => IconKind::Success,
+            Severity::Warn => IconKind::Warning,
+            Severity::Error => IconKind::Error,
+        }
+    }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Severity::Info => "[i]",
+            Severity::Success => "[OK]",
+            Severity::Warn => "[!]",
+            Severity::Error => "[X]",
         }
     }
 
@@ -135,14 +145,19 @@ impl StatusLog {
                     .show(ui, |ui| {
                         ui.set_max_width(360.0);
                         ui.horizontal(|ui| {
+                            icons::icon_inline(
+                                ui,
+                                toast.severity.icon_kind(),
+                                14.0,
+                                accent.gamma_multiply(fade),
+                            );
                             ui.label(
-                                RichText::new(format!("{} {}", toast.severity.icon(), toast.text))
+                                RichText::new(&toast.text)
                                     .color(accent.gamma_multiply(fade))
                                     .strong(),
                             );
                             ui.add_space(6.0);
-                            if ui
-                                .add_sized([20.0, 20.0], egui::Button::new("×"))
+                            if icons::icon_button(ui, IconKind::Close, egui::vec2(20.0, 20.0))
                                 .on_hover_text("Dismiss notification")
                                 .clicked()
                             {
@@ -208,13 +223,15 @@ impl StatusLog {
                                             .small()
                                             .color(pal.text_weak),
                                     );
+                                    icons::icon_inline(
+                                        ui,
+                                        entry.severity.icon_kind(),
+                                        13.0,
+                                        entry.severity.color(pal),
+                                    );
                                     ui.label(
-                                        RichText::new(format!(
-                                            "{} {}",
-                                            entry.severity.icon(),
-                                            entry.text
-                                        ))
-                                        .color(entry.severity.color(pal)),
+                                        RichText::new(&entry.text)
+                                            .color(entry.severity.color(pal)),
                                     );
                                 });
                             }

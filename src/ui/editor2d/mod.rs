@@ -5,6 +5,7 @@ pub mod paint;
 pub mod snap;
 pub mod toolbar;
 pub mod tools;
+pub mod vertex;
 
 use std::collections::HashMap;
 
@@ -17,7 +18,7 @@ use crate::model::geometry::{
 use crate::model::patch::PatchSpec;
 use crate::model::types::{
     BoundarySide, InflatableProject, PatternPiece, SeamConstruction, SeamFoldHint, SeamMember,
-    SeamMemberKind, Vec2,
+    SeamMemberKind, SeamSymmetryMode, Vec2,
 };
 use crate::sim::{SimFieldSnapshot, SimMesh};
 use crate::ui::colormap::{ColormapKind, parse_hex_color32};
@@ -34,6 +35,9 @@ use crate::ui::editor2d::toolbar::{
     apply_pending_shape_add, render_floating_hint_bar, render_toolbar,
 };
 use crate::ui::editor2d::tools::{handle_pointer_interactions, update_cursor};
+use crate::ui::editor2d::vertex::{
+    VertexRef, delete_selected_vertices, prune_vertex_selection, translate_selected_vertices,
+};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
 use crate::ui::theme;
@@ -52,6 +56,7 @@ pub struct PatternStressOverlay<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorTool {
     Select,
+    Vertex,
     SplitEdge,
     AddCurvePoint,
     DrawInternalLine,
@@ -66,6 +71,30 @@ pub(crate) enum DragAction {
     BoxSelect {
         start_screen: Pos2,
         current_screen: Pos2,
+    },
+    BoxSelectVertices {
+        start_screen: Pos2,
+        current_screen: Pos2,
+        additive: bool,
+        subtractive: bool,
+    },
+    MoveVertexGroup {
+        anchor: VertexRef,
+        anchor_orig_world: Vec2,
+        start_world: Vec2,
+        orig_pieces: HashMap<String, PatternPiece>,
+    },
+    ScaleVertexGroup {
+        corner: usize,
+        centroid_world: Vec2,
+        orig_half_w: f64,
+        orig_half_h: f64,
+        orig_pieces: HashMap<String, PatternPiece>,
+    },
+    RotateVertexGroup {
+        centroid_world: Vec2,
+        start_angle_rad: f64,
+        orig_pieces: HashMap<String, PatternPiece>,
     },
     MovePieces {
         anchor_piece_id: String,
@@ -123,7 +152,9 @@ pub struct Editor2DCache {
     pub cut_outlines: HashMap<String, PieceCutOutline>,
     pub side_seam_color: HashMap<(String, usize), Color32>,
     pub side_seam_construction: HashMap<(String, usize), SeamConstruction>,
+    pub side_seam_symmetry: HashMap<(String, usize), SeamSymmetryMode>,
     pub internal_seam_color: HashMap<(String, String, usize), Color32>,
+    pub internal_seam_symmetry: HashMap<(String, String, usize), SeamSymmetryMode>,
     pub hl_boundary: HashMap<(String, usize), bool>,
     pub hl_internal: HashMap<(String, String, usize), bool>,
 }
@@ -158,7 +189,9 @@ impl Editor2DCache {
         if rev_changed || hl_changed {
             self.side_seam_color.clear();
             self.side_seam_construction.clear();
+            self.side_seam_symmetry.clear();
             self.internal_seam_color.clear();
+            self.internal_seam_symmetry.clear();
             self.hl_boundary.clear();
             self.hl_internal.clear();
             for seam in &project.seams {
@@ -173,6 +206,9 @@ impl Editor2DCache {
                             self.side_seam_color.insert(key.clone(), col);
                             self.side_seam_construction
                                 .insert(key.clone(), resolved_constr);
+                            if !seam.symmetry.is_off() {
+                                self.side_seam_symmetry.insert(key.clone(), seam.symmetry);
+                            }
                             if is_hl {
                                 self.hl_boundary.insert(key, m.reverse);
                             }
@@ -182,6 +218,10 @@ impl Editor2DCache {
                                 let key =
                                     (m.piece_id.clone(), lid.clone(), m.side_index.unwrap_or(0));
                                 self.internal_seam_color.insert(key.clone(), col);
+                                if !seam.symmetry.is_off() {
+                                    self.internal_seam_symmetry
+                                        .insert(key.clone(), seam.symmetry);
+                                }
                                 if is_hl {
                                     self.hl_internal.insert(key, m.reverse);
                                 }
@@ -208,6 +248,11 @@ pub struct PatternEditorState {
     pub patch_spec: PatchSpec,
     pub drawing_internal_piece_id: Option<String>,
     pub drawing_internal_points: Vec<Vec2>,
+    pub selected_vertices: Vec<VertexRef>,
+    pub vertex_nudge_dx: f64,
+    pub vertex_nudge_dy: f64,
+    pub vertex_scale_pct: f64,
+    pub vertex_rot_deg: f64,
     pub(crate) drag: Option<DragAction>,
     pub(crate) pre_drag_project: Option<InflatableProject>,
     pub(crate) pre_toolbar_snapshot: Option<InflatableProject>,
@@ -233,6 +278,11 @@ impl Default for PatternEditorState {
             patch_spec: PatchSpec::default(),
             drawing_internal_piece_id: None,
             drawing_internal_points: Vec::new(),
+            selected_vertices: Vec::new(),
+            vertex_nudge_dx: 0.0,
+            vertex_nudge_dy: 0.0,
+            vertex_scale_pct: 100.0,
+            vertex_rot_deg: 0.0,
             drag: None,
             pre_drag_project: None,
             pre_toolbar_snapshot: None,
@@ -271,6 +321,10 @@ impl PatternEditorState {
             self.drawing_internal_piece_id = None;
             cancelled = true;
         }
+        if !cancelled && !self.selected_vertices.is_empty() {
+            self.selected_vertices.clear();
+            cancelled = true;
+        }
         cancelled
     }
 
@@ -283,6 +337,7 @@ impl PatternEditorState {
         self.pending_sew_members.clear();
         self.drawing_internal_piece_id = None;
         self.drawing_internal_points.clear();
+        self.selected_vertices.clear();
         self.drag = None;
         self.pre_drag_project = None;
         self.live_resize_label = None;
@@ -383,7 +438,8 @@ pub fn render_pattern_editor_2d(
         state.fit_project(project, rect);
     }
 
-    // 2. Ensure revision-keyed geometry cache is fresh (C2)
+    // 2. Ensure revision-keyed geometry cache is fresh (C2) & prune stale vertex selections
+    prune_vertex_selection(&mut state.selected_vertices, project);
     state
         .cache
         .ensure_up_to_date(project, revision, highlighted_seam_id);
@@ -488,12 +544,74 @@ pub fn render_pattern_editor_2d(
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                 || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
         }) {
-            if let Some(h) = &hits.handle
+            if state.tool == EditorTool::Vertex && !state.selected_vertices.is_empty() {
+                edit_ctx.begin_edit(project);
+                let (del, skip) = delete_selected_vertices(project, &mut state.selected_vertices);
+                if del > 0 {
+                    out.project_changed = true;
+                    out.commit_history = true;
+                    out.rebuild_mesh = true;
+                    let msg = if skip > 0 {
+                        format!(
+                            "Deleted {del} vertices ({skip} kept to preserve minimum piece/line topology)."
+                        )
+                    } else {
+                        format!("Deleted {del} vertices — Ctrl+Z to undo.")
+                    };
+                    out.set_status(StatusMsg::info(msg));
+                } else if skip > 0 {
+                    out.set_status(StatusMsg::warn(
+                        "Cannot delete selected vertices (minimum vertex/anchor count reached).",
+                    ));
+                }
+            } else if let Some(h) = &hits.handle
                 && delete_handle(project, h, &mut edit_ctx, &mut out)
             {
                 // Deleted hovered vertex/point/weight
             } else {
                 delete_selected_pieces(project, selection, &mut edit_ctx, &mut out);
+            }
+        }
+        // Arrow-key nudge for selected vertices in Vertex Mode
+        if state.tool == EditorTool::Vertex && !state.selected_vertices.is_empty() {
+            let fine = ui.input(|i| i.modifiers.shift);
+            let step = if fine {
+                0.1
+            } else if project.snap_to_grid && project.grid_size_cm > 0.0 {
+                project.grid_size_cm
+            } else {
+                0.5
+            };
+            let mut nudge = (0.0_f64, 0.0_f64);
+            let mods = if fine {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            if ui.input_mut(|i| i.consume_key(mods, egui::Key::ArrowLeft)) {
+                nudge.0 -= step;
+            }
+            if ui.input_mut(|i| i.consume_key(mods, egui::Key::ArrowRight)) {
+                nudge.0 += step;
+            }
+            if ui.input_mut(|i| i.consume_key(mods, egui::Key::ArrowUp)) {
+                nudge.1 += step;
+            }
+            if ui.input_mut(|i| i.consume_key(mods, egui::Key::ArrowDown)) {
+                nudge.1 -= step;
+            }
+            if nudge.0.abs() > 0.0 || nudge.1.abs() > 0.0 {
+                edit_ctx.begin_edit(project);
+                translate_selected_vertices(project, &state.selected_vertices, nudge.0, nudge.1);
+                out.project_changed = true;
+                out.commit_history = true;
+                out.rebuild_mesh = true;
+                out.set_status(StatusMsg::info(format!(
+                    "Nudged {} vertices ({:+.2}, {:+.2}) cm.",
+                    state.selected_vertices.len(),
+                    nudge.0,
+                    nudge.1
+                )));
             }
         }
     }
@@ -526,7 +644,7 @@ pub fn render_pattern_editor_2d(
             .ensure_up_to_date(project, revision.wrapping_add(1), highlighted_seam_id);
     }
 
-    update_cursor(ui, &response, project, state, &hits);
+    update_cursor(ui, &response, rect, project, state, &hits);
 
     // 8. Paint grid, pieces, seams, previews, guides, and HUD pills
     let shift_down = ui.input(|i| i.modifiers.shift);
@@ -543,6 +661,11 @@ pub fn render_pattern_editor_2d(
         Some(DragAction::BoxSelect {
             start_screen,
             current_screen,
+        })
+        | Some(DragAction::BoxSelectVertices {
+            start_screen,
+            current_screen,
+            ..
         }) => Some(Rect::from_two_pos(*start_screen, *current_screen)),
         _ => None,
     };

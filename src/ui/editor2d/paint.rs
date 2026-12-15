@@ -12,7 +12,9 @@ use crate::ui::editor2d::hit_test::{
     EdgeHit, FrameHits, HoveredHandle, RESIZE_HANDLE_OFFSET_PX, resize_handle_positions,
 };
 use crate::ui::editor2d::snap::{SNAP_RADIUS_PX, SnapCtx, SnapGuide, apply_snap_local};
+use crate::ui::editor2d::vertex::{vertex_group_bounds, vertex_group_gizmo_handles};
 use crate::ui::editor2d::{Editor2DCache, EditorTool, PatternEditorState, PatternStressOverlay};
+use crate::ui::icons::{self, IconKind};
 use crate::ui::outcome::Selection;
 use crate::ui::theme;
 use crate::ui::viewport3d::{ColorMode3D, ISECT_BASE_RGB, ISECT_HIT_RGB};
@@ -441,6 +443,32 @@ pub fn paint_scene(
                     );
                 }
 
+                // Seam-only symmetry visual indicator badge at edge midpoint
+                if cache
+                    .side_seam_symmetry
+                    .contains_key(&(piece.id.clone(), side.side_index))
+                    && side.length_cm * (ctx.zoom as f64) > 22.0
+                {
+                    let sp_mid = ctx.world_to_screen(
+                        piece.offset_x + side.midpoint.x,
+                        piece.offset_y + side.midpoint.y,
+                    );
+                    let badge_r = Rect::from_center_size(sp_mid, EguiVec2::splat(14.0));
+                    ctx.painter.rect(
+                        badge_r,
+                        3.0,
+                        pal.pill_bg,
+                        Stroke::new(1.0, pal.seam_sym_badge),
+                        egui::StrokeKind::Inside,
+                    );
+                    icons::paint_icon(
+                        ctx.painter,
+                        badge_r.shrink(2.0),
+                        IconKind::SeamSymmetry,
+                        pal.seam_sym_badge,
+                    );
+                }
+
                 // Side length labels with " cm" unit (E8) and >= 11 px font (A4)
                 if (is_selected || is_hovered_edge) && side.length_cm * (ctx.zoom as f64) > 36.0 {
                     let side_allow = get_piece_side_allowance_cm(project, piece, side.side_index);
@@ -550,6 +578,28 @@ pub fn paint_scene(
                     }
                 }
 
+                if cache.internal_seam_symmetry.contains_key(&seg_key)
+                    && seg.length_cm * (ctx.zoom as f64) > 22.0
+                {
+                    let sp_mid = ctx.world_to_screen(
+                        piece.offset_x + seg.midpoint.x,
+                        piece.offset_y + seg.midpoint.y,
+                    );
+                    let badge_r = Rect::from_center_size(sp_mid, EguiVec2::splat(14.0));
+                    ctx.painter.rect(
+                        badge_r,
+                        3.0,
+                        pal.pill_bg,
+                        Stroke::new(1.0, pal.seam_sym_badge),
+                        egui::StrokeKind::Inside,
+                    );
+                    icons::paint_icon(
+                        ctx.painter,
+                        badge_r.shrink(2.0),
+                        IconKind::SeamSymmetry,
+                        pal.seam_sym_badge,
+                    );
+                }
                 if (is_selected || iline.is_fold_line)
                     && spts.len() >= 2
                     && seg.length_cm * (ctx.zoom as f64) > 36.0
@@ -591,7 +641,7 @@ pub fn paint_scene(
             for (pi, p) in iline.points.iter().enumerate() {
                 let pt = ctx.world_to_screen(piece.offset_x + p.x, piece.offset_y + p.y);
                 let is_anchor = is_internal_point_anchor(iline, pi);
-                if is_selected {
+                if is_selected || state.tool == EditorTool::Vertex {
                     if is_anchor {
                         let r = Rect::from_center_size(pt, EguiVec2::splat(8.5));
                         ctx.painter.rect_filled(r, 1.5, pal.internal_line);
@@ -804,15 +854,17 @@ pub fn paint_scene(
             );
         }
 
-        // Vertex handles (selected piece gets full handles; hovered unselected piece gets subtle preview vertices for direct drag — E2!)
-        if is_selected || is_hovered_piece {
-            let alpha = if is_selected { 255 } else { 160 };
+        // Vertex handles (in Vertex mode, show all pieces' vertices clearly; otherwise selected + hovered piece)
+        let in_vertex_mode = state.tool == EditorTool::Vertex;
+        if is_selected || is_hovered_piece || in_vertex_mode {
+            let show_full = is_selected || in_vertex_mode;
+            let alpha = if show_full { 255 } else { 160 };
             for v in &piece.vertices {
                 let sp = ctx.world_to_screen(piece.offset_x + v.x, piece.offset_y + v.y);
                 if v.is_anchor {
                     let r = Rect::from_center_size(
                         sp,
-                        EguiVec2::splat(if is_selected { 7.5 } else { 5.5 }),
+                        EguiVec2::splat(if show_full { 7.5 } else { 5.5 }),
                     );
                     ctx.painter.rect_filled(
                         r,
@@ -824,7 +876,7 @@ pub fn paint_scene(
                             alpha,
                         ),
                     );
-                    if is_selected {
+                    if show_full {
                         ctx.painter.rect_stroke(
                             r,
                             1.5,
@@ -837,7 +889,7 @@ pub fn paint_scene(
                     paint_diamond(
                         ctx.painter,
                         sp,
-                        if is_selected { 5.0 } else { 3.8 },
+                        if show_full { 5.0 } else { 3.8 },
                         Color32::from_rgba_unmultiplied(
                             pal.curve_point.r(),
                             pal.curve_point.g(),
@@ -848,7 +900,7 @@ pub fn paint_scene(
                     );
                 }
             }
-            if is_selected && let Some(holes) = &piece.holes {
+            if show_full && let Some(holes) = &piece.holes {
                 for hole in holes {
                     for v in &hole.vertices {
                         let sp = ctx.world_to_screen(piece.offset_x + v.x, piece.offset_y + v.y);
@@ -913,8 +965,8 @@ pub fn paint_scene(
         }
     }
 
-    // Hover ring on active Select handle (works for any piece — E2!)
-    if state.tool == EditorTool::Select
+    // Hover ring on active Select or Vertex handle (works for any piece — E2!)
+    if matches!(state.tool, EditorTool::Select | EditorTool::Vertex)
         && state.drag.is_none()
         && let Some(hh) = &hits.handle
     {
@@ -925,13 +977,125 @@ pub fn paint_scene(
             HoveredHandle::ResizeCorner { screen_pos, .. } => (*screen_pos, pal.piece_selected),
             HoveredHandle::Weight { screen_pos, .. } => (*screen_pos, pal.weight),
         };
-        ctx.painter
-            .circle_stroke(sp, 9.5, Stroke::new(2.0, ring_col));
-        ctx.painter.circle_filled(
-            sp,
-            9.5,
-            Color32::from_rgba_unmultiplied(ring_col.r(), ring_col.g(), ring_col.b(), 38),
-        );
+        if state.tool == EditorTool::Select
+            || !matches!(
+                hh,
+                HoveredHandle::ResizeCorner { .. } | HoveredHandle::Weight { .. }
+            )
+        {
+            ctx.painter
+                .circle_stroke(sp, 9.5, Stroke::new(2.0, ring_col));
+            ctx.painter.circle_filled(
+                sp,
+                9.5,
+                Color32::from_rgba_unmultiplied(ring_col.r(), ring_col.g(), ring_col.b(), 38),
+            );
+        }
+    }
+
+    // Selected vertices highlight & group transform gizmo in Vertex Mode
+    if !state.selected_vertices.is_empty() {
+        for vref in &state.selected_vertices {
+            if let Some(w) = vref.world_pos(project) {
+                let sp = ctx.world_to_screen(w.x, w.y);
+                ctx.painter.circle_filled(
+                    sp,
+                    9.0,
+                    Color32::from_rgba_unmultiplied(
+                        pal.vertex_selected_fill.r(),
+                        pal.vertex_selected_fill.g(),
+                        pal.vertex_selected_fill.b(),
+                        55,
+                    ),
+                );
+                ctx.painter.circle_filled(sp, 5.2, pal.vertex_selected_fill);
+                ctx.painter
+                    .circle_stroke(sp, 5.2, Stroke::new(1.8, pal.vertex_selected_ring));
+            }
+        }
+
+        if state.tool == EditorTool::Vertex
+            && state.selected_vertices.len() >= 2
+            && let Some(b) = vertex_group_bounds(project, &state.selected_vertices)
+        {
+            let (corners, rot_knob, box_rect) =
+                vertex_group_gizmo_handles(ctx.rect, ctx.pan, ctx.zoom, &b);
+            let box_stroke = Stroke::new(
+                1.2,
+                Color32::from_rgba_unmultiplied(
+                    pal.accent.r(),
+                    pal.accent.g(),
+                    pal.accent.b(),
+                    165,
+                ),
+            );
+            // Dashed selection bounding box
+            paint_dashed_segment(
+                ctx.painter,
+                box_rect.left_top(),
+                box_rect.right_top(),
+                5.0,
+                4.0,
+                box_stroke,
+            );
+            paint_dashed_segment(
+                ctx.painter,
+                box_rect.right_top(),
+                box_rect.right_bottom(),
+                5.0,
+                4.0,
+                box_stroke,
+            );
+            paint_dashed_segment(
+                ctx.painter,
+                box_rect.right_bottom(),
+                box_rect.left_bottom(),
+                5.0,
+                4.0,
+                box_stroke,
+            );
+            paint_dashed_segment(
+                ctx.painter,
+                box_rect.left_bottom(),
+                box_rect.left_top(),
+                5.0,
+                4.0,
+                box_stroke,
+            );
+
+            // Centroid crosshair
+            let cs = ctx.world_to_screen(b.centroid.x, b.centroid.y);
+            ctx.painter.line_segment(
+                [cs - EguiVec2::new(6.0, 0.0), cs + EguiVec2::new(6.0, 0.0)],
+                Stroke::new(1.3, pal.accent),
+            );
+            ctx.painter.line_segment(
+                [cs - EguiVec2::new(0.0, 6.0), cs + EguiVec2::new(0.0, 6.0)],
+                Stroke::new(1.3, pal.accent),
+            );
+            ctx.painter
+                .circle_stroke(cs, 3.5, Stroke::new(1.2, pal.accent));
+
+            // 4 corner scale handles
+            for cpos in corners {
+                let hr = Rect::from_center_size(cpos, EguiVec2::splat(8.5));
+                ctx.painter.rect_filled(hr, 2.0, pal.vertex_fill);
+                ctx.painter.rect_stroke(
+                    hr,
+                    2.0,
+                    Stroke::new(1.6, pal.accent),
+                    egui::StrokeKind::Middle,
+                );
+            }
+
+            // Top rotation stem & circular rotation knob
+            let top_mid = Pos2::new(box_rect.center().x, box_rect.min.y);
+            ctx.painter
+                .line_segment([top_mid, rot_knob], Stroke::new(1.4, pal.accent));
+            ctx.painter.circle_filled(rot_knob, 5.2, pal.vertex_fill);
+            ctx.painter
+                .circle_stroke(rot_knob, 5.2, Stroke::new(1.8, pal.accent));
+        }
     }
 
     // 2. Stitch connection links across pieces (uses cached boundary sides — C2)
@@ -1250,7 +1414,7 @@ pub fn paint_scene(
             let warn_suffix = if all_fit { "" } else { " (clamped)" };
             let label = if let Some(sname) = &preview.seam_name {
                 format!(
-                    "⊞ Bridge '{}' · {:.1}×{:.1} cm · {}{snap_suffix}{warn_suffix}",
+                    "Bridge '{}' · {:.1}×{:.1} cm · {}{snap_suffix}{warn_suffix}",
                     sname,
                     preview.effective_width_cm,
                     preview.effective_height_cm,
@@ -1264,7 +1428,7 @@ pub fn paint_scene(
                     .map(|p| p.name.as_str())
                     .unwrap_or("piece");
                 format!(
-                    "⊞ Patch on '{}' · {:.1}×{:.1} cm · {}{snap_suffix}{warn_suffix}",
+                    "Patch on '{}' · {:.1}×{:.1} cm · {}{snap_suffix}{warn_suffix}",
                     host_name,
                     preview.effective_width_cm,
                     preview.effective_height_cm,

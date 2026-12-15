@@ -94,6 +94,7 @@ pub fn commit_pending_seam(
         color,
         fold_hint,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     };
     project.seams.push(seam);
     out.project_changed = true;
@@ -307,8 +308,10 @@ pub fn toggle_vertex_anchor(
         return;
     }
     edit_ctx.begin_edit(project);
+    let orig_piece = project.pieces[p_idx].clone();
     let next = !project.pieces[p_idx].vertices[vertex_idx].is_anchor;
     project.pieces[p_idx].vertices[vertex_idx].is_anchor = next;
+    propagate_seam_symmetry_for_piece(project, piece_id, Some(&orig_piece));
     *project = propagate_symmetry(project, piece_id);
     out.project_changed = true;
     out.commit_history = true;

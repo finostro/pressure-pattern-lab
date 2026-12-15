@@ -17,6 +17,7 @@ use crate::sim::{
 use crate::ui::editor2d::{
     EditorTool, PatternEditorState, PatternStressOverlay, render_pattern_editor_2d,
 };
+use crate::ui::icons::{self, IconKind};
 use crate::ui::inspector::{
     InspectorState, render_pattern_inspector_panel, render_sim_inspector_panel,
 };
@@ -42,8 +43,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Space", "Play / Pause simulation"),
     (
-        "1 – 7 (in 2D view)",
-        "Select / Split / Curve / Sew Line / Sew / Weight / Patch",
+        "1 – 8 (in 2D view)",
+        "Select / Vertex / Split / Curve / Sew Line / Sew / Weight / Patch",
     ),
     (
         "Shift (in 2D view)",
@@ -549,6 +550,7 @@ impl PressurePatternLabApp {
             Ok(()) => {
                 self.file_state.on_saved(path.to_path_buf());
                 self.prefs.record_recent(path);
+                self.prefs.record_project_dir(path);
                 self.sync_prefs_from_state();
                 self.status_log
                     .push(StatusMsg::success(format!("Saved to {}", path.display())));
@@ -563,11 +565,16 @@ impl PressurePatternLabApp {
 
     fn save_as_dialog(&mut self) -> bool {
         let slug = self.project_slug();
-        if let Some(path) = rfd::FileDialog::new()
+        let mut dialog = rfd::FileDialog::new()
             .set_file_name(format!("{slug}.json"))
-            .add_filter("Pressure Pattern Lab Project", &["json"])
-            .save_file()
+            .add_filter("Pressure Pattern Lab Project", &["json"]);
+        if let Some(dir) = self
+            .prefs
+            .effective_project_dir(self.file_state.current_path.as_deref())
         {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
             self.save_to(&path)
         } else {
             false
@@ -584,13 +591,22 @@ impl PressurePatternLabApp {
 
     fn export_plotter_dialog(&mut self, ext: &str, filter_name: &str) {
         let slug = self.project_slug();
-        if let Some(path) = rfd::FileDialog::new()
+        let mut dialog = rfd::FileDialog::new()
             .set_file_name(format!("{slug}_plot.{ext}"))
-            .add_filter(filter_name, &[ext])
-            .save_file()
+            .add_filter(filter_name, &[ext]);
+        if let Some(dir) = self
+            .prefs
+            .effective_export_dir(self.file_state.current_path.as_deref())
         {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
             match save_plotter_file(&path, &self.project) {
-                Ok(msg) => self.status_log.push(StatusMsg::success(msg)),
+                Ok(msg) => {
+                    self.prefs.record_export_dir(&path);
+                    self.sync_prefs_from_state();
+                    self.status_log.push(StatusMsg::success(msg));
+                }
                 Err(e) => self.status_log.push(StatusMsg::error(e)),
             }
         }
@@ -603,6 +619,7 @@ impl PressurePatternLabApp {
         if let Some(path) = opened_path {
             self.file_state.on_opened(path.clone());
             self.prefs.record_recent(&path);
+            self.prefs.record_project_dir(&path);
             self.sync_prefs_from_state();
         } else {
             self.file_state.on_new_or_preset();
@@ -635,10 +652,15 @@ impl PressurePatternLabApp {
     }
 
     fn open_dialog(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Pressure Pattern Lab Project", &["json"])
-            .pick_file()
+        let mut dialog =
+            rfd::FileDialog::new().add_filter("Pressure Pattern Lab Project", &["json"]);
+        if let Some(dir) = self
+            .prefs
+            .effective_project_dir(self.file_state.current_path.as_deref())
         {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file() {
             self.open_path(&path);
         }
     }
@@ -890,7 +912,7 @@ impl PressurePatternLabApp {
             }
         }
 
-        // 2D Tool keys 1–6 scoped strictly to when 2D panel is visible AND not over 3D/Sim (B9)
+        // 2D Tool keys 1–8 scoped strictly to when 2D panel is visible AND not over 3D/Sim (B9)
         let editor_visible = matches!(self.prefs.workspace, Workspace::Pattern | Workspace::Split)
             && self.prefs.show_2d_panel;
         let allow_2d_keys = editor_visible
@@ -901,12 +923,13 @@ impl PressurePatternLabApp {
         if allow_2d_keys {
             let tool_keys = [
                 (egui::Key::Num1, EditorTool::Select),
-                (egui::Key::Num2, EditorTool::SplitEdge),
-                (egui::Key::Num3, EditorTool::AddCurvePoint),
-                (egui::Key::Num4, EditorTool::DrawInternalLine),
-                (egui::Key::Num5, EditorTool::Sew),
-                (egui::Key::Num6, EditorTool::MountWeight),
-                (egui::Key::Num7, EditorTool::ReinforcementPatch),
+                (egui::Key::Num2, EditorTool::Vertex),
+                (egui::Key::Num3, EditorTool::SplitEdge),
+                (egui::Key::Num4, EditorTool::AddCurvePoint),
+                (egui::Key::Num5, EditorTool::DrawInternalLine),
+                (egui::Key::Num6, EditorTool::Sew),
+                (egui::Key::Num7, EditorTool::MountWeight),
+                (egui::Key::Num8, EditorTool::ReinforcementPatch),
             ];
             for (k, t) in tool_keys {
                 if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k)) && self.editor2d.tool != t {
@@ -1116,9 +1139,10 @@ impl PressurePatternLabApp {
                             .add(
                                 egui::Button::new(format!(
                                     "{}{}",
-                                    if sel { "● " } else { "   " },
+                                    if sel { "* " } else { "  " },
                                     ws.label()
                                 ))
+                                .selected(sel)
                                 .shortcut_text(sc),
                             )
                             .clicked()
@@ -1233,20 +1257,38 @@ impl PressurePatternLabApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
 
-            // Segmented Workspace selector (L3)
-            for (ws, tip) in [
-                (Workspace::Pattern, "Pattern workspace: large 2D editor + pattern inspector (Ctrl+1)"),
-                (Workspace::Simulate, "Simulate workspace: full-width 3D viewport + sim inspector (Ctrl+2)"),
-                (Workspace::Split, "Split workspace: 2D + stacked inspector + 3D + sim (Ctrl+3)"),
-            ] {
-                if ui
-                    .selectable_label(self.prefs.workspace == ws, ws.label())
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    self.set_workspace(ws);
-                }
-            }
+            // Segmented Workspace pill group (L3)
+            egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .stroke(egui::Stroke::new(1.0, pal.vp_hud_border))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(3, 2))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (ws, tip) in [
+                        (
+                            Workspace::Pattern,
+                            "Pattern workspace: large 2D editor + pattern inspector (Ctrl+1)",
+                        ),
+                        (
+                            Workspace::Simulate,
+                            "Simulate workspace: full-width 3D viewport + sim inspector (Ctrl+2)",
+                        ),
+                        (
+                            Workspace::Split,
+                            "Split workspace: 2D + stacked inspector + 3D + sim (Ctrl+3)",
+                        ),
+                    ] {
+                        let active = self.prefs.workspace == ws;
+                        if ui
+                            .add(egui::Button::selectable(active, ws.label()).corner_radius(4.0))
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            self.set_workspace(ws);
+                        }
+                    }
+                });
 
             ui.separator();
 
@@ -1264,16 +1306,24 @@ impl PressurePatternLabApp {
             }
 
             ui.separator();
+            let can_undo = !self.history_past.is_empty();
             if ui
-                .add_enabled(!self.history_past.is_empty(), egui::Button::new("↶"))
+                .add_enabled_ui(can_undo, |ui| {
+                    icons::icon_button(ui, IconKind::Undo, egui::vec2(26.0, 24.0))
+                })
+                .inner
                 .on_hover_text("Undo (Ctrl+Z)")
                 .on_disabled_hover_text("Nothing to undo")
                 .clicked()
             {
                 self.undo();
             }
+            let can_redo = !self.history_future.is_empty();
             if ui
-                .add_enabled(!self.history_future.is_empty(), egui::Button::new("↷"))
+                .add_enabled_ui(can_redo, |ui| {
+                    icons::icon_button(ui, IconKind::Redo, egui::vec2(26.0, 24.0))
+                })
+                .inner
                 .on_hover_text("Redo (Ctrl+Shift+Z)")
                 .on_disabled_hover_text("Nothing to redo")
                 .clicked()
@@ -1282,10 +1332,18 @@ impl PressurePatternLabApp {
             }
 
             ui.separator();
-            if ui
-                .button(if self.is_running { "⏸ Pause" } else { "▶ Play" })
-                .on_hover_text("Toggle simulation playback (Space)")
-                .clicked()
+            if icons::icon_text_button(
+                ui,
+                if self.is_running {
+                    IconKind::Pause
+                } else {
+                    IconKind::Play
+                },
+                if self.is_running { "Pause" } else { "Play" },
+                self.is_running,
+            )
+            .on_hover_text("Toggle simulation playback (Space)")
+            .clicked()
             {
                 self.is_running = !self.is_running;
                 self.auto_paused_on_settle = false;
@@ -1293,8 +1351,7 @@ impl PressurePatternLabApp {
                     self.clear_settle_state();
                 }
             }
-            if ui
-                .button("Step")
+            if icons::icon_text_button(ui, IconKind::Step, "Step", false)
                 .on_hover_text("Advance one 16.7 ms frame")
                 .clicked()
             {
@@ -1306,8 +1363,7 @@ impl PressurePatternLabApp {
                 }
                 self.clear_settle_state();
             }
-            if ui
-                .button("Reset")
+            if icons::icon_text_button(ui, IconKind::Reset, "Reset", false)
                 .on_hover_text("Restore the initial (flat/posed) state; keeps the design")
                 .clicked()
             {
@@ -1422,11 +1478,11 @@ impl PressurePatternLabApp {
                     None
                 };
                 let short_str = if self.is_settled && !self.is_running {
-                    format!("{tag} · ✔ Settled")
+                    format!("{tag} · Settled")
                 } else if !self.is_running {
                     format!("{tag} · Paused")
                 } else if self.is_settled {
-                    format!("{tag} · ✔ Settled · {:.1} ms", telemetry.last_step_ms)
+                    format!("{tag} · Settled · {:.1} ms", telemetry.last_step_ms)
                 } else if let Some(c_rtf) = compute_rtf {
                     let shown = self.live_rtf.min(c_rtf);
                     format!("{tag} · {shown:.2}× · {:.1} ms", telemetry.last_step_ms)
@@ -1455,13 +1511,17 @@ impl PressurePatternLabApp {
                     telemetry.sim_time_s,
                     telemetry.step_count
                 );
+                let tel_col = if self.solver.is_gpu() { pal.accent } else { pal.ok };
                 ui.label(
                     RichText::new(short_str)
                         .monospace()
                         .small()
-                        .color(if self.solver.is_gpu() { pal.accent } else { pal.ok }),
+                        .color(tel_col),
                 )
                 .on_hover_text(detail_tip);
+                if self.is_settled {
+                    icons::icon_inline(ui, IconKind::Success, 12.0, pal.ok);
+                }
             });
         });
     }
@@ -1471,13 +1531,15 @@ impl PressurePatternLabApp {
         ui.horizontal(|ui| {
             // Colored clickable status line opening Message Log (F3)
             if let Some(latest) = self.status_log.latest() {
-                let text = format!("{} {}", latest.severity.icon(), latest.text);
                 let col = latest.severity.color(pal);
-                if ui
-                    .add(egui::Label::new(RichText::new(text).small().color(col)).sense(egui::Sense::click()))
-                    .on_hover_text("Click to open Message Log")
-                    .clicked()
-                {
+                let icon_resp = icons::icon_inline(ui, latest.severity.icon_kind(), 13.0, col);
+                let text_resp = ui
+                    .add(
+                        egui::Label::new(RichText::new(&latest.text).small().color(col))
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text("Click to open Message Log");
+                if icon_resp.clicked() || text_resp.clicked() {
                     self.status_log.log_open = !self.status_log.log_open;
                 }
             }
@@ -1491,20 +1553,31 @@ impl PressurePatternLabApp {
                     .any(|i| i.severity == IssueSeverity::Error);
                 let col = if has_err { pal.err } else { pal.warn };
                 let n = self.validation_issues.len();
-                let lbl = format!("⚠ {n} {}", if n == 1 { "issue" } else { "issues" });
-                if ui
-                    .button(RichText::new(lbl).small().strong().color(col))
-                    .on_hover_text("Click to inspect validation warnings and jump to affected elements")
-                    .clicked()
-                {
-                    self.issues_window_open = !self.issues_window_open;
-                }
+                let lbl = format!("{n} {}", if n == 1 { "issue" } else { "issues" });
+                let ic = if has_err {
+                    IconKind::Error
+                } else {
+                    IconKind::Warning
+                };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    icons::icon_inline(ui, ic, 12.5, col);
+                    if ui
+                        .button(RichText::new(lbl).small().strong().color(col))
+                        .on_hover_text(
+                            "Click to inspect validation warnings and jump to affected elements",
+                        )
+                        .clicked()
+                    {
+                        self.issues_window_open = !self.issues_window_open;
+                    }
+                });
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(
-                        "F1: Shortcuts · Space: Play/Pause · 1–6: 2D Tools · Ctrl+S: Save · Esc: Cancel",
+                        "F1: Shortcuts · Space: Play/Pause · 1–8: 2D Tools · Ctrl+S: Save · Esc: Cancel",
                     )
                     .small()
                     .color(pal.text_weak),
@@ -1565,21 +1638,26 @@ impl PressurePatternLabApp {
                 .resizable(true)
                 .show(ctx, |ui| {
                     if issues_snap.is_empty() {
-                        ui.label(RichText::new("✔ No validation issues detected.").color(pal.ok));
+                        ui.horizontal(|ui| {
+                            icons::icon_inline(ui, IconKind::Success, 14.0, pal.ok);
+                            ui.label(RichText::new("No validation issues detected.").color(pal.ok));
+                        });
                     } else {
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for iss in &issues_snap {
-                                let (icon, col) = match iss.severity {
-                                    IssueSeverity::Error => ("✖", pal.err),
-                                    IssueSeverity::Warn => ("⚠", pal.warn),
+                                let (ic, col) = match iss.severity {
+                                    IssueSeverity::Error => (IconKind::Error, pal.err),
+                                    IssueSeverity::Warn => (IconKind::Warning, pal.warn),
                                 };
-                                if ui
-                                    .button(
-                                        RichText::new(format!("{icon} {}", iss.message)).color(col),
-                                    )
-                                    .on_hover_text("Click to select affected element")
-                                    .clicked()
-                                {
+                                let clicked = ui
+                                    .horizontal(|ui| {
+                                        icons::icon_inline(ui, ic, 13.0, col);
+                                        ui.button(RichText::new(&iss.message).color(col))
+                                            .on_hover_text("Click to select affected element")
+                                            .clicked()
+                                    })
+                                    .inner;
+                                if clicked {
                                     match &iss.target {
                                         IssueTarget::Piece(pid) => {
                                             self.selection.select_single(Some(pid.clone()));

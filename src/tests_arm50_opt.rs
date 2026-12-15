@@ -562,6 +562,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_root_cap".into(),
@@ -574,6 +575,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_collar_prox".into(),
@@ -586,6 +588,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: collar_join,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -602,6 +605,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_dist_long".into(),
@@ -614,6 +618,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_tip_cap".into(),
@@ -626,6 +631,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_top_hinge_left".into(),
@@ -638,6 +644,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_top_hinge_right".into(),
@@ -650,6 +657,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
         ]);
     } else {
@@ -665,6 +673,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_dist_long".into(),
@@ -677,6 +686,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_tip_cap".into(),
@@ -689,6 +699,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
             Seam {
                 id: "s_top_hinge".into(),
@@ -701,6 +712,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
                 ],
                 fold_hint: SeamFoldHint::Auto,
                 construction: SeamConstruction::Auto,
+                symmetry: crate::model::types::SeamSymmetryMode::Off,
             },
         ]);
     }
@@ -716,6 +728,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
         ],
         fold_hint: SeamFoldHint::Auto,
         construction: flat_join,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
 
     // Proximal 3-way pocket seam -> first lens side 0
@@ -731,6 +744,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
         ],
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
 
     // Series lens-to-lens gore seams (lens[g] side 1 -> lens[g+1] side 0)
@@ -746,6 +760,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
     }
 
@@ -762,6 +777,7 @@ pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
         ],
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
 
     let mut c1 = Chamber::new(1, "Chamber 1 (Main Arm - Bends Down)", 20.0, CHAMBER_COLORS[0]);

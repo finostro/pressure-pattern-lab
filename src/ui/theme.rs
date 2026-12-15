@@ -45,6 +45,9 @@ pub struct Palette {
     pub internal_line_preview: Color32,
     pub vertex_fill: Color32,
     pub vertex_stroke: Color32,
+    pub vertex_selected_fill: Color32,
+    pub vertex_selected_ring: Color32,
+    pub seam_sym_badge: Color32,
     pub handle_fill: Color32,
     pub handle_stroke: Color32,
     pub pill_bg: Color32,
@@ -119,6 +122,9 @@ pub const DARK: Palette = Palette {
     internal_line_preview: Color32::from_rgb(245, 158, 11),
     vertex_fill: Color32::from_rgb(226, 232, 240),
     vertex_stroke: Color32::from_rgb(15, 23, 42),
+    vertex_selected_fill: Color32::from_rgb(56, 189, 248),
+    vertex_selected_ring: Color32::from_rgb(248, 250, 252),
+    seam_sym_badge: Color32::from_rgb(45, 212, 191),
     handle_fill: Color32::from_rgb(56, 189, 248),
     handle_stroke: Color32::from_rgb(15, 23, 42),
     pill_bg: Color32::from_rgba_premultiplied(15, 19, 28, 220),
@@ -193,6 +199,9 @@ pub const LIGHT: Palette = Palette {
     internal_line_preview: Color32::from_rgb(217, 119, 6),
     vertex_fill: Color32::from_rgb(255, 255, 255),
     vertex_stroke: Color32::from_rgb(15, 23, 42),
+    vertex_selected_fill: Color32::from_rgb(2, 132, 199),
+    vertex_selected_ring: Color32::from_rgb(15, 23, 42),
+    seam_sym_badge: Color32::from_rgb(13, 148, 136),
     handle_fill: Color32::from_rgb(3, 105, 161),
     handle_stroke: Color32::from_rgb(255, 255, 255),
     pill_bg: Color32::from_rgba_premultiplied(245, 247, 250, 235),
@@ -262,7 +271,7 @@ pub fn font_label() -> FontId {
     FontId::proportional(12.0)
 }
 
-/// Apply Dark or Light visuals and readable minimum text sizes (>= 11 px) to egui.
+/// Apply Dark or Light visuals, modern surface hierarchy, crisp widget borders, and readable text sizes (>= 11 px) to egui.
 pub fn apply(ctx: &egui::Context, dark: bool) {
     let pal = palette_for_mode(dark);
     let egui_theme = if dark {
@@ -276,10 +285,108 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     } else {
         egui::Visuals::light()
     };
+
+    let radius_sm = egui::CornerRadius::same(5);
+    let radius_md = egui::CornerRadius::same(7);
     visuals.panel_fill = pal.panel_fill;
+    visuals.window_corner_radius = radius_md;
+    visuals.menu_corner_radius = radius_sm;
+
+    if dark {
+        visuals.window_fill = Color32::from_rgb(25, 29, 38);
+        visuals.faint_bg_color = Color32::from_rgb(27, 32, 42);
+        visuals.extreme_bg_color = Color32::from_rgb(14, 17, 23);
+        visuals.code_bg_color = Color32::from_rgb(30, 36, 48);
+        visuals.window_stroke = egui::Stroke::new(1.0, Color32::from_rgb(52, 62, 82));
+
+        visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(26, 30, 40);
+        visuals.widgets.noninteractive.weak_bg_fill = Color32::from_rgb(24, 28, 37);
+        visuals.widgets.noninteractive.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgb(44, 52, 68));
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, pal.text_primary);
+        visuals.widgets.noninteractive.corner_radius = radius_sm;
+
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(33, 39, 52);
+        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(29, 35, 46);
+        visuals.widgets.inactive.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgb(52, 63, 82));
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, pal.text_primary);
+        visuals.widgets.inactive.corner_radius = radius_sm;
+
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 52, 69);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(38, 46, 62);
+        visuals.widgets.hovered.bg_stroke =
+            egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.75));
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2, Color32::from_rgb(244, 248, 252));
+        visuals.widgets.hovered.corner_radius = radius_sm;
+        visuals.widgets.hovered.expansion = 0.0;
+
+        visuals.widgets.active.bg_fill = Color32::from_rgb(30, 64, 96);
+        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(28, 56, 84);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.2, pal.accent);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, Color32::WHITE);
+        visuals.widgets.active.corner_radius = radius_sm;
+        visuals.widgets.active.expansion = 0.0;
+
+        visuals.widgets.open.bg_fill = Color32::from_rgb(38, 46, 62);
+        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(35, 42, 56);
+        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.7));
+        visuals.widgets.open.corner_radius = radius_sm;
+
+        visuals.selection.bg_fill = pal.accent.gamma_multiply(0.26);
+        visuals.selection.stroke = egui::Stroke::new(1.2, pal.accent);
+    } else {
+        visuals.window_fill = Color32::from_rgb(252, 253, 255);
+        visuals.faint_bg_color = Color32::from_rgb(236, 240, 246);
+        visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
+        visuals.code_bg_color = Color32::from_rgb(233, 238, 246);
+        visuals.window_stroke = egui::Stroke::new(1.0, Color32::from_rgb(196, 206, 220));
+
+        visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(240, 243, 248);
+        visuals.widgets.noninteractive.weak_bg_fill = Color32::from_rgb(244, 246, 249);
+        visuals.widgets.noninteractive.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgb(208, 216, 228));
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, pal.text_primary);
+        visuals.widgets.noninteractive.corner_radius = radius_sm;
+
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(232, 237, 244);
+        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(238, 242, 248);
+        visuals.widgets.inactive.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgb(196, 206, 220));
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, pal.text_primary);
+        visuals.widgets.inactive.corner_radius = radius_sm;
+
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(218, 228, 242);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(225, 233, 245);
+        visuals.widgets.hovered.bg_stroke =
+            egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.8));
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2, pal.text_primary);
+        visuals.widgets.hovered.corner_radius = radius_sm;
+        visuals.widgets.hovered.expansion = 0.0;
+
+        visuals.widgets.active.bg_fill = Color32::from_rgb(196, 224, 246);
+        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(206, 230, 248);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.2, pal.accent);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, pal.accent);
+        visuals.widgets.active.corner_radius = radius_sm;
+        visuals.widgets.active.expansion = 0.0;
+
+        visuals.widgets.open.bg_fill = Color32::from_rgb(222, 232, 244);
+        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(228, 236, 246);
+        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, pal.accent);
+        visuals.widgets.open.corner_radius = radius_sm;
+
+        visuals.selection.bg_fill = pal.accent.gamma_multiply(0.18);
+        visuals.selection.stroke = egui::Stroke::new(1.2, pal.accent);
+    }
+
     ctx.set_visuals_of(egui_theme, visuals);
 
     ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(6.0, 5.0);
+        style.spacing.button_padding = egui::vec2(8.0, 4.0);
+        style.spacing.window_margin = egui::Margin::same(10);
+        style.spacing.menu_margin = egui::Margin::same(6);
         style
             .text_styles
             .insert(TextStyle::Small, FontId::proportional(11.0));

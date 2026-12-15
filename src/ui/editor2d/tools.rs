@@ -19,6 +19,13 @@ use crate::ui::editor2d::hit_test::{
 use crate::ui::editor2d::snap::{
     SNAP_RADIUS_PX, SnapCtx, SnapGuide, apply_snap_local, snap_piece_offset_to_other_centers,
 };
+use crate::ui::editor2d::vertex::{
+    VertexGizmoHit, VertexRef, add_vertices_unique, apply_vertex_group_transform,
+    collect_edge_vertices, collect_seam_vertices, collect_vertices_in_screen_rect,
+    delete_selected_vertices, find_seam_for_edge, hit_test_vertex_gizmo, remove_vertices,
+    set_selected_vertices_anchor, snapshot_touched_pieces, toggle_vertex, vertex_group_bounds,
+    vertex_group_gizmo_handles,
+};
 use crate::ui::editor2d::{DragAction, Editor2DCache, EditorTool, PatternEditorState};
 use crate::ui::outcome::{EditCtx, Selection, UiOutcome};
 use crate::ui::status::StatusMsg;
@@ -27,6 +34,7 @@ use crate::ui::status::StatusMsg;
 pub fn update_cursor(
     ui: &egui::Ui,
     response: &egui::Response,
+    rect: Rect,
     project: &InflatableProject,
     state: &PatternEditorState,
     hits: &FrameHits,
@@ -37,18 +45,25 @@ pub fn update_cursor(
     if let Some(drag) = &state.drag {
         let icon = match drag {
             DragAction::Pan => egui::CursorIcon::Grabbing,
-            DragAction::MovePieces { .. } => egui::CursorIcon::Move,
-            DragAction::ResizePiece { corner, .. } => match corner {
+            DragAction::MovePieces { .. } | DragAction::MoveVertexGroup { .. } => {
+                egui::CursorIcon::Move
+            }
+            DragAction::ResizePiece { corner, .. }
+            | DragAction::ScaleVertexGroup { corner, .. } => match corner {
                 0 | 2 => egui::CursorIcon::ResizeNeSw,
                 _ => egui::CursorIcon::ResizeNwSe,
             },
-            DragAction::BoxSelect { .. } => egui::CursorIcon::Crosshair,
+            DragAction::RotateVertexGroup { .. } => egui::CursorIcon::Grabbing,
+            DragAction::BoxSelect { .. } | DragAction::BoxSelectVertices { .. } => {
+                egui::CursorIcon::Crosshair
+            }
             _ => egui::CursorIcon::Grabbing,
         };
         ui.ctx().set_cursor_icon(icon);
         return;
     }
 
+    let hover_pos = ui.input(|i| i.pointer.hover_pos());
     let icon = match state.tool {
         EditorTool::Select => match &hits.handle {
             Some(HoveredHandle::ResizeCorner { corner, .. }) => match corner {
@@ -64,6 +79,39 @@ pub fn update_cursor(
                 }
             }
         },
+        EditorTool::Vertex => {
+            let gizmo_hit = hover_pos.and_then(|hp| {
+                if state.selected_vertices.len() >= 2 {
+                    let b = vertex_group_bounds(project, &state.selected_vertices)?;
+                    let (corners, rot_knob, _) =
+                        vertex_group_gizmo_handles(rect, state.pan, state.zoom, &b);
+                    hit_test_vertex_gizmo(hp, &corners, rot_knob)
+                } else {
+                    None
+                }
+            });
+            match gizmo_hit {
+                Some(VertexGizmoHit::ScaleCorner(c)) => match c {
+                    0 | 2 => egui::CursorIcon::ResizeNeSw,
+                    _ => egui::CursorIcon::ResizeNwSe,
+                },
+                Some(VertexGizmoHit::RotateKnob) => egui::CursorIcon::Grab,
+                None => {
+                    if hits
+                        .handle
+                        .as_ref()
+                        .and_then(VertexRef::from_hovered_handle)
+                        .is_some()
+                    {
+                        egui::CursorIcon::Grab
+                    } else if hits.edge.is_some() {
+                        egui::CursorIcon::PointingHand
+                    } else {
+                        egui::CursorIcon::Crosshair
+                    }
+                }
+            }
+        }
         EditorTool::SplitEdge
         | EditorTool::AddCurvePoint
         | EditorTool::DrawInternalLine
@@ -345,6 +393,81 @@ pub fn handle_pointer_interactions(
                     state.pre_drag_project = None;
                 }
             }
+        } else if state.tool == EditorTool::Vertex {
+            let mut started = false;
+
+            // 1. Vertex group gizmo handles (scale corners & top rotation knob when >= 2 selected)
+            if state.selected_vertices.len() >= 2
+                && let Some(b) = vertex_group_bounds(project, &state.selected_vertices)
+            {
+                let (corners, rot_knob, _) =
+                    vertex_group_gizmo_handles(rect, state.pan, state.zoom, &b);
+                if let Some(ghit) = hit_test_vertex_gizmo(pp, &corners, rot_knob) {
+                    let orig_pieces = snapshot_touched_pieces(project, &state.selected_vertices);
+                    state.pre_drag_project = Some(project.clone());
+                    match ghit {
+                        VertexGizmoHit::ScaleCorner(corner) => {
+                            let half_w = ((b.max_x - b.min_x) * 0.5).max(0.25);
+                            let half_h = ((b.max_y - b.min_y) * 0.5).max(0.25);
+                            state.drag = Some(DragAction::ScaleVertexGroup {
+                                corner,
+                                centroid_world: b.centroid,
+                                orig_half_w: half_w,
+                                orig_half_h: half_h,
+                                orig_pieces,
+                            });
+                        }
+                        VertexGizmoHit::RotateKnob => {
+                            let ang = (world.y - b.centroid.y).atan2(world.x - b.centroid.x);
+                            state.drag = Some(DragAction::RotateVertexGroup {
+                                centroid_world: b.centroid,
+                                start_angle_rad: ang,
+                                orig_pieces,
+                            });
+                        }
+                    }
+                    started = true;
+                }
+            }
+
+            // 2. Drag a vertex handle (moves all selected vertices together!)
+            if !started
+                && let Some(handle) = find_select_handle(
+                    project, selection, rect, state.pan, state.zoom, pp, false, false,
+                )
+                && let Some(vref) = VertexRef::from_hovered_handle(&handle)
+            {
+                if !state.selected_vertices.contains(&vref) {
+                    if shift_down {
+                        state.selected_vertices.push(vref.clone());
+                    } else {
+                        state.selected_vertices.clear();
+                        state.selected_vertices.push(vref.clone());
+                    }
+                }
+                if let Some(anchor_w) = vref.world_pos(project) {
+                    let orig_pieces = snapshot_touched_pieces(project, &state.selected_vertices);
+                    state.pre_drag_project = Some(project.clone());
+                    state.drag = Some(DragAction::MoveVertexGroup {
+                        anchor: vref,
+                        anchor_orig_world: anchor_w,
+                        start_world: world,
+                        orig_pieces,
+                    });
+                    started = true;
+                }
+            }
+
+            // 3. Otherwise left-drag marquee box-selects vertices across any piece!
+            if !started {
+                state.drag = Some(DragAction::BoxSelectVertices {
+                    start_screen: pp,
+                    current_screen: pp,
+                    additive: shift_down,
+                    subtractive: ctrl_down,
+                });
+                state.pre_drag_project = None;
+            }
         } else if state.tool == EditorTool::ReinforcementPatch {
             // Allow dragging existing linked patch outline corners or bodies directly in the Patch tool!
             let mut started = false;
@@ -422,9 +545,151 @@ pub fn handle_pointer_interactions(
             DragAction::Pan => {
                 state.pan += response.drag_delta();
             }
-            DragAction::BoxSelect { current_screen, .. } => {
+            DragAction::BoxSelect { current_screen, .. }
+            | DragAction::BoxSelectVertices { current_screen, .. } => {
                 if let Some(pp) = pointer_pos {
                     *current_screen = pp;
+                }
+            }
+            DragAction::MoveVertexGroup {
+                anchor,
+                anchor_orig_world,
+                start_world,
+                orig_pieces,
+            } => {
+                if let Some(pp) = pointer_pos {
+                    let w = screen_to_world(rect, state.pan, state.zoom, pp);
+                    let raw_dx = w.x - start_world.x;
+                    let raw_dy = w.y - start_world.y;
+                    let anchor_target_w =
+                        Vec2::new(anchor_orig_world.x + raw_dx, anchor_orig_world.y + raw_dy);
+                    let mut dx = raw_dx;
+                    let mut dy = raw_dy;
+                    let mut tag_s = String::new();
+                    if let Some(orig_piece) = orig_pieces.get(anchor.piece_id()) {
+                        let raw_local = Vec2::new(
+                            anchor_target_w.x - orig_piece.offset_x,
+                            anchor_target_w.y - orig_piece.offset_y,
+                        );
+                        let exclude = match anchor {
+                            VertexRef::Outer {
+                                piece_id,
+                                vertex_idx,
+                            } => Some((piece_id.as_str(), *vertex_idx)),
+                            _ => None,
+                        };
+                        let sctx = SnapCtx {
+                            grid_enabled: effective_snap,
+                            grid_size_cm: project.grid_size_cm,
+                            center_enabled: effective_center_snap,
+                            vertex_enabled: effective_vertex_snap,
+                            bypass: shift_down,
+                            zoom_px_per_cm: state.zoom,
+                            all_pieces: &project.pieces,
+                            active_piece: Some(orig_piece),
+                            exclude_vertex: exclude,
+                        };
+                        let (snapped_local, tag) =
+                            apply_snap_local(raw_local, orig_piece, &sctx, active_guides);
+                        let snapped_w = Vec2::new(
+                            orig_piece.offset_x + snapped_local.x,
+                            orig_piece.offset_y + snapped_local.y,
+                        );
+                        dx = snapped_w.x - anchor_orig_world.x;
+                        dy = snapped_w.y - anchor_orig_world.y;
+                        if let Some(t) = tag {
+                            tag_s = format!(" · {}", t.label());
+                        }
+                    }
+                    apply_vertex_group_transform(
+                        project,
+                        state.pre_drag_project.as_ref(),
+                        orig_pieces,
+                        &state.selected_vertices,
+                        |pt| Vec2::new(pt.x + dx, pt.y + dy),
+                    );
+                    let nv = state.selected_vertices.len();
+                    state.live_resize_label = Some(format!(
+                        "Move {nv} {} ({dx:+.1}, {dy:+.1}) cm{tag_s}",
+                        if nv == 1 { "vertex" } else { "vertices" }
+                    ));
+                    out.project_changed = true;
+                }
+            }
+            DragAction::ScaleVertexGroup {
+                centroid_world,
+                orig_half_w,
+                orig_half_h,
+                orig_pieces,
+                ..
+            } => {
+                if let Some(pp) = pointer_pos {
+                    let w = screen_to_world(rect, state.pan, state.zoom, pp);
+                    let rx = (w.x - centroid_world.x).abs();
+                    let ry = (w.y - centroid_world.y).abs();
+                    let raw_sx = (rx / *orig_half_w).clamp(0.1, 8.0);
+                    let raw_sy = (ry / *orig_half_h).clamp(0.1, 8.0);
+                    let (sx, sy) = if ctrl_down {
+                        (raw_sx, raw_sy)
+                    } else {
+                        let u = if *orig_half_w >= *orig_half_h {
+                            raw_sx
+                        } else {
+                            raw_sy
+                        };
+                        (u, u)
+                    };
+                    let c = *centroid_world;
+                    apply_vertex_group_transform(
+                        project,
+                        state.pre_drag_project.as_ref(),
+                        orig_pieces,
+                        &state.selected_vertices,
+                        |pt| Vec2::new(c.x + (pt.x - c.x) * sx, c.y + (pt.y - c.y) * sy),
+                    );
+                    let mode_s = if ctrl_down {
+                        format!("Scale X {:.0}% · Y {:.0}%", sx * 100.0, sy * 100.0)
+                    } else {
+                        format!("Scale {:.0}% (Ctrl: free X/Y)", sx * 100.0)
+                    };
+                    state.live_resize_label = Some(mode_s);
+                    out.project_changed = true;
+                }
+            }
+            DragAction::RotateVertexGroup {
+                centroid_world,
+                start_angle_rad,
+                orig_pieces,
+            } => {
+                if let Some(pp) = pointer_pos {
+                    let w = screen_to_world(rect, state.pan, state.zoom, pp);
+                    let cur_ang = (w.y - centroid_world.y).atan2(w.x - centroid_world.x);
+                    let mut delta_deg = (cur_ang - *start_angle_rad).to_degrees();
+                    while delta_deg > 180.0 {
+                        delta_deg -= 360.0;
+                    }
+                    while delta_deg < -180.0 {
+                        delta_deg += 360.0;
+                    }
+                    if ctrl_down {
+                        delta_deg = (delta_deg / 15.0).round() * 15.0;
+                    }
+                    let (sin_a, cos_a) = delta_deg.to_radians().sin_cos();
+                    let c = *centroid_world;
+                    apply_vertex_group_transform(
+                        project,
+                        state.pre_drag_project.as_ref(),
+                        orig_pieces,
+                        &state.selected_vertices,
+                        |pt| {
+                            let rx = pt.x - c.x;
+                            let ry = pt.y - c.y;
+                            Vec2::new(c.x + rx * cos_a - ry * sin_a, c.y + rx * sin_a + ry * cos_a)
+                        },
+                    );
+                    let snap_s = if ctrl_down { " · 15° snap" } else { " (Ctrl: 15°)" };
+                    state.live_resize_label = Some(format!("Rotate {delta_deg:+.1}°{snap_s}"));
+                    out.project_changed = true;
                 }
             }
             DragAction::MovePieces {
@@ -523,9 +788,13 @@ pub fn handle_pointer_interactions(
                         snapped.x,
                         snapped.y,
                     );
+                    if let Some(base) = state.pre_drag_project.as_ref() {
+                        *project = base.clone();
+                    }
                     if let Some(p) = project.pieces.iter_mut().find(|p| &p.id == piece_id) {
                         *p = updated;
                     }
+                    propagate_seam_symmetry_for_piece(project, piece_id, Some(orig_piece));
                     *project = propagate_seam_lengths(project, piece_id);
                     let tag_s = tag.map(|t| format!(" · {}", t.label())).unwrap_or_default();
                     let delta_s = orig_v
@@ -572,9 +841,13 @@ pub fn handle_pointer_interactions(
                         snapped.x,
                         snapped.y,
                     );
+                    if let Some(base) = state.pre_drag_project.as_ref() {
+                        *project = base.clone();
+                    }
                     if let Some(p) = project.pieces.iter_mut().find(|p| &p.id == piece_id) {
                         *p = updated;
                     }
+                    propagate_seam_symmetry_for_piece(project, piece_id, Some(orig_piece));
                     *project = propagate_seam_lengths(project, piece_id);
                     let tag_s = tag.map(|t| format!(" · {}", t.label())).unwrap_or_default();
                     state.live_resize_label = Some(format!(
@@ -665,9 +938,13 @@ pub fn handle_pointer_interactions(
                         .find(|l| &l.id == line_id)
                         .map(|l| polyline_length(&l.points))
                         .unwrap_or(0.0);
+                    if let Some(base) = state.pre_drag_project.as_ref() {
+                        *project = base.clone();
+                    }
                     if let Some(p) = project.pieces.iter_mut().find(|p| &p.id == piece_id) {
                         *p = updated;
                     }
+                    propagate_seam_symmetry_for_piece(project, piece_id, Some(orig_piece));
                     *project = propagate_seam_lengths(project, piece_id);
                     let tag_s = tag.map(|t| format!(" · {}", t.label())).unwrap_or_default();
                     let sync_s =
@@ -896,6 +1173,31 @@ pub fn handle_pointer_interactions(
                         }
                     }
                 }
+                DragAction::BoxSelectVertices {
+                    start_screen,
+                    current_screen,
+                    additive,
+                    subtractive,
+                } => {
+                    let sel_rect = Rect::from_two_pos(start_screen, current_screen);
+                    if sel_rect.width() > 3.0 || sel_rect.height() > 3.0 {
+                        let picked = collect_vertices_in_screen_rect(
+                            project, rect, state.pan, state.zoom, sel_rect,
+                        );
+                        if subtractive {
+                            remove_vertices(&mut state.selected_vertices, &picked);
+                        } else if additive {
+                            add_vertices_unique(&mut state.selected_vertices, picked);
+                        } else {
+                            state.selected_vertices = picked;
+                        }
+                        let n = state.selected_vertices.len();
+                        out.set_status(StatusMsg::info(format!(
+                            "Selected {n} {}.",
+                            if n == 1 { "vertex" } else { "vertices" }
+                        )));
+                    }
+                }
                 DragAction::MovePieces { .. } => {
                     out.history_snapshot = pre;
                     out.commit_history = true;
@@ -910,7 +1212,10 @@ pub fn handle_pointer_interactions(
                 | DragAction::MoveHole { .. }
                 | DragAction::MoveInternalPoint { .. }
                 | DragAction::MoveInternalLine { .. }
-                | DragAction::ResizePiece { .. } => {
+                | DragAction::ResizePiece { .. }
+                | DragAction::MoveVertexGroup { .. }
+                | DragAction::ScaleVertexGroup { .. }
+                | DragAction::RotateVertexGroup { .. } => {
                     out.history_snapshot = pre;
                     out.commit_history = true;
                     out.rebuild_mesh = true;
@@ -946,6 +1251,53 @@ pub fn handle_pointer_interactions(
                     }
                 } else if !shift_down {
                     selection.clear();
+                }
+            }
+            EditorTool::Vertex => {
+                let double_clicked = response.double_clicked_by(egui::PointerButton::Primary);
+                if let Some(handle) = find_select_handle(
+                    project, selection, rect, state.pan, state.zoom, pp, false, false,
+                ) && let Some(vref) = VertexRef::from_hovered_handle(&handle)
+                {
+                    if shift_down {
+                        toggle_vertex(&mut state.selected_vertices, vref);
+                    } else {
+                        state.selected_vertices.clear();
+                        state.selected_vertices.push(vref);
+                    }
+                } else if let Some(edge) = hits.edge.clone().or_else(|| {
+                    find_closest_edge_hit(
+                        project,
+                        &cache.boundary_sides,
+                        rect,
+                        state.pan,
+                        state.zoom,
+                        pp,
+                        true,
+                        EDGE_HIT_RADIUS_PX,
+                    )
+                }) {
+                    let (picked, lbl) = if double_clicked
+                        && let Some(seam_idx) = find_seam_for_edge(project, &edge)
+                    {
+                        (
+                            collect_seam_vertices(project, seam_idx),
+                            format!("seam '{}'", project.seams[seam_idx].name),
+                        )
+                    } else {
+                        (collect_edge_vertices(project, &edge), "edge".to_string())
+                    };
+                    if shift_down {
+                        add_vertices_unique(&mut state.selected_vertices, picked);
+                    } else {
+                        state.selected_vertices = picked;
+                    }
+                    let n = state.selected_vertices.len();
+                    out.set_status(StatusMsg::info(format!(
+                        "Selected {n} vertices along {lbl}."
+                    )));
+                } else if !shift_down {
+                    state.selected_vertices.clear();
                 }
             }
             EditorTool::DrawInternalLine => {
@@ -1074,7 +1426,7 @@ pub fn handle_pointer_interactions(
                 {
                     selection.select_single(Some(patch_pid));
                     out.set_status(StatusMsg::info(
-                        "Selected linked patch — drag any green outline corner to reshape, or use Split (2) / Curve (3).",
+                        "Selected linked patch — drag any green outline corner to reshape, or use Vertex (2) / Split (3) / Curve (4).",
                     ));
                 } else if let Some((preview, _)) = compute_active_patch_preview(
                     project,
@@ -1457,7 +1809,57 @@ fn render_context_menu(
     let ctx_hits = state.context_menu_hits.clone();
     let mut any_item = false;
 
-    // 3. Vertex / Weight handle items
+    // 3. Vertex Mode group selection items (when multiple vertices are selected)
+    if state.tool == EditorTool::Vertex && !state.selected_vertices.is_empty() {
+        let nv = state.selected_vertices.len();
+        any_item = true;
+        if ui
+            .button(format!("Convert {nv} Selected to Corner Anchor"))
+            .clicked()
+        {
+            edit_ctx.begin_edit(project);
+            let (chg, _) = set_selected_vertices_anchor(project, &state.selected_vertices, true);
+            if chg > 0 {
+                out.project_changed = true;
+                out.commit_history = true;
+                out.rebuild_mesh = true;
+            }
+            ui.close();
+        }
+        if ui
+            .button(format!("Convert {nv} Selected to Curve Point"))
+            .clicked()
+        {
+            edit_ctx.begin_edit(project);
+            let (chg, _) = set_selected_vertices_anchor(project, &state.selected_vertices, false);
+            if chg > 0 {
+                out.project_changed = true;
+                out.commit_history = true;
+                out.rebuild_mesh = true;
+            }
+            ui.close();
+        }
+        if ui
+            .button(format!("Delete {nv} Selected Vertices (Del)"))
+            .clicked()
+        {
+            edit_ctx.begin_edit(project);
+            let (del, _) = delete_selected_vertices(project, &mut state.selected_vertices);
+            if del > 0 {
+                out.project_changed = true;
+                out.commit_history = true;
+                out.rebuild_mesh = true;
+            }
+            ui.close();
+        }
+        if ui.button("Clear Vertex Selection").clicked() {
+            state.selected_vertices.clear();
+            ui.close();
+        }
+        ui.separator();
+    }
+
+    // 3b. Vertex / Weight handle items
     if let Some(handle) = &ctx_hits.handle {
         any_item = true;
         match handle {
@@ -1508,6 +1910,30 @@ fn render_context_menu(
             ui.separator();
         }
         any_item = true;
+        if ui.button("Select Edge Vertices (Vertex Mode)").clicked() {
+            state.tool = EditorTool::Vertex;
+            state.selected_vertices = collect_edge_vertices(project, edge);
+            let n = state.selected_vertices.len();
+            out.set_status(StatusMsg::info(format!(
+                "Selected {n} vertices along edge in Vertex Mode."
+            )));
+            ui.close();
+        }
+        if let Some(seam_idx) = find_seam_for_edge(project, edge) {
+            let sname = project.seams[seam_idx].name.clone();
+            if ui
+                .button(format!("Select All Seam Vertices ({sname})"))
+                .clicked()
+            {
+                state.tool = EditorTool::Vertex;
+                state.selected_vertices = collect_seam_vertices(project, seam_idx);
+                let n = state.selected_vertices.len();
+                out.set_status(StatusMsg::info(format!(
+                    "Selected {n} vertices across seam '{sname}'."
+                )));
+                ui.close();
+            }
+        }
         match edge {
             EdgeHit::Boundary {
                 piece_id,
@@ -1643,6 +2069,54 @@ fn render_context_menu(
                             ui.close();
                         }
                     });
+
+                    let cur_sym = project.seams[seam_idx].symmetry;
+                    let clicked_member_idx = project.seams[seam_idx]
+                        .members
+                        .iter()
+                        .position(|m| {
+                            m.piece_id == *piece_id
+                                && m.kind == SeamMemberKind::Boundary
+                                && m.side_index == Some(*side_index)
+                        })
+                        .unwrap_or(0);
+                    ui.menu_button(format!("Seam Symmetry ({sname})"), |ui| {
+                        for (opt, label) in [
+                            (SeamSymmetryMode::Off, "Off"),
+                            (
+                                SeamSymmetryMode::MirrorOutward,
+                                "Mirror (Outward) — mirror bulge on partner",
+                            ),
+                            (
+                                SeamSymmetryMode::NestedOpposite,
+                                "Nested (Opposite) — convex fits concave",
+                            ),
+                        ] {
+                            if ui.selectable_label(cur_sym == opt, label).clicked() {
+                                edit_ctx.begin_edit(project);
+                                project.seams[seam_idx].symmetry = opt;
+                                if !opt.is_off() {
+                                    let modified = sync_seam_member_shape(
+                                        project,
+                                        seam_idx,
+                                        clicked_member_idx,
+                                        SeamEndpointAnchor::CenterMidpoint,
+                                    );
+                                    for mpid in modified {
+                                        *project = propagate_symmetry(project, &mpid);
+                                    }
+                                }
+                                out.project_changed = true;
+                                out.commit_history = true;
+                                out.rebuild_mesh = true;
+                                out.set_status(StatusMsg::info(format!(
+                                    "Seam symmetry for '{sname}': {}.",
+                                    opt.short_label()
+                                )));
+                                ui.close();
+                            }
+                        }
+                    });
                 }
             }
             EdgeHit::Internal {
@@ -1697,6 +2171,59 @@ fn render_context_menu(
                         reverse: false,
                     });
                     ui.close();
+                }
+                if let Some(seam_idx) = project.seams.iter().position(|s| {
+                    s.members.iter().any(|m| {
+                        m.piece_id == *piece_id
+                            && m.kind == SeamMemberKind::Internal
+                            && m.internal_line_id.as_deref() == Some(line_id.as_str())
+                            && m.side_index.unwrap_or(0) == *segment_index
+                    })
+                }) {
+                    let sname = project.seams[seam_idx].name.clone();
+                    let cur_sym = project.seams[seam_idx].symmetry;
+                    let clicked_member_idx = project.seams[seam_idx]
+                        .members
+                        .iter()
+                        .position(|m| {
+                            m.piece_id == *piece_id
+                                && m.kind == SeamMemberKind::Internal
+                                && m.internal_line_id.as_deref() == Some(line_id.as_str())
+                                && m.side_index.unwrap_or(0) == *segment_index
+                        })
+                        .unwrap_or(0);
+                    ui.separator();
+                    ui.menu_button(format!("Seam Symmetry ({sname})"), |ui| {
+                        for (opt, label) in [
+                            (SeamSymmetryMode::Off, "Off"),
+                            (SeamSymmetryMode::MirrorOutward, "Mirror (Outward)"),
+                            (SeamSymmetryMode::NestedOpposite, "Nested (Opposite)"),
+                        ] {
+                            if ui.selectable_label(cur_sym == opt, label).clicked() {
+                                edit_ctx.begin_edit(project);
+                                project.seams[seam_idx].symmetry = opt;
+                                if !opt.is_off() {
+                                    let modified = sync_seam_member_shape(
+                                        project,
+                                        seam_idx,
+                                        clicked_member_idx,
+                                        SeamEndpointAnchor::CenterMidpoint,
+                                    );
+                                    for mpid in modified {
+                                        *project = propagate_symmetry(project, &mpid);
+                                    }
+                                }
+                                out.project_changed = true;
+                                out.commit_history = true;
+                                out.rebuild_mesh = true;
+                                out.set_status(StatusMsg::info(format!(
+                                    "Seam symmetry for '{sname}': {}.",
+                                    opt.short_label()
+                                )));
+                                ui.close();
+                            }
+                        }
+                    });
                 }
             }
         }

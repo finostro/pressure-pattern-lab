@@ -1180,6 +1180,8 @@ pub fn add_curve_point_on_side(
                 }
             }
         }
+        let orig_piece = project.pieces[p_idx].clone();
+        propagate_seam_symmetry_for_piece(&mut next, piece_id, Some(&orig_piece));
         return propagate_symmetry(&next, piece_id);
     }
     let insert_pos = insert_at.min(next.pieces[p_idx].vertices.len());
@@ -1218,6 +1220,8 @@ pub fn add_curve_point_on_side(
             }
         }
     }
+    let orig_piece = project.pieces[p_idx].clone();
+    propagate_seam_symmetry_for_piece(&mut next, piece_id, Some(&orig_piece));
     propagate_symmetry(&next, piece_id)
 }
 
@@ -1351,6 +1355,8 @@ pub fn remove_vertex_with_remap(
         }
     }
     next.pieces[p_idx].parametric = ParametricMeta::Polygon;
+    let orig_piece = project.pieces[p_idx].clone();
+    propagate_seam_symmetry_for_piece(&mut next, piece_id, Some(&orig_piece));
     propagate_symmetry(&next, piece_id)
 }
 
@@ -2194,6 +2200,503 @@ pub fn propagate_seam_lengths(
     next
 }
 
+/// Which endpoint(s) of a partner seam edge stay anchored when the seam chord length changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeamEndpointAnchor {
+    /// Keep the partner edge's midpoint fixed and adjust both ends symmetrically.
+    CenterMidpoint,
+    /// Keep the partner edge's stitch-start (`q_0`) fixed and move `q_end`.
+    AnchorStart,
+    /// Keep the partner edge's stitch-end (`q_end`) fixed and move `q_0`.
+    AnchorEnd,
+}
+
+#[derive(Debug, Clone)]
+struct SeamMemberFrame {
+    /// Polyline points in stitch-aligned order (reversed when `member.reverse == true`).
+    points_aligned: Vec<Vec2>,
+    /// Unit tangent along chord from `points_aligned[0]` to `points_aligned[last]`.
+    tangent: Vec2,
+    /// Unit normal orthogonal to `tangent`, pointing outward from the piece cloth
+    /// (invariant to `member.reverse` for boundary/hole sides).
+    outward_normal: Vec2,
+    chord_len: f64,
+    is_full_loop: bool,
+}
+
+fn extract_seam_member_frame(piece: &PatternPiece, member: &SeamMember) -> Option<SeamMemberFrame> {
+    let (raw_pts, outward_sign, is_full_loop) = match member.kind {
+        SeamMemberKind::Boundary => {
+            let sides = get_boundary_sides(piece);
+            let side = sides
+                .into_iter()
+                .find(|s| s.side_index == member.side_index.unwrap_or(0))?;
+            let loop_area = if let Some(hid) = &side.hole_id {
+                piece
+                    .holes
+                    .as_ref()
+                    .and_then(|hs| hs.iter().find(|h| &h.id == hid))
+                    .map(|h| {
+                        let pts: Vec<Vec2> =
+                            h.vertices.iter().map(|v| Vec2::new(v.x, v.y)).collect();
+                        polygon_signed_area(&pts)
+                    })
+                    .unwrap_or(1.0)
+            } else {
+                let pts: Vec<Vec2> = piece
+                    .vertices
+                    .iter()
+                    .map(|v| Vec2::new(v.x, v.y))
+                    .collect();
+                polygon_signed_area(&pts)
+            };
+            // For CCW outer boundary (area >= 0), right-hand of raw edge (dy, -dx) is outward.
+            // Flip for CW winding or for hole boundaries (where outward = into the hole).
+            let ccw_sign = if loop_area >= 0.0 { 1.0 } else { -1.0 };
+            let hole_sign = if side.hole_id.is_some() { -1.0 } else { 1.0 };
+            (side.points, ccw_sign * hole_sign, side.is_full_loop)
+        }
+        SeamMemberKind::Internal => {
+            let lid = member.internal_line_id.as_deref()?;
+            let iline = piece.internal_lines.iter().find(|l| l.id == lid)?;
+            let segs = get_internal_line_segments(iline);
+            let sidx = member.side_index.unwrap_or(0);
+            let seg = segs.into_iter().find(|s| s.segment_index == sidx)?;
+            (seg.points, 1.0, seg.is_full_loop)
+        }
+    };
+
+    if raw_pts.len() < 2 {
+        return None;
+    }
+    let raw_first = raw_pts[0];
+    let raw_last = *raw_pts.last().unwrap();
+    let raw_dx = raw_last.x - raw_first.x;
+    let raw_dy = raw_last.y - raw_first.y;
+    let chord_len = raw_dx.hypot(raw_dy);
+    if chord_len < 1e-6 || is_full_loop {
+        return Some(SeamMemberFrame {
+            points_aligned: if member.reverse {
+                raw_pts.into_iter().rev().collect()
+            } else {
+                raw_pts
+            },
+            tangent: Vec2::new(1.0, 0.0),
+            outward_normal: Vec2::new(0.0, -1.0),
+            chord_len,
+            is_full_loop,
+        });
+    }
+
+    let raw_tx = raw_dx / chord_len;
+    let raw_ty = raw_dy / chord_len;
+    let outward_normal = Vec2::new(raw_ty * outward_sign, -raw_tx * outward_sign);
+
+    let (points_aligned, tangent) = if member.reverse {
+        (
+            raw_pts.into_iter().rev().collect(),
+            Vec2::new(-raw_tx, -raw_ty),
+        )
+    } else {
+        (raw_pts, Vec2::new(raw_tx, raw_ty))
+    };
+
+    Some(SeamMemberFrame {
+        points_aligned,
+        tangent,
+        outward_normal,
+        chord_len,
+        is_full_loop,
+    })
+}
+
+fn polylines_approx_equal(a: &[Vec2], b: &[Vec2], tol: f64) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(p, q)| p.dist(*q) <= tol)
+}
+
+fn splice_loop_side_vertices(
+    verts: &mut Vec<PatternVertex>,
+    start_idx: usize,
+    end_idx: usize,
+    raw_pts: &[Vec2],
+    id_prefix: &str,
+) -> bool {
+    let n = verts.len();
+    if n < 2 || raw_pts.len() < 2 || start_idx >= n || end_idx >= n || start_idx == end_idx {
+        return false;
+    }
+    verts[start_idx].x = raw_pts[0].x;
+    verts[start_idx].y = raw_pts[0].y;
+    verts[end_idx].x = raw_pts[raw_pts.len() - 1].x;
+    verts[end_idx].y = raw_pts[raw_pts.len() - 1].y;
+
+    // Collect existing interior vertex IDs in loop order so IDs remain stable across drags.
+    let mut old_ids: Vec<String> = Vec::new();
+    let mut cur = (start_idx + 1) % n;
+    let mut guard = 0;
+    while cur != end_idx && guard < n {
+        old_ids.push(verts[cur].id.clone());
+        cur = (cur + 1) % n;
+        guard += 1;
+    }
+
+    let new_interior: Vec<PatternVertex> = raw_pts[1..raw_pts.len() - 1]
+        .iter()
+        .enumerate()
+        .map(|(k, pt)| PatternVertex {
+            id: old_ids
+                .get(k)
+                .cloned()
+                .unwrap_or_else(|| gen_id(id_prefix)),
+            x: pt.x,
+            y: pt.y,
+            is_anchor: false,
+        })
+        .collect();
+
+    if start_idx < end_idx {
+        verts.splice((start_idx + 1)..end_idx, new_interior);
+    } else {
+        // Wrapping side from last anchor (start_idx) back to first anchor (end_idx).
+        // Remove tail (start_idx + 1)..n first, then head 0..end_idx, then append new interior.
+        verts.truncate(start_idx + 1);
+        if end_idx > 0 {
+            verts.drain(0..end_idx);
+        }
+        verts.extend(new_interior);
+    }
+    true
+}
+
+fn write_seam_member_points(
+    piece: &mut PatternPiece,
+    member: &SeamMember,
+    points_aligned: &[Vec2],
+) -> bool {
+    if points_aligned.len() < 2 {
+        return false;
+    }
+    let raw_pts: Vec<Vec2> = if member.reverse {
+        points_aligned.iter().rev().copied().collect()
+    } else {
+        points_aligned.to_vec()
+    };
+
+    match member.kind {
+        SeamMemberKind::Boundary => {
+            let sides = get_boundary_sides(piece);
+            let Some(side) = sides
+                .into_iter()
+                .find(|s| s.side_index == member.side_index.unwrap_or(0))
+            else {
+                return false;
+            };
+            if side.is_full_loop {
+                return false;
+            }
+            if let Some(hid) = &side.hole_id {
+                let Some(holes) = piece.holes.as_mut() else {
+                    return false;
+                };
+                let Some(hole) = holes.iter_mut().find(|h| &h.id == hid) else {
+                    return false;
+                };
+                splice_loop_side_vertices(
+                    &mut hole.vertices,
+                    side.start_vertex_idx,
+                    side.end_vertex_idx,
+                    &raw_pts,
+                    "hv",
+                )
+            } else {
+                splice_loop_side_vertices(
+                    &mut piece.vertices,
+                    side.start_vertex_idx,
+                    side.end_vertex_idx,
+                    &raw_pts,
+                    "v",
+                )
+            }
+        }
+        SeamMemberKind::Internal => {
+            let Some(lid) = member.internal_line_id.as_deref() else {
+                return false;
+            };
+            let Some(iline) = piece.internal_lines.iter_mut().find(|l| l.id == lid) else {
+                return false;
+            };
+            let segs = get_internal_line_segments(iline);
+            let sidx = member.side_index.unwrap_or(0);
+            let Some(seg) = segs.into_iter().find(|s| s.segment_index == sidx) else {
+                return false;
+            };
+            if seg.is_full_loop || seg.start_pt_idx == seg.end_pt_idx {
+                return false;
+            }
+            let n = iline.points.len();
+            if seg.start_pt_idx >= n || seg.end_pt_idx >= n {
+                return false;
+            }
+            let had_anchors = iline.point_anchors.len() == n;
+            iline.points[seg.start_pt_idx] = raw_pts[0];
+            iline.points[seg.end_pt_idx] = raw_pts[raw_pts.len() - 1];
+            let interior_pts: Vec<Vec2> = raw_pts[1..raw_pts.len() - 1].to_vec();
+            let interior_count = interior_pts.len();
+            if seg.start_pt_idx < seg.end_pt_idx {
+                iline
+                    .points
+                    .splice((seg.start_pt_idx + 1)..seg.end_pt_idx, interior_pts);
+                if had_anchors {
+                    iline.point_anchors.splice(
+                        (seg.start_pt_idx + 1)..seg.end_pt_idx,
+                        std::iter::repeat_n(false, interior_count),
+                    );
+                }
+            } else if iline.closed {
+                iline.points.truncate(seg.start_pt_idx + 1);
+                if seg.end_pt_idx > 0 {
+                    iline.points.drain(0..seg.end_pt_idx);
+                }
+                iline.points.extend(interior_pts);
+                if had_anchors {
+                    iline.point_anchors.truncate(seg.start_pt_idx + 1);
+                    if seg.end_pt_idx > 0 {
+                        iline.point_anchors.drain(0..seg.end_pt_idx);
+                    }
+                    iline
+                        .point_anchors
+                        .extend(std::iter::repeat_n(false, interior_count));
+                }
+            } else {
+                return false;
+            }
+            true
+        }
+    }
+}
+
+/// Synchronize all partner members of `project.seams[seam_idx]` to match `source_member_idx`
+/// in each member's local chord/outward-normal frame (seam-only vertex symmetry).
+/// Returns the IDs of any pieces whose vertices were modified.
+pub fn sync_seam_member_shape(
+    project: &mut InflatableProject,
+    seam_idx: usize,
+    source_member_idx: usize,
+    endpoint_anchor: SeamEndpointAnchor,
+) -> Vec<String> {
+    let Some(seam) = project.seams.get(seam_idx).cloned() else {
+        return Vec::new();
+    };
+    let normal_sign = match seam.symmetry {
+        SeamSymmetryMode::Off => return Vec::new(),
+        SeamSymmetryMode::MirrorOutward => 1.0,
+        SeamSymmetryMode::NestedOpposite => -1.0,
+    };
+    let Some(src_member) = seam.members.get(source_member_idx) else {
+        return Vec::new();
+    };
+    let Some(src_piece) = project.pieces.iter().find(|p| p.id == src_member.piece_id) else {
+        return Vec::new();
+    };
+    let Some(src_frame) = extract_seam_member_frame(src_piece, src_member) else {
+        return Vec::new();
+    };
+    if src_frame.is_full_loop || src_frame.chord_len < 1e-6 || src_frame.points_aligned.len() < 2 {
+        return Vec::new();
+    }
+
+    let p0 = src_frame.points_aligned[0];
+    let ls = src_frame.chord_len;
+    let ts = src_frame.tangent;
+    let ns = src_frame.outward_normal;
+
+    // Local chord coordinates (u along tangent, v along outward normal) for interior vertices.
+    let local_interior: Vec<(f64, f64)> = src_frame.points_aligned
+        [1..src_frame.points_aligned.len() - 1]
+        .iter()
+        .map(|p| {
+            let d = Vec2::new(p.x - p0.x, p.y - p0.y);
+            let u = d.x * ts.x + d.y * ts.y;
+            let v = d.x * ns.x + d.y * ns.y;
+            (u, v)
+        })
+        .collect();
+
+    let mut modified_pieces: Vec<String> = Vec::new();
+    for (ti, tgt_member) in seam.members.iter().enumerate() {
+        if ti == source_member_idx {
+            continue;
+        }
+        let Some(p_idx) = project.pieces.iter().position(|p| p.id == tgt_member.piece_id) else {
+            continue;
+        };
+        let Some(tgt_frame) = extract_seam_member_frame(&project.pieces[p_idx], tgt_member) else {
+            continue;
+        };
+        if tgt_frame.is_full_loop
+            || tgt_frame.chord_len < 1e-6
+            || tgt_frame.points_aligned.len() < 2
+        {
+            continue;
+        }
+
+        let q0_old = tgt_frame.points_aligned[0];
+        let q1_old = *tgt_frame.points_aligned.last().unwrap();
+        let tt = tgt_frame.tangent;
+        let nt = tgt_frame.outward_normal;
+
+        let (q0_new, q1_new) = match endpoint_anchor {
+            SeamEndpointAnchor::AnchorStart => (
+                q0_old,
+                Vec2::new(q0_old.x + ls * tt.x, q0_old.y + ls * tt.y),
+            ),
+            SeamEndpointAnchor::AnchorEnd => (
+                Vec2::new(q1_old.x - ls * tt.x, q1_old.y - ls * tt.y),
+                q1_old,
+            ),
+            SeamEndpointAnchor::CenterMidpoint => {
+                let mid = Vec2::new((q0_old.x + q1_old.x) * 0.5, (q0_old.y + q1_old.y) * 0.5);
+                let half = ls * 0.5;
+                (
+                    Vec2::new(mid.x - half * tt.x, mid.y - half * tt.y),
+                    Vec2::new(mid.x + half * tt.x, mid.y + half * tt.y),
+                )
+            }
+        };
+
+        let mut new_aligned = Vec::with_capacity(local_interior.len() + 2);
+        new_aligned.push(q0_new);
+        for &(u, v) in &local_interior {
+            let vn = v * normal_sign;
+            new_aligned.push(Vec2::new(
+                q0_new.x + u * tt.x + vn * nt.x,
+                q0_new.y + u * tt.y + vn * nt.y,
+            ));
+        }
+        new_aligned.push(q1_new);
+
+        if !polylines_approx_equal(&tgt_frame.points_aligned, &new_aligned, 1e-6)
+            && write_seam_member_points(&mut project.pieces[p_idx], tgt_member, &new_aligned)
+            && !modified_pieces.iter().any(|id| id == &tgt_member.piece_id)
+        {
+            modified_pieces.push(tgt_member.piece_id.clone());
+        }
+    }
+
+    modified_pieces
+}
+
+/// Propagate seam-only vertex symmetry for any symmetric seams touched by `changed_piece_id`.
+///
+/// When `orig_piece` is provided, only seams whose member polyline on `changed_piece_id`
+/// actually changed are synced, and single-endpoint drags anchor the partner's stationary end.
+/// Also propagates piece-level symmetry links and linked patches for any modified partner pieces.
+pub fn propagate_seam_symmetry_for_piece(
+    project: &mut InflatableProject,
+    changed_piece_id: &str,
+    orig_piece: Option<&PatternPiece>,
+) -> Vec<String> {
+    let mut visited_seams: HashSet<String> = HashSet::new();
+    let mut all_modified: Vec<String> = Vec::new();
+    let mut queue: VecDeque<(String, Option<PatternPiece>)> = VecDeque::new();
+    queue.push_back((changed_piece_id.to_string(), orig_piece.cloned()));
+
+    while let Some((cur_pid, cur_orig)) = queue.pop_front() {
+        let Some(cur_piece) = project.pieces.iter().find(|p| p.id == cur_pid).cloned() else {
+            continue;
+        };
+
+        let seam_count = project.seams.len();
+        for si in 0..seam_count {
+            let seam = project.seams[si].clone();
+            if seam.symmetry.is_off() || visited_seams.contains(&seam.id) {
+                continue;
+            }
+            let member_indices: Vec<usize> = seam
+                .members
+                .iter()
+                .enumerate()
+                .filter_map(|(mi, m)| (m.piece_id == cur_pid).then_some(mi))
+                .collect();
+            if member_indices.is_empty() {
+                continue;
+            }
+
+            // Pick the source member on `cur_pid` that actually changed (if `cur_orig` is known).
+            let mut chosen: Option<(usize, SeamEndpointAnchor)> = None;
+            if let Some(orig) = cur_orig.as_ref() {
+                for &mi in &member_indices {
+                    let m = &seam.members[mi];
+                    let Some(old_f) = extract_seam_member_frame(orig, m) else {
+                        continue;
+                    };
+                    let Some(new_f) = extract_seam_member_frame(&cur_piece, m) else {
+                        continue;
+                    };
+                    if !polylines_approx_equal(&old_f.points_aligned, &new_f.points_aligned, 1e-6) {
+                        let start_moved =
+                            old_f.points_aligned[0].dist(new_f.points_aligned[0]) > 1e-6;
+                        let end_moved = old_f
+                            .points_aligned
+                            .last()
+                            .unwrap()
+                            .dist(*new_f.points_aligned.last().unwrap())
+                            > 1e-6;
+                        let anchor = match (start_moved, end_moved) {
+                            (false, true) => SeamEndpointAnchor::AnchorStart,
+                            (true, false) => SeamEndpointAnchor::AnchorEnd,
+                            _ => SeamEndpointAnchor::CenterMidpoint,
+                        };
+                        chosen = Some((mi, anchor));
+                        break;
+                    }
+                }
+            } else {
+                chosen = Some((member_indices[0], SeamEndpointAnchor::CenterMidpoint));
+            }
+
+            let Some((src_mi, anchor)) = chosen else {
+                continue;
+            };
+            visited_seams.insert(seam.id.clone());
+
+            // Snapshot partner pieces before syncing so downstream chained seams know what changed.
+            let pre_partners: HashMap<String, PatternPiece> = seam
+                .members
+                .iter()
+                .enumerate()
+                .filter(|&(mi, _)| mi != src_mi)
+                .filter_map(|(_, m)| {
+                    project
+                        .pieces
+                        .iter()
+                        .find(|p| p.id == m.piece_id)
+                        .map(|p| (m.piece_id.clone(), p.clone()))
+                })
+                .collect();
+
+            let modified = sync_seam_member_shape(project, si, src_mi, anchor);
+            for mpid in modified {
+                if !all_modified.iter().any(|id| id == &mpid) {
+                    all_modified.push(mpid.clone());
+                }
+                if mpid != cur_pid {
+                    let pre = pre_partners.get(&mpid).cloned();
+                    queue.push_back((mpid, pre));
+                }
+            }
+        }
+    }
+
+    // Propagate piece-level symmetry links & linked patches for every partner piece modified by seam sync.
+    for mpid in &all_modified {
+        if mpid != changed_piece_id {
+            *project = propagate_symmetry(project, mpid);
+        }
+    }
+    all_modified
+}
+
 pub fn does_piece_overlap_piece(a: &PatternPiece, b: &PatternPiece) -> bool {
     let ab = get_piece_bounds(a);
     let bb = get_piece_bounds(b);
@@ -2734,6 +3237,8 @@ pub fn remove_hole_vertex_with_remap(
             }
         }
     }
+    let orig_piece = project.pieces[p_idx].clone();
+    propagate_seam_symmetry_for_piece(&mut next, piece_id, Some(&orig_piece));
     propagate_symmetry(&next, piece_id)
 }
 
@@ -2986,6 +3491,8 @@ pub fn add_curve_point_on_internal_segment(
             }
         }
     }
+    let orig_piece = project.pieces[p_idx].clone();
+    propagate_seam_symmetry_for_piece(&mut next, piece_id, Some(&orig_piece));
     propagate_symmetry(&next, piece_id)
 }
 
@@ -3230,6 +3737,8 @@ pub fn remove_point_from_internal_line(
         };
         remap_internal_seams_after_merge(&mut next.seams, piece_id, line_id, merged_after);
     }
+    let orig_piece = project.pieces[p_idx].clone();
+    propagate_seam_symmetry_for_piece(&mut next, piece_id, Some(&orig_piece));
     propagate_symmetry(&next, piece_id)
 }
 

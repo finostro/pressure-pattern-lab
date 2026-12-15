@@ -292,6 +292,7 @@ fn add_hinge_gusset(base: &InflatableProject, w_cm: f64) -> InflatableProject {
         color: color.clone(),
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
     p.seams.push(Seam {
         id: "s_gusset_dist".into(),
@@ -301,6 +302,7 @@ fn add_hinge_gusset(base: &InflatableProject, w_cm: f64) -> InflatableProject {
         color,
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
     p
 }
@@ -592,6 +594,7 @@ fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
             color: color.clone(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         })
     };
     add("s_strip_prox_wall", "Strip - Proximal Wall Seam", vec![mem("arm_hinge_strip", 0, false), mem("arm_prox_wall", 0, true)]);
@@ -752,6 +755,7 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
             color: old.color.clone(),
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
     }
     for (sid, side) in [("s_strip_prox_l", 5), ("s_strip_dist_l", 4), ("s_strip_prox_r", 1), ("s_strip_dist_r", 2)] {

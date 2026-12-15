@@ -624,6 +624,7 @@ fn push_two_way_seam(
         color,
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     });
 }
 

@@ -264,6 +264,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_lower_tube_close".into(),
@@ -288,6 +289,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_upper_cap".into(),
@@ -312,6 +314,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_lower_cap".into(),
@@ -336,6 +339,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_back_knee".into(),
@@ -360,6 +364,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_pocket_hinge".into(),
@@ -384,6 +389,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_upper_pocket_3way".into(),
@@ -415,6 +421,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "seam_lower_pocket_3way".into(),
@@ -446,6 +453,7 @@ pub fn create_knee_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -720,6 +728,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s2".into(),
@@ -744,6 +753,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s3".into(),
@@ -768,6 +778,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s4".into(),
@@ -792,6 +803,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s5".into(),
@@ -816,6 +828,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s6".into(),
@@ -840,6 +853,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s7".into(),
@@ -871,6 +885,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s8".into(),
@@ -902,6 +917,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s9".into(),
@@ -933,6 +949,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ref_s10".into(),
@@ -964,6 +981,7 @@ pub fn create_reference_actuator_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -1055,6 +1073,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ps_1".into(),
@@ -1079,6 +1098,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ps_2".into(),
@@ -1103,6 +1123,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "ps_3".into(),
@@ -1127,6 +1148,7 @@ pub fn create_simple_pillow_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -1238,6 +1260,7 @@ pub fn create_horizontal_cantilever_tube_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "cs_root".into(),
@@ -1262,6 +1285,7 @@ pub fn create_horizontal_cantilever_tube_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "cs_tip".into(),
@@ -1286,6 +1310,7 @@ pub fn create_horizontal_cantilever_tube_preset() -> InflatableProject {
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 
@@ -1733,6 +1758,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_root_cap".into(),
@@ -1757,6 +1783,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_collar_prox".into(),
@@ -1781,6 +1808,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_prox_long".into(),
@@ -1805,6 +1833,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_dist_long".into(),
@@ -1829,6 +1858,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_tip_cap".into(),
@@ -1853,6 +1883,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_top_hinge".into(),
@@ -1877,6 +1908,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_pocket_hinge".into(),
@@ -1901,6 +1933,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_prox_pocket_3way".into(),
@@ -1932,6 +1965,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
         Seam {
             id: "s_dist_pocket_3way".into(),
@@ -1963,6 +1997,7 @@ pub fn create_lifting_arm_120cm_with_params(
             ],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         },
     ];
 

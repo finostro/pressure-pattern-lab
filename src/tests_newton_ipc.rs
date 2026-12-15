@@ -518,6 +518,7 @@ fn barlow_cylinder(p_kpa: f64, res_cm: f64) -> InflatableProject {
         members: vec![a, b],
         fold_hint: SeamFoldHint::Auto,
         construction: SeamConstruction::Auto,
+        symmetry: crate::model::types::SeamSymmetryMode::Off,
     };
     let seams = vec![
         seam(
@@ -878,6 +879,7 @@ fn niiyama_pouch(res_cm: f64) -> InflatableProject {
             members: vec![member("pt", a, false), member("pb", b, true)],
             fold_hint: SeamFoldHint::Auto,
             construction: SeamConstruction::Auto,
+            symmetry: crate::model::types::SeamSymmetryMode::Off,
         })
         .collect();
     let mut mat = fabric_presets()[2].clone();
