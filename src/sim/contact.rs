@@ -625,6 +625,28 @@ pub fn count_mesh_intersections_with_hash(
     spatial_hash: &FlatSpatialHash,
     cell: f64,
 ) -> usize {
+    scan_mesh_intersections(mesh, pos, tri_aabb, spatial_hash, cell, false).0
+}
+
+/// Intersecting (cloth edge index, triangle index) pairs.
+pub fn mesh_intersection_pairs_with_hash(
+    mesh: &SimMesh,
+    pos: &[f64],
+    tri_aabb: &[f64],
+    spatial_hash: &FlatSpatialHash,
+    cell: f64,
+) -> Vec<(usize, usize)> {
+    scan_mesh_intersections(mesh, pos, tri_aabb, spatial_hash, cell, true).1
+}
+
+fn scan_mesh_intersections(
+    mesh: &SimMesh,
+    pos: &[f64],
+    tri_aabb: &[f64],
+    spatial_hash: &FlatSpatialHash,
+    cell: f64,
+    record: bool,
+) -> (usize, Vec<(usize, usize)>) {
     let n_e = mesh.cloth_edges.len();
     let inv_cell = 1.0 / cell;
     let tris = &mesh.triangles;
@@ -635,7 +657,7 @@ pub fn count_mesh_intersections_with_hash(
     let item_cells = &spatial_hash.item_cells;
     let edges = &mesh.cloth_edges;
 
-    let check_edge = |ed: &ClothEdge| -> usize {
+    let check_edge = |(ei, ed): (usize, &ClothEdge)| -> (usize, Vec<(usize, usize)>) {
         let v0 = ed.v0;
         let v1 = ed.v1;
         let wg0 = wg[v0];
@@ -665,6 +687,7 @@ pub fn count_mesh_intersections_with_hash(
         let iz1 = ((emax_z * inv_cell).floor() as i32).min(iz0 + 5);
 
         let mut hits = 0usize;
+        let mut pairs = Vec::new();
 
         for ix in ix0..=ix1 {
             for iy in iy0..=iy1 {
@@ -746,18 +769,26 @@ pub fn count_mesh_intersections_with_hash(
                         let seg_t = (e2x * qx + e2y * qy + e2z * qz) * inv_det;
                         if seg_t > 1e-4 && seg_t < 1.0 - 1e-4 {
                             hits += 1;
+                            if record {
+                                pairs.push((ei, t));
+                            }
                         }
                     }
                 }
             }
         }
-        hits
+        (hits, pairs)
     };
 
+    let merge = |mut a: (usize, Vec<(usize, usize)>), b: (usize, Vec<(usize, usize)>)| {
+        a.0 += b.0;
+        a.1.extend(b.1);
+        a
+    };
     if n_e >= 1536 {
-        edges.par_iter().map(check_edge).sum()
+        edges.par_iter().enumerate().map(check_edge).reduce(|| (0, Vec::new()), merge)
     } else {
-        edges.iter().map(check_edge).sum()
+        edges.iter().enumerate().map(check_edge).fold((0, Vec::new()), merge)
     }
 }
 
@@ -915,6 +946,110 @@ pub struct ContactConstraint {
     pub lambda_n: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OgcPartner {
+    None,
+    Vert(usize),
+    Tri(usize),
+    Edge(usize),
+}
+
+/// Asymmetric cylinder OGC per-vertex conservative displacement bounds + exact argmin partner.
+/// Exact CPU parity with GPU `ogc_state` / `PASS 6C2`:
+/// - `bv_neg`: tightest approaching bound along `-n0` (toward closest partner)
+/// - `bv_pos`: separating bound along `+n0` (tightened only by opposite-side barriers, e.g. 3-sheet stacks)
+/// - `bv_tan`: tangential bound perpendicular to `n0` (tightened only by oblique/perpendicular walls/creases)
+/// - `b_outer`: broad-phase outer sphere radius `0.4 * r_query`
+#[derive(Clone)]
+pub struct OgcState {
+    pub bv_neg: Vec<f64>,
+    pub bv_pos: Vec<f64>,
+    pub bv_tan: Vec<f64>,
+    pub n0: Vec<[f64; 3]>,
+    pub has_n0: Vec<bool>,
+    pub partner: Vec<OgcPartner>,
+    pub b_outer: f64,
+}
+
+impl OgcState {
+    pub fn new(n_v: usize, init_b: f64) -> Self {
+        let b = init_b.max(1e-5);
+        Self {
+            bv_neg: vec![b; n_v],
+            bv_pos: vec![b; n_v],
+            bv_tan: vec![b; n_v],
+            n0: vec![[0.0, 1.0, 0.0]; n_v],
+            has_n0: vec![false; n_v],
+            partner: vec![OgcPartner::None; n_v],
+            b_outer: b,
+        }
+    }
+
+    pub fn reset(&mut self, init_b: f64) {
+        let b = init_b.max(1e-5);
+        self.b_outer = b;
+        self.bv_neg.fill(b);
+        self.bv_pos.fill(b);
+        self.bv_tan.fill(b);
+        self.has_n0.fill(false);
+        self.partner.fill(OgcPartner::None);
+    }
+
+    pub fn copy_from(&mut self, other: &OgcState) {
+        self.bv_neg.copy_from_slice(&other.bv_neg);
+        self.bv_pos.copy_from_slice(&other.bv_pos);
+        self.bv_tan.copy_from_slice(&other.bv_tan);
+        self.n0.copy_from_slice(&other.n0);
+        self.has_n0.copy_from_slice(&other.has_n0);
+        self.partner.copy_from_slice(&other.partner);
+        self.b_outer = other.b_outer;
+    }
+
+    #[inline]
+    fn record_primary(&mut self, u: usize, b: f64, n_safe: [f64; 3], partner: OgcPartner) {
+        if b < self.bv_neg[u] {
+            self.bv_neg[u] = b;
+            self.n0[u] = n_safe;
+            self.has_n0[u] = true;
+            self.partner[u] = partner;
+        }
+    }
+
+    #[inline]
+    fn record_non_cand(&mut self, u: usize, b: f64) {
+        self.bv_pos[u] = self.bv_pos[u].min(b);
+        self.bv_tan[u] = self.bv_tan[u].min(b);
+    }
+
+    #[inline]
+    fn update_asym_bound(&mut self, u: usize, n_safe: [f64; 3], b_k: f64) {
+        if !self.has_n0[u] {
+            return;
+        }
+        let n0 = self.n0[u];
+        let b0 = self.bv_neg[u];
+        let c = v3_dot(n0, n_safe);
+        let abs_c = c.abs();
+        let sin_t = (1.0 - abs_c * abs_c).max(0.0).sqrt();
+        if c < -0.25 {
+            let denom = abs_c + sin_t;
+            let b_pos_k = (b_k / denom).max(0.70710678 * b0);
+            self.bv_pos[u] = self.bv_pos[u].min(b_pos_k);
+            if abs_c <= 0.94 {
+                self.bv_tan[u] = self.bv_tan[u].min(b_pos_k);
+            }
+        } else if c < -0.05 {
+            let b_pos_k = ((0.25 * b_k) / (-c)).max(b0);
+            let b_tan_k = ((0.75 * b_k) / sin_t.max(1e-3)).max(0.70710678 * b0);
+            self.bv_pos[u] = self.bv_pos[u].min(b_pos_k);
+            self.bv_tan[u] = self.bv_tan[u].min(b_tan_k);
+        } else if abs_c <= 0.94 {
+            let b_tan_k = ((b_k - b0 * c.max(0.0)) / sin_t.max(1e-3)).max(0.70710678 * b0);
+            self.bv_tan[u] = self.bv_tan[u].min(b_tan_k);
+        }
+    }
+}
+
 struct RawVtCand {
     v: usize,
     tri: usize,
@@ -922,6 +1057,7 @@ struct RawVtCand {
     eff_d: f64,
     dist: f64,
     bound_dist: f64,
+    n_safe: [f64; 3],
 }
 
 struct RawEeCand {
@@ -932,10 +1068,11 @@ struct RawEeCand {
     eff_d: f64,
     dist: f64,
     bound_dist: f64,
+    n_safe: [f64; 3],
 }
 
 /// Broad + narrow proximity detection within `r_query`, updating persistent side memory,
-/// candidate pairs, and OGC per-vertex conservative displacement bounds `b_v = γ · min_dist`.
+/// candidate pairs, and asymmetric cylinder OGC per-vertex conservative displacement bounds.
 #[allow(clippy::too_many_arguments)]
 pub fn detect_candidates_and_ogc_bounds(
     mesh: &SimMesh,
@@ -949,14 +1086,14 @@ pub fn detect_candidates_and_ogc_bounds(
     edge_hash: &mut FlatSpatialHash,
     side_mem: &mut ContactSideMemory,
     candidates: &mut Vec<ContactCandidate>,
-    ogc_bounds: &mut [f64],
+    ogc_state: &mut OgcState,
     use_ogc: bool,
 ) {
     let n_v = mesh.num_vertices;
     let n_t = mesh.num_triangles;
     let n_e = mesh.cloth_edges.len();
     candidates.clear();
-    ogc_bounds.fill(OGC_GAMMA * r_query);
+    ogc_state.reset(OGC_GAMMA * r_query);
     if n_v == 0 || n_t == 0 {
         side_mem.clear();
         return;
@@ -1143,10 +1280,23 @@ pub fn detect_candidates_and_ogc_bounds(
                             };
 
                             let dist = dist_sq.sqrt();
-                            let bound_dist = if is_hinge {
-                                dist
+                            let bound_dist = dist.max(d_contact * 0.25);
+                            let r_dir = if dist > 1e-7 {
+                                v3_scale(r, 1.0 / dist)
+                            } else if plane_sep >= 0.0 {
+                                n_unit
                             } else {
-                                dist.max(d_contact * 0.25)
+                                v3_scale(n_unit, -1.0)
+                            };
+                            let rn_dot = v3_dot(r_dir, n_unit);
+                            let n_safe = if rn_dot.abs() > 0.90 {
+                                if rn_dot >= 0.0 {
+                                    n_unit
+                                } else {
+                                    v3_scale(n_unit, -1.0)
+                                }
+                            } else {
+                                r_dir
                             };
                             local.push(RawVtCand {
                                 v,
@@ -1155,6 +1305,7 @@ pub fn detect_candidates_and_ogc_bounds(
                                 eff_d,
                                 dist,
                                 bound_dist,
+                                n_safe,
                             });
                         }
                     }
@@ -1316,10 +1467,14 @@ pub fn detect_candidates_and_ogc_bounds(
                                     (d, [sn64[0] as f32, sn64[1] as f32, sn64[2] as f32], true)
                                 };
 
-                            let bound_dist = if is_hinge {
-                                dist
+                            let bound_dist = dist.max(d_contact * 0.25);
+                            let diff_len = dist_sq.sqrt();
+                            let n_safe = if diff_len > 1e-7 {
+                                v3_scale(diff, 1.0 / diff_len)
+                            } else if has_sn {
+                                [sn[0] as f64, sn[1] as f64, sn[2] as f64]
                             } else {
-                                dist.max(d_contact * 0.25)
+                                [0.0, 1.0, 0.0]
                             };
                             local.push(RawEeCand {
                                 ea,
@@ -1329,6 +1484,7 @@ pub fn detect_candidates_and_ogc_bounds(
                                 eff_d,
                                 dist,
                                 bound_dist,
+                                n_safe,
                             });
                         }
                     }
@@ -1351,11 +1507,16 @@ pub fn detect_candidates_and_ogc_bounds(
         let ia = tris[c.tri * 3];
         let ib = tris[c.tri * 3 + 1];
         let ic = tris[c.tri * 3 + 2];
-        ogc_bounds[c.v] = ogc_bounds[c.v].min(b);
-        ogc_bounds[ia] = ogc_bounds[ia].min(b);
-        ogc_bounds[ib] = ogc_bounds[ib].min(b);
-        ogc_bounds[ic] = ogc_bounds[ic].min(b);
+        let n_t = v3_scale(c.n_safe, -1.0);
+        ogc_state.record_primary(c.v, b, c.n_safe, OgcPartner::Tri(c.tri));
+        ogc_state.record_primary(ia, b, n_t, OgcPartner::Vert(c.v));
+        ogc_state.record_primary(ib, b, n_t, OgcPartner::Vert(c.v));
+        ogc_state.record_primary(ic, b, n_t, OgcPartner::Vert(c.v));
         if c.side == 0 {
+            ogc_state.record_non_cand(c.v, b);
+            ogc_state.record_non_cand(ia, b);
+            ogc_state.record_non_cand(ib, b);
+            ogc_state.record_non_cand(ic, b);
             continue;
         }
         let key = ContactSideMemory::vt_key(c.v, c.tri);
@@ -1371,6 +1532,11 @@ pub fn detect_candidates_and_ogc_bounds(
                 },
                 d_target: c.eff_d,
             });
+        } else {
+            ogc_state.record_non_cand(c.v, b);
+            ogc_state.record_non_cand(ia, b);
+            ogc_state.record_non_cand(ib, b);
+            ogc_state.record_non_cand(ic, b);
         }
     }
 
@@ -1378,11 +1544,16 @@ pub fn detect_candidates_and_ogc_bounds(
         let b = (OGC_GAMMA * c.bound_dist).max(1e-5);
         let ed_a = &edges[c.ea];
         let ed_b = &edges[c.eb];
-        ogc_bounds[ed_a.v0] = ogc_bounds[ed_a.v0].min(b);
-        ogc_bounds[ed_a.v1] = ogc_bounds[ed_a.v1].min(b);
-        ogc_bounds[ed_b.v0] = ogc_bounds[ed_b.v0].min(b);
-        ogc_bounds[ed_b.v1] = ogc_bounds[ed_b.v1].min(b);
+        let n_b = v3_scale(c.n_safe, -1.0);
+        ogc_state.record_primary(ed_a.v0, b, c.n_safe, OgcPartner::Edge(c.eb));
+        ogc_state.record_primary(ed_a.v1, b, c.n_safe, OgcPartner::Edge(c.eb));
+        ogc_state.record_primary(ed_b.v0, b, n_b, OgcPartner::Edge(c.ea));
+        ogc_state.record_primary(ed_b.v1, b, n_b, OgcPartner::Edge(c.ea));
         if !c.has_sn {
+            ogc_state.record_non_cand(ed_a.v0, b);
+            ogc_state.record_non_cand(ed_a.v1, b);
+            ogc_state.record_non_cand(ed_b.v0, b);
+            ogc_state.record_non_cand(ed_b.v1, b);
             continue;
         }
         let key = ContactSideMemory::ee_key(c.ea, c.eb);
@@ -1398,6 +1569,41 @@ pub fn detect_candidates_and_ogc_bounds(
                 },
                 d_target: c.eff_d,
             });
+        } else {
+            ogc_state.record_non_cand(ed_a.v0, b);
+            ogc_state.record_non_cand(ed_a.v1, b);
+            ogc_state.record_non_cand(ed_b.v0, b);
+            ogc_state.record_non_cand(ed_b.v1, b);
+        }
+    }
+
+    if use_ogc {
+        for c in &vt_cands {
+            if c.side == 0 || c.dist > c.eff_d * 5.2 {
+                continue;
+            }
+            let b_k = (OGC_GAMMA * c.bound_dist).max(1e-5);
+            let ia = tris[c.tri * 3];
+            let ib = tris[c.tri * 3 + 1];
+            let ic = tris[c.tri * 3 + 2];
+            let n_t = v3_scale(c.n_safe, -1.0);
+            ogc_state.update_asym_bound(c.v, c.n_safe, b_k);
+            ogc_state.update_asym_bound(ia, n_t, b_k);
+            ogc_state.update_asym_bound(ib, n_t, b_k);
+            ogc_state.update_asym_bound(ic, n_t, b_k);
+        }
+        for c in &ee_cands {
+            if !c.has_sn || c.dist > c.eff_d * 5.2 {
+                continue;
+            }
+            let b_k = (OGC_GAMMA * c.bound_dist).max(1e-5);
+            let ed_a = &edges[c.ea];
+            let ed_b = &edges[c.eb];
+            let n_b = v3_scale(c.n_safe, -1.0);
+            ogc_state.update_asym_bound(ed_a.v0, c.n_safe, b_k);
+            ogc_state.update_asym_bound(ed_a.v1, c.n_safe, b_k);
+            ogc_state.update_asym_bound(ed_b.v0, n_b, b_k);
+            ogc_state.update_asym_bound(ed_b.v1, n_b, b_k);
         }
     }
 
@@ -1712,76 +1918,275 @@ pub fn apply_substep_contact_friction(
     }
 }
 
-/// Clamps accumulated displacement since last detection `||pos[v] - detect_pos[v]|| <= ogc_bounds[v]`.
-/// Returns `true` if any vertex saturated its bound (requesting early re-detection next substep).
-pub fn clamp_ogc_displacement(pos: &mut [f64], detect_pos: &[f64], ogc_bounds: &[f64]) -> bool {
-    let n_v = ogc_bounds.len();
-    if n_v >= 16_384 {
-        let hit = std::sync::atomic::AtomicBool::new(false);
-        pos.par_chunks_exact_mut(3)
-            .zip(detect_pos.par_chunks_exact(3))
-            .zip(ogc_bounds.par_iter())
-            .with_min_len(1024)
-            .for_each(|((p, dp), &bv)| {
-                let dx = p[0] - dp[0];
-                let dy = p[1] - dp[1];
-                let dz = p[2] - dp[2];
-                let len_sq = dx * dx + dy * dy + dz * dz;
-                if len_sq > bv * bv {
-                    let s = bv / len_sq.sqrt();
-                    p[0] = dp[0] + dx * s;
-                    p[1] = dp[1] + dy * s;
-                    p[2] = dp[2] + dz * s;
-                    hit.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-            });
-        hit.load(std::sync::atomic::Ordering::Relaxed)
-    } else {
-        let mut hit = false;
-        for (i, &bv) in ogc_bounds.iter().enumerate() {
-            let i3 = i * 3;
-            let dx = pos[i3] - detect_pos[i3];
-            let dy = pos[i3 + 1] - detect_pos[i3 + 1];
-            let dz = pos[i3 + 2] - detect_pos[i3 + 2];
-            let len_sq = dx * dx + dy * dy + dz * dz;
-            if len_sq > bv * bv {
-                let s = bv / len_sq.sqrt();
-                pos[i3] = detect_pos[i3] + dx * s;
-                pos[i3 + 1] = detect_pos[i3 + 1] + dy * s;
-                pos[i3 + 2] = detect_pos[i3 + 2] + dz * s;
-                hit = true;
-            }
+#[inline]
+fn ogc_clamp_vec(
+    d_in: [f64; 3],
+    bv_neg: f64,
+    bv_pos: f64,
+    bv_tan: f64,
+    b_outer: f64,
+    n0: [f64; 3],
+    has_n0: bool,
+    sphere_mode: bool,
+) -> [f64; 3] {
+    if sphere_mode {
+        let len_sq = v3_dot(d_in, d_in);
+        if len_sq > bv_neg * bv_neg {
+            return v3_scale(d_in, bv_neg / len_sq.sqrt());
         }
-        hit
+        return d_in;
     }
+    let mut d = d_in;
+    if has_n0 {
+        let dn = v3_dot(d, n0);
+        let mut dt = v3_sub(d, v3_scale(n0, dn));
+        let dn_c = dn.clamp(-bv_neg, bv_pos);
+        let dt_sq = v3_dot(dt, dt);
+        if dt_sq > bv_tan * bv_tan {
+            dt = v3_scale(dt, bv_tan / dt_sq.sqrt());
+        }
+        d = v3_add(v3_scale(n0, dn_c), dt);
+    }
+    let len_sq = v3_dot(d, d);
+    if len_sq > b_outer * b_outer {
+        d = v3_scale(d, b_outer / len_sq.sqrt());
+    }
+    d
+}
+
+/// Clamps accumulated displacement since last detection using Asymmetric Cylinder OGC bounds
+/// (or conservative sphere bounds during CAD seam zipping) and records removed displacement in
+/// `ogc_mom` for exact argmin-partner momentum conservation.
+/// Returns `true` if any vertex was clamped.
+pub fn clamp_ogc_displacement(
+    pos: &mut [f64],
+    detect_pos: &[f64],
+    ogc: &OgcState,
+    sphere_mode: bool,
+    ogc_mom: &mut [[f64; 3]],
+    any_clamped: &mut bool,
+) -> bool {
+    let n_v = ogc.bv_neg.len();
+    let b_outer = ogc.b_outer;
+    let mut hit = false;
+    for i in 0..n_v {
+        let i3 = i * 3;
+        let d = [
+            pos[i3] - detect_pos[i3],
+            pos[i3 + 1] - detect_pos[i3 + 1],
+            pos[i3 + 2] - detect_pos[i3 + 2],
+        ];
+        let dc = ogc_clamp_vec(
+            d,
+            ogc.bv_neg[i],
+            ogc.bv_pos[i],
+            ogc.bv_tan[i],
+            b_outer,
+            ogc.n0[i],
+            ogc.has_n0[i],
+            sphere_mode,
+        );
+        let delta = v3_sub(d, dc);
+        if v3_dot(delta, delta) > 0.0 {
+            pos[i3] = detect_pos[i3] + dc[0];
+            pos[i3 + 1] = detect_pos[i3 + 1] + dc[1];
+            pos[i3 + 2] = detect_pos[i3 + 2] + dc[2];
+            if !sphere_mode {
+                ogc_mom[i][0] += delta[0];
+                ogc_mom[i][1] += delta[1];
+                ogc_mom[i][2] += delta[2];
+                *any_clamped = true;
+            }
+            hit = true;
+        }
+    }
+    hit
 }
 
 /// Returns `true` if any vertex finished a substep at `>= 98%` of its conservative OGC bound.
-pub fn check_ogc_saturation(pos: &[f64], detect_pos: &[f64], ogc_bounds: &[f64]) -> bool {
+pub fn check_ogc_saturation(
+    pos: &[f64],
+    detect_pos: &[f64],
+    ogc: &OgcState,
+    sphere_mode: bool,
+) -> bool {
     const SAT_SQ: f64 = 0.98 * 0.98;
-    let n_v = ogc_bounds.len();
-    if n_v >= 16_384 {
-        pos.par_chunks_exact(3)
-            .zip(detect_pos.par_chunks_exact(3))
-            .zip(ogc_bounds.par_iter())
-            .with_min_len(1024)
-            .any(|((p, dp), &bv)| {
-                let dx = p[0] - dp[0];
-                let dy = p[1] - dp[1];
-                let dz = p[2] - dp[2];
-                dx * dx + dy * dy + dz * dz >= SAT_SQ * bv * bv
-            })
-    } else {
-        for (i, &bv) in ogc_bounds.iter().enumerate() {
-            let i3 = i * 3;
-            let dx = pos[i3] - detect_pos[i3];
-            let dy = pos[i3 + 1] - detect_pos[i3 + 1];
-            let dz = pos[i3 + 2] - detect_pos[i3 + 2];
-            if dx * dx + dy * dy + dz * dz >= SAT_SQ * bv * bv {
+    let n_v = ogc.bv_neg.len();
+    let b_outer_sq = SAT_SQ * ogc.b_outer * ogc.b_outer;
+    for i in 0..n_v {
+        let i3 = i * 3;
+        let d = [
+            pos[i3] - detect_pos[i3],
+            pos[i3 + 1] - detect_pos[i3 + 1],
+            pos[i3 + 2] - detect_pos[i3 + 2],
+        ];
+        if sphere_mode {
+            let bv = ogc.bv_neg[i];
+            if v3_dot(d, d) >= SAT_SQ * bv * bv {
+                return true;
+            }
+        } else {
+            if ogc.has_n0[i] {
+                let n0 = ogc.n0[i];
+                let dn = v3_dot(d, n0);
+                if dn <= -0.98 * ogc.bv_neg[i] || dn >= 0.98 * ogc.bv_pos[i] {
+                    return true;
+                }
+                let dt = v3_sub(d, v3_scale(n0, dn));
+                let bt = ogc.bv_tan[i];
+                if v3_dot(dt, dt) >= SAT_SQ * bt * bt {
+                    return true;
+                }
+            }
+            if v3_dot(d, d) >= b_outer_sq {
                 return true;
             }
         }
-        false
+    }
+    false
+}
+
+/// Exact argmin-partner OGC momentum reaction (CPU parity with GPU `PASS 6C2`).
+/// Returns removed linear momentum from OGC clamps to the exact argmin partner (approach +
+/// crease-tangential, split by closest-point weights) or back to `i` (separating normal).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_ogc_clamp_reaction(
+    mesh: &SimMesh,
+    detect_pos: &[f64],
+    inv_mass: &[f64],
+    velocities: &mut [f64],
+    ogc: &OgcState,
+    ogc_mom: &mut [[f64; 3]],
+    ogc_react: &mut [[f64; 3]],
+    any_clamped: &mut bool,
+    inv_dt_damp: f64,
+    max_speed: f64,
+) {
+    if !*any_clamped {
+        return;
+    }
+    *any_clamped = false;
+    let n_v = ogc.bv_neg.len();
+    let tris = &mesh.triangles;
+    let edges = &mesh.cloth_edges;
+
+    for i in 0..n_v {
+        let d = ogc_mom[i];
+        ogc_mom[i] = [0.0; 3];
+        let w = inv_mass[i];
+        if w <= 0.0 || v3_dot(d, d) <= 0.0 {
+            continue;
+        }
+        let partner = ogc.partner[i];
+        if partner == OgcPartner::None {
+            continue;
+        }
+        let dp_i = [detect_pos[i * 3], detect_pos[i * 3 + 1], detect_pos[i * 3 + 2]];
+        let mom = v3_scale(d, 1.0 / w);
+
+        let (dp_q, u0, u1, u2, w0, w1, w2, n_pts) = match partner {
+            OgcPartner::None => continue,
+            OgcPartner::Vert(v) => {
+                let q = [detect_pos[v * 3], detect_pos[v * 3 + 1], detect_pos[v * 3 + 2]];
+                (q, v, 0, 0, 1.0, 0.0, 0.0, 1)
+            }
+            OgcPartner::Tri(t) => {
+                let ia = tris[t * 3];
+                let ib = tris[t * 3 + 1];
+                let ic = tris[t * 3 + 2];
+                let a = [detect_pos[ia * 3], detect_pos[ia * 3 + 1], detect_pos[ia * 3 + 2]];
+                let b = [detect_pos[ib * 3], detect_pos[ib * 3 + 1], detect_pos[ib * 3 + 2]];
+                let c = [detect_pos[ic * 3], detect_pos[ic * 3 + 1], detect_pos[ic * 3 + 2]];
+                let (qx, qy, qz, ba, bb, bc) = closest_point_on_triangle(
+                    dp_i[0], dp_i[1], dp_i[2], a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1],
+                    c[2],
+                );
+                ([qx, qy, qz], ia, ib, ic, ba, bb, bc, 3)
+            }
+            OgcPartner::Edge(e) => {
+                let ed = &edges[e];
+                let a = [
+                    detect_pos[ed.v0 * 3],
+                    detect_pos[ed.v0 * 3 + 1],
+                    detect_pos[ed.v0 * 3 + 2],
+                ];
+                let b = [
+                    detect_pos[ed.v1 * 3],
+                    detect_pos[ed.v1 * 3 + 1],
+                    detect_pos[ed.v1 * 3 + 2],
+                ];
+                let ab = v3_sub(b, a);
+                let ab_sq = v3_dot(ab, ab);
+                let s = if ab_sq > 1e-18 {
+                    (v3_dot(v3_sub(dp_i, a), ab) / ab_sq).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                let cp = v3_add(a, v3_scale(ab, s));
+                (cp, ed.v0, ed.v1, 0, 1.0 - s, s, 0.0, 2)
+            }
+        };
+
+        let r0 = v3_sub(dp_i, dp_q);
+        let r0_sq = v3_dot(r0, r0);
+        let sep = if r0_sq > 1e-14 {
+            let n0 = v3_scale(r0, 1.0 / r0_sq.sqrt());
+            v3_scale(n0, v3_dot(mom, n0).max(0.0))
+        } else {
+            [0.0; 3]
+        };
+        let trans = v3_sub(mom, sep);
+
+        ogc_react[i][0] += sep[0];
+        ogc_react[i][1] += sep[1];
+        ogc_react[i][2] += sep[2];
+
+        if n_pts == 1 {
+            ogc_react[u0][0] += trans[0];
+            ogc_react[u0][1] += trans[1];
+            ogc_react[u0][2] += trans[2];
+        } else if n_pts == 2 {
+            ogc_react[u0][0] += trans[0] * w0;
+            ogc_react[u0][1] += trans[1] * w0;
+            ogc_react[u0][2] += trans[2] * w0;
+            ogc_react[u1][0] += trans[0] * w1;
+            ogc_react[u1][1] += trans[1] * w1;
+            ogc_react[u1][2] += trans[2] * w1;
+        } else {
+            ogc_react[u0][0] += trans[0] * w0;
+            ogc_react[u0][1] += trans[1] * w0;
+            ogc_react[u0][2] += trans[2] * w0;
+            ogc_react[u1][0] += trans[0] * w1;
+            ogc_react[u1][1] += trans[1] * w1;
+            ogc_react[u1][2] += trans[2] * w1;
+            ogc_react[u2][0] += trans[0] * w2;
+            ogc_react[u2][1] += trans[1] * w2;
+            ogc_react[u2][2] += trans[2] * w2;
+        }
+    }
+
+    let max_speed_sq = max_speed * max_speed;
+    for i in 0..n_v {
+        let j = ogc_react[i];
+        ogc_react[i] = [0.0; 3];
+        let w = inv_mass[i];
+        if w > 0.0 && v3_dot(j, j) > 0.0 {
+            let i3 = i * 3;
+            let s = w * inv_dt_damp;
+            let mut vx = velocities[i3] + j[0] * s;
+            let mut vy = velocities[i3 + 1] + j[1] * s;
+            let mut vz = velocities[i3 + 2] + j[2] * s;
+            let spd_sq = vx * vx + vy * vy + vz * vz;
+            if spd_sq > max_speed_sq {
+                let c = max_speed / spd_sq.sqrt();
+                vx *= c;
+                vy *= c;
+                vz *= c;
+            }
+            velocities[i3] = vx;
+            velocities[i3 + 1] = vy;
+            velocities[i3 + 2] = vz;
+        }
     }
 }
 

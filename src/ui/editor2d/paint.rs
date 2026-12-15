@@ -15,7 +15,7 @@ use crate::ui::editor2d::snap::{SNAP_RADIUS_PX, SnapCtx, SnapGuide, apply_snap_l
 use crate::ui::editor2d::{Editor2DCache, EditorTool, PatternEditorState, PatternStressOverlay};
 use crate::ui::outcome::Selection;
 use crate::ui::theme;
-use crate::ui::viewport3d::ColorMode3D;
+use crate::ui::viewport3d::{ColorMode3D, ISECT_BASE_RGB, ISECT_HIT_RGB};
 
 fn paint_piece_stress_overlay(
     ctx: &CanvasCtx<'_>,
@@ -65,6 +65,8 @@ fn paint_piece_stress_overlay(
                 }
             }
             ColorMode3D::SafetyFactor | ColorMode3D::Chamber => safety_factor_rgb(util),
+            ColorMode3D::Intersections if snap.vert_isect.get(vi).copied().unwrap_or(false) => ISECT_HIT_RGB,
+            ColorMode3D::Intersections => ISECT_BASE_RGB,
         };
         let color = Color32::from_rgba_unmultiplied(
             (rgb[0].clamp(0.0, 1.0) * 255.0) as u8,

@@ -29,6 +29,9 @@ use crate::ui::theme;
 /// Maximum camera pitch (exact FRAC_PI_2; basis() is non-degenerate at ±π/2 — B1).
 const MAX_PITCH: f32 = std::f32::consts::FRAC_PI_2;
 
+pub const ISECT_BASE_RGB: [f32; 3] = [0.62, 0.65, 0.70];
+pub const ISECT_HIT_RGB: [f32; 3] = [1.0, 0.0, 0.85];
+
 /// Vertical field of view (42 degrees in radians), shared by camera projection & pan math (B1).
 pub const FOV_Y: f32 = 42.0_f32 * std::f32::consts::PI / 180.0;
 const CAMERA_ANIM_SECS: f32 = 0.15;
@@ -42,6 +45,7 @@ pub enum ColorMode3D {
     Strain,
     Tension,
     SafetyFactor,
+    Intersections,
 }
 
 impl ColorMode3D {
@@ -51,6 +55,7 @@ impl ColorMode3D {
             ColorMode3D::Strain => 1,
             ColorMode3D::Tension => 2,
             ColorMode3D::SafetyFactor => 3,
+            ColorMode3D::Intersections => 4,
         }
     }
 }
@@ -1822,9 +1827,14 @@ fn build_cpu_geometry(
         }
     }
 
+    let isect = (color_mode == ColorMode3D::Intersections).then(|| {
+        InflatableSolver::mesh_intersection_vertex_flags(&solver.mesh, &project.material, &solver.positions)
+    });
     for i in 0..n_v {
         let i3 = i * 3;
         let col = match color_mode {
+            ColorMode3D::Intersections if isect.as_ref().is_some_and(|f| f[i]) => ISECT_HIT_RGB,
+            ColorMode3D::Intersections => ISECT_BASE_RGB,
             ColorMode3D::Chamber => {
                 let cin = solver.mesh.vert_chamber_in[i];
                 let cout = solver.mesh.vert_chamber_out[i];
@@ -1949,7 +1959,7 @@ fn build_cpu_geometry(
                         heat_rgb(u_seam, colormap)
                     }
                 }
-                ColorMode3D::Chamber => solver
+                ColorMode3D::Chamber | ColorMode3D::Intersections => solver
                     .mesh
                     .seam_colors
                     .get(se.seam_idx)
@@ -3402,6 +3412,10 @@ pub fn render_viewport_3d(
                         .on_hover_text(
                             "Unified Safety Factor across cloth & seams (accounts for per-piece fabric, warp/weft strength, and Reversed / Top-Stitched / Joined Fold seam construction)",
                         );
+                    ui.selectable_value(color_mode, ColorMode3D::Intersections, "Intersections")
+                        .on_hover_text(
+                            "Highlight self-intersecting cloth: vertices of any edge that passes through a non-adjacent triangle, and of that triangle",
+                        );
                     ui.separator();
                     ui.toggle_value(show_wireframe, "Wire");
                     ui.toggle_value(show_seams, "Seams");
@@ -3652,6 +3666,42 @@ fn render_legend(
         244.0
     };
 
+    if color_mode == ColorMode3D::Intersections {
+        let mut leg_rect = Rect::NOTHING;
+        let area_rect = Rect::from_min_max(
+            Pos2::new(rect.min.x + 12.0, (rect.max.y - 120.0).max(rect.min.y + 48.0)),
+            Pos2::new(rect.min.x + 12.0 + max_w, rect.max.y - 12.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area_rect), |ui| {
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                let fr = egui::Frame::new()
+                    .fill(pal.vp_hud_bg)
+                    .stroke(Stroke::new(1.0, pal.vp_hud_border))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.label(egui::RichText::new("Self-Intersections").small().strong().color(pal.text_primary));
+                            for (rgb, text) in [
+                                (ISECT_HIT_RGB, format!("Intersecting ({} edge-triangle hits)", telemetry.intersection_count)),
+                                (ISECT_BASE_RGB, "Clear".to_string()),
+                            ] {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    let (sr, _) = ui.allocate_exact_size(EguiVec2::splat(10.0), egui::Sense::hover());
+                                    let c = Color32::from_rgb((rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8);
+                                    ui.painter().rect_filled(sr, 2.0, c);
+                                    ui.label(egui::RichText::new(text).small().color(pal.text_primary));
+                                });
+                            }
+                        });
+                    });
+                leg_rect = fr.response.rect;
+            });
+        });
+        return leg_rect;
+    }
+
     if color_mode == ColorMode3D::Chamber {
         // Chamber mode swatch legend + orange Divider wall (V4)
         let mut leg_rect = Rect::NOTHING;
@@ -3898,7 +3948,7 @@ fn render_legend(
             telemetry.max_cloth_tension_n_per_cm as f32,
             project.material.seam_break_strength_n_per_cm.max(1.0) as f32,
         ),
-        ColorMode3D::Chamber | ColorMode3D::SafetyFactor => unreachable!(),
+        ColorMode3D::Chamber | ColorMode3D::SafetyFactor | ColorMode3D::Intersections => unreachable!(),
     };
 
     let mut leg_rect = Rect::NOTHING;

@@ -22,7 +22,8 @@ const OGC_OFF_CONTACT_CNT: u32 = 0u;
 const OGC_OFF_CAND_CNT: u32 = 1u;
 const OGC_OFF_SATURATED: u32 = 2u;
 const OGC_OFF_REDET_ACTIVE: u32 = 3u;
-const OGC_OFF_BOUNDS: u32 = 4u; // [4 .. 4 + num_verts)
+const OGC_OFF_ANY_CLAMPED: u32 = 4u;
+const OGC_OFF_BOUNDS: u32 = 5u; // [0..n) bv_neg, [n..2n) partner, [2n..3n) n0, [3n..4n) bv_pos, [4n..5n) bv_tan, [5n..6n) vert_friction_mu
 
 // Quantized 16-byte Pre-Order Karras 2012 Stackless Rope LBVH node (`vec4<u32>`):
 //   x = mn_x | (mn_y << 16), y = mn_z | (mx_x << 16), z = mx_y | (mx_z << 16)
@@ -67,6 +68,8 @@ const ST_CHAMBER_VOLS: u32 = 8u;   // 32 slots: [8 .. 40)
 const ST_BEND_AXES: u32 = 40u;     // 16 slots: [40 .. 56)
 const ST_WEIGHTS: u32 = 56u;       // 64 slots: [56 .. 120)
 const ST_INTERSECT_CNT: u32 = 120u;
+const ISECT_BASE_RGB: vec3<f32> = vec3<f32>(0.62, 0.65, 0.70);
+const ISECT_HIT_RGB: vec3<f32> = vec3<f32>(1.0, 0.0, 0.85);
 const ST_AABB_MIN_X: u32 = 121u;
 const ST_AABB_MIN_Y: u32 = 122u;
 const ST_AABB_MIN_Z: u32 = 123u;
@@ -1495,6 +1498,7 @@ fn project_bending_pairs_fused(@builtin(local_invocation_id) lid: vec3<u32>) {
 @group(0) @binding(4) var<storage, read> base_stab_r: array<BaseStabGpu>;
 @group(0) @binding(5) var<storage, read_write> state_f32: array<f32>; // [plate_y, plate_vel, prev_plate_y, last_plate_force, last_plate_area, ...]
 @group(0) @binding(6) var<storage, read_write> state_atomic: array<atomic<i32>>;
+@group(0) @binding(7) var<storage, read> ogc_state_r_con: array<u32>;
 
 @compute @workgroup_size(1)
 fn frame_reset_telemetry() {
@@ -1551,6 +1555,40 @@ fn stabilize_base(@builtin(global_invocation_id) gid: vec3<u32>) {
     pos_rw_con[bs.vert_idx] = vec4<f32>(nx, ny, nz, p4.w);
 }
 
+var<workgroup> wg_slider_dy: array<f32, 256>;
+var<workgroup> wg_slider_m: array<f32, 256>;
+
+// Rigid vertical slider: all base vertices share one mass-weighted vertical offset; x/z pulled to target.
+@compute @workgroup_size(256)
+fn stabilize_base_slider(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let n = u_con.num_base_stab;
+    var acc = 0.0;
+    var macc = 0.0;
+    for (var k = lid.x; k < n; k += 256u) {
+        let bs = base_stab_r[k];
+        let p4 = pos_rw_con[bs.vert_idx];
+        let m = 1.0 / max(p4.w, 1e-6);
+        acc += m * (p4.y - bs.ty);
+        macc += m;
+    }
+    wg_slider_dy[lid.x] = acc;
+    wg_slider_m[lid.x] = macc;
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s >>= 1u) {
+        if (lid.x < s) {
+            wg_slider_dy[lid.x] += wg_slider_dy[lid.x + s];
+            wg_slider_m[lid.x] += wg_slider_m[lid.x + s];
+        }
+        workgroupBarrier();
+    }
+    let dy = wg_slider_dy[0] / max(wg_slider_m[0], 1e-12);
+    for (var k = lid.x; k < n; k += 256u) {
+        let bs = base_stab_r[k];
+        let p4 = pos_rw_con[bs.vert_idx];
+        pos_rw_con[bs.vert_idx] = vec4<f32>(p4.x + (bs.tx - p4.x) * 0.75, bs.ty + dy, p4.z + (bs.tz - p4.z) * 0.75, p4.w);
+    }
+}
+
 @compute @workgroup_size(64)
 fn project_floor(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
@@ -1561,12 +1599,13 @@ fn project_floor(@builtin(global_invocation_id) gid: vec3<u32>) {
         var nx = p4.x;
         var nz = p4.z;
         // Physical Coulomb friction applied ONCE per substep (d_arg.flags bit 0)
-        if ((d_arg.flags & 1u) != 0u && u_con.contact_friction > 1e-4) {
+        let vert_mu = bitcast<f32>(ogc_state_r_con[OGC_OFF_BOUNDS + 5u * u_con.num_verts + i]);
+        if ((d_arg.flags & 1u) != 0u && vert_mu > 1e-4) {
             let prev = prev_pos_r_con[i].xyz;
             let dtx = p4.x - prev.x;
             let dtz = p4.z - prev.z;
             let dt_len = sqrt(dtx * dtx + dtz * dtz);
-            let max_fric = u_con.contact_friction * pen;
+            let max_fric = vert_mu * pen;
             if (dt_len <= max_fric) {
                 nx = prev.x;
                 nz = prev.z;
@@ -1634,12 +1673,13 @@ fn plate_clamp_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
         var nx = p4.x;
         var nz = p4.z;
         // Physical Coulomb friction applied ONCE per substep (d_arg.flags bit 1)
-        if ((d_arg.flags & 2u) != 0u && u_con.contact_friction > 1e-4) {
+        let vert_mu = bitcast<f32>(ogc_state_r_con[OGC_OFF_BOUNDS + 5u * u_con.num_verts + i]);
+        if ((d_arg.flags & 2u) != 0u && vert_mu > 1e-4) {
             let prev = prev_pos_r_con[i].xyz;
             let dtx = p4.x - prev.x;
             let dtz = p4.z - prev.z;
             let dt_len = sqrt(dtx * dtx + dtz * dtz);
-            let max_fric = u_con.contact_friction * dp_n;
+            let max_fric = vert_mu * dp_n;
             if (dt_len <= max_fric) {
                 nx = prev.x;
                 nz = prev.z;
@@ -1775,31 +1815,137 @@ fn compute_vert_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(2) var<storage, read_write> detect_pos_rw_ogc: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> ogc_state_rw: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> state_atomic_ogc: array<atomic<i32>>;
+@group(0) @binding(5) var<storage, read_write> ogc_mom_rw_ogc: array<vec4<f32>>;
+
+fn ogc_pack_normal(b: f32, r_q: f32, n: vec3<f32>) -> u32 {
+    let scale = 4094.0 / max(OGC_GAMMA_F32 * r_q, 1e-5);
+    let q = u32(clamp(floor(b * scale), 0.0, 4094.0));
+    let l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    var p = n.xy / max(l1, 1e-8);
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, p.x >= 0.0);
+        let sy = select(-1.0, 1.0, p.y >= 0.0);
+        p = vec2<f32>((1.0 - abs(p.y)) * sx, (1.0 - abs(p.x)) * sy);
+    }
+    let ix = u32(clamp(p.x * 0.5 + 0.5, 0.0, 1.0) * 1023.0 + 0.5);
+    let iy = u32(clamp(p.y * 0.5 + 0.5, 0.0, 1.0) * 1023.0 + 0.5);
+    return (q << 20u) | (ix << 10u) | iy;
+}
+
+fn ogc_unpack_normal(packed: u32) -> vec3<f32> {
+    let ix = (packed >> 10u) & 1023u;
+    let iy = packed & 1023u;
+    let p = vec2<f32>(f32(ix) / 1023.0 * 2.0 - 1.0, f32(iy) / 1023.0 * 2.0 - 1.0);
+    var n = vec3<f32>(p.x, p.y, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0) {
+        let sx = select(-1.0, 1.0, n.x >= 0.0);
+        let sy = select(-1.0, 1.0, n.y >= 0.0);
+        n = vec3<f32>((1.0 - abs(n.y)) * sx, (1.0 - abs(n.x)) * sy, n.z);
+    }
+    return normalize(n);
+}
+
+fn ogc_clamp_disp(
+    d_in: vec3<f32>,
+    bv_neg: f32,
+    bv_pos: f32,
+    bv_tan: f32,
+    b_outer: f32,
+    packed_n: u32,
+    sphere_mode: bool,
+) -> vec3<f32> {
+    if (sphere_mode) {
+        let len_sq = dot(d_in, d_in);
+        if (len_sq > bv_neg * bv_neg) {
+            return d_in * (bv_neg * inverseSqrt(len_sq));
+        }
+        return d_in;
+    }
+    var d = d_in;
+    if (packed_n != 0xFFFFFFFFu) {
+        let n0 = ogc_unpack_normal(packed_n);
+        let dn = dot(d, n0);
+        var d_t = d - n0 * dn;
+        let dn_c = clamp(dn, -bv_neg, bv_pos);
+        let dt_sq = dot(d_t, d_t);
+        if (dt_sq > bv_tan * bv_tan) {
+            d_t = d_t * (bv_tan * inverseSqrt(dt_sq));
+        }
+        d = n0 * dn_c + d_t;
+    }
+    let len_sq = dot(d, d);
+    if (len_sq > b_outer * b_outer) {
+        d = d * (b_outer * inverseSqrt(len_sq));
+    }
+    return d;
+}
+
+fn ogc_is_saturated(
+    d: vec3<f32>,
+    bv_neg: f32,
+    bv_pos: f32,
+    bv_tan: f32,
+    b_outer: f32,
+    packed_n: u32,
+    sphere_mode: bool,
+) -> bool {
+    if (sphere_mode) {
+        return dot(d, d) >= (0.98 * 0.98) * bv_neg * bv_neg;
+    }
+    if (packed_n != 0xFFFFFFFFu) {
+        let n0 = ogc_unpack_normal(packed_n);
+        let dn = dot(d, n0);
+        if (dn <= -0.98 * bv_neg || dn >= 0.98 * bv_pos) {
+            return true;
+        }
+        let d_t = d - n0 * dn;
+        if (dot(d_t, d_t) >= (0.98 * 0.98) * bv_tan * bv_tan) {
+            return true;
+        }
+    }
+    return dot(d, d) >= (0.98 * 0.98) * b_outer * b_outer;
+}
 
 @compute @workgroup_size(64)
 fn clamp_ogc_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    if (i >= u_ogc.num_verts || (u_ogc.ogc_flags & 1u) == 0u) { return; }
+    let n_v = u_ogc.num_verts;
+    if (i >= n_v || (u_ogc.ogc_flags & 1u) == 0u) { return; }
     let p4 = pos_rw_ogc[i];
     let dp = detect_pos_rw_ogc[i].xyz;
     let d = p4.xyz - dp;
-    let len_sq = dot(d, d);
-    let bv = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + i]));
-    if (len_sq > bv * bv) {
-        let s = bv * inverseSqrt(len_sq);
-        pos_rw_ogc[i] = vec4<f32>(dp + d * s, p4.w);
+    let bv_neg = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + i]));
+    let packed_n = atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + 2u * n_v + i]);
+    let bv_pos = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + 3u * n_v + i]));
+    let bv_tan = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + 4u * n_v + i]));
+    let b_outer = max(OGC_GAMMA_F32 * u_ogc.r_query, 1e-5);
+    let sphere_mode = (u_ogc.ogc_flags & 8u) != 0u;
+    let dc = ogc_clamp_disp(d, bv_neg, bv_pos, bv_tan, b_outer, packed_n, sphere_mode);
+    let delta = d - dc;
+    if (dot(delta, delta) > 0.0) {
+        if (!sphere_mode && (d_arg.flags & 1u) != 0u) {
+            ogc_mom_rw_ogc[i] = ogc_mom_rw_ogc[i] + vec4<f32>(delta, 0.0);
+            atomicStore(&ogc_state_rw[OGC_OFF_ANY_CLAMPED], 1u);
+        }
+        pos_rw_ogc[i] = vec4<f32>(dp + dc, p4.w);
     }
 }
 
 @compute @workgroup_size(64)
 fn check_ogc_saturation(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    if (i >= u_ogc.num_verts || (u_ogc.ogc_flags & 1u) == 0u) { return; }
+    let n_v = u_ogc.num_verts;
+    if (i >= n_v || (u_ogc.ogc_flags & 1u) == 0u) { return; }
     let p = pos_rw_ogc[i].xyz;
     let dp = detect_pos_rw_ogc[i].xyz;
     let d = p - dp;
-    let bv = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + i]));
-    if (dot(d, d) >= (0.98 * 0.98) * bv * bv) {
+    let bv_neg = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + i]));
+    let packed_n = atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + 2u * n_v + i]);
+    let bv_pos = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + 3u * n_v + i]));
+    let bv_tan = bitcast<f32>(atomicLoad(&ogc_state_rw[OGC_OFF_BOUNDS + 4u * n_v + i]));
+    let b_outer = max(OGC_GAMMA_F32 * u_ogc.r_query, 1e-5);
+    let sphere_mode = (u_ogc.ogc_flags & 8u) != 0u;
+    if (ogc_is_saturated(d, bv_neg, bv_pos, bv_tan, b_outer, packed_n, sphere_mode)) {
         atomicStore(&ogc_state_rw[OGC_OFF_SATURATED], 1u);
     }
 }
@@ -1816,7 +1962,7 @@ fn prepare_ogc_redetect_indirect() {
 
 // ============================================================================
 // PASS 6C: Fused Per-Vertex Floor + OGC Clamp & Post-Friction OGC + Velocity
-//          (7 storage buffers <= 8)
+//          (8 storage buffers <= 8)
 // ============================================================================
 @group(0) @binding(0) var<uniform> u_op: SimUniforms;
 @group(0) @binding(1) var<storage, read_write> pos_rw_op: array<vec4<f32>>;
@@ -1826,6 +1972,7 @@ fn prepare_ogc_redetect_indirect() {
 @group(0) @binding(5) var<storage, read_write> ogc_state_rw_op: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> state_f32_rw_op: array<f32>;
 @group(0) @binding(7) var<storage, read_write> state_atomic_rw_op: array<atomic<i32>>;
+@group(0) @binding(8) var<storage, read_write> ogc_mom_rw_op: array<vec4<f32>>;
 
 @compute @workgroup_size(64)
 fn project_floor_and_ogc_clamp(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1834,38 +1981,33 @@ fn project_floor_and_ogc_clamp(@builtin(global_invocation_id) gid: vec3<u32>) {
     var p4 = pos_rw_op[i];
     var modified = false;
 
-    // d_arg.flags: bit 0 = floor_fric (it == 0), bit 1 = do_floor, bit 2 = do_ogc_clamp
+    // d_arg.flags: bit 1 = do_floor (accumulate total substep floor pen in ogc_mom.w),
+    //              bit 2 = do_ogc_clamp, bit 3 = record OGC momentum reaction
     if ((d_arg.flags & 2u) != 0u && p4.y < u_op.floor_y) {
         let pen = u_op.floor_y - p4.y;
-        var nx = p4.x;
-        var nz = p4.z;
-        if ((d_arg.flags & 1u) != 0u && u_op.contact_friction > 1e-4) {
-            let prev = prev_pos_r_op[i].xyz;
-            let dtx = p4.x - prev.x;
-            let dtz = p4.z - prev.z;
-            let dt_len = sqrt(dtx * dtx + dtz * dtz);
-            let max_fric = u_op.contact_friction * pen;
-            if (dt_len <= max_fric) {
-                nx = prev.x;
-                nz = prev.z;
-            } else if (dt_len > 1e-10) {
-                let s = (dt_len - max_fric) / dt_len;
-                nx = prev.x + dtx * s;
-                nz = prev.z + dtz * s;
-            }
-        }
-        p4 = vec4<f32>(nx, u_op.floor_y, nz, p4.w);
+        ogc_mom_rw_op[i].w = ogc_mom_rw_op[i].w + pen;
+        p4.y = u_op.floor_y;
         modified = true;
     }
 
     if ((d_arg.flags & 4u) != 0u && (u_op.ogc_flags & 1u) != 0u) {
+        let n_v = u_op.num_verts;
         let dp = detect_pos_r_op[i].xyz;
         let d = p4.xyz - dp;
-        let len_sq = dot(d, d);
-        let bv = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + i]));
-        if (len_sq > bv * bv) {
-            let s = bv * inverseSqrt(len_sq);
-            p4 = vec4<f32>(dp + d * s, p4.w);
+        let bv_neg = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + i]));
+        let packed_n = atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 2u * n_v + i]);
+        let bv_pos = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 3u * n_v + i]));
+        let bv_tan = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 4u * n_v + i]));
+        let b_outer = max(OGC_GAMMA_F32 * u_op.r_query, 1e-5);
+        let sphere_mode = (u_op.ogc_flags & 8u) != 0u;
+        let dc = ogc_clamp_disp(d, bv_neg, bv_pos, bv_tan, b_outer, packed_n, sphere_mode);
+        let delta = d - dc;
+        if (dot(delta, delta) > 0.0) {
+            if (!sphere_mode && (d_arg.flags & 8u) != 0u) {
+                ogc_mom_rw_op[i] = ogc_mom_rw_op[i] + vec4<f32>(delta, 0.0);
+                atomicStore(&ogc_state_rw_op[OGC_OFF_ANY_CLAMPED], 1u);
+            }
+            p4 = vec4<f32>(dp + dc, p4.w);
             modified = true;
         }
     }
@@ -1878,31 +2020,75 @@ fn project_floor_and_ogc_clamp(@builtin(global_invocation_id) gid: vec3<u32>) {
 @compute @workgroup_size(64)
 fn ogc_post_fric_and_update_vel(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
-    if (i >= u_op.num_verts) { return; }
+    let n_v = u_op.num_verts;
+    if (i >= n_v) { return; }
     var p4 = pos_rw_op[i];
+    let prev = prev_pos_r_op[i].xyz;
 
-    // d_arg.flags: bit 0 = do_ogc_clamp (friction ran), bit 1 = do_ogc_sat
-    if ((u_op.ogc_flags & 1u) != 0u && (d_arg.flags & 3u) != 0u) {
+    // Once-per-substep per-vertex Coulomb floor friction from total accumulated floor penetration
+    // across all constraint iterations (prevents frictionless slip on it >= 1).
+    let floor_pen = ogc_mom_rw_op[i].w;
+    var floor_moved = false;
+    if (floor_pen > 0.0) {
+        ogc_mom_rw_op[i].w = 0.0;
+        if ((u_op.flags & 2u) != 0u && p4.y < u_op.floor_y) {
+            p4.y = u_op.floor_y;
+            floor_moved = true;
+        }
+        let vert_mu = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 5u * n_v + i]));
+        if (vert_mu > 1e-4) {
+            let dtx = p4.x - prev.x;
+            let dtz = p4.z - prev.z;
+            let dt_len = sqrt(dtx * dtx + dtz * dtz);
+            let max_fric = vert_mu * floor_pen;
+            if (dt_len <= max_fric) {
+                p4.x = prev.x;
+                p4.z = prev.z;
+                floor_moved = true;
+            } else if (dt_len > 1e-10) {
+                let s = (dt_len - max_fric) / dt_len;
+                p4.x = prev.x + dtx * s;
+                p4.z = prev.z + dtz * s;
+                floor_moved = true;
+            }
+        }
+        if (floor_moved) {
+            pos_rw_op[i] = p4;
+        }
+    }
+
+    // d_arg.flags: bit 0 = do_ogc_clamp (contact friction ran), bit 1 = do_ogc_sat
+    let do_clamp = ((d_arg.flags & 1u) != 0u) || floor_moved;
+    let do_sat = (d_arg.flags & 2u) != 0u;
+    if ((u_op.ogc_flags & 1u) != 0u && (do_clamp || do_sat)) {
         let dp = detect_pos_r_op[i].xyz;
-        let bv = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + i]));
-        if ((d_arg.flags & 1u) != 0u) {
+        let bv_neg = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + i]));
+        let packed_n = atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 2u * n_v + i]);
+        let bv_pos = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 3u * n_v + i]));
+        let bv_tan = bitcast<f32>(atomicLoad(&ogc_state_rw_op[OGC_OFF_BOUNDS + 4u * n_v + i]));
+        let b_outer = max(OGC_GAMMA_F32 * u_op.r_query, 1e-5);
+        let sphere_mode = (u_op.ogc_flags & 8u) != 0u;
+        if (do_clamp) {
             let d = p4.xyz - dp;
-            let len_sq = dot(d, d);
-            if (len_sq > bv * bv) {
-                let s = bv * inverseSqrt(len_sq);
-                p4 = vec4<f32>(dp + d * s, p4.w);
+            let dc = ogc_clamp_disp(d, bv_neg, bv_pos, bv_tan, b_outer, packed_n, sphere_mode);
+            let delta = d - dc;
+            if (dot(delta, delta) > 0.0) {
+                if (!sphere_mode) {
+                    ogc_mom_rw_op[i] = ogc_mom_rw_op[i] + vec4<f32>(delta, 0.0);
+                    atomicStore(&ogc_state_rw_op[OGC_OFF_ANY_CLAMPED], 1u);
+                }
+                p4 = vec4<f32>(dp + dc, p4.w);
                 pos_rw_op[i] = p4;
             }
         }
-        if ((d_arg.flags & 2u) != 0u) {
+        if (do_sat) {
             let d2 = p4.xyz - dp;
-            if (dot(d2, d2) >= (0.98 * 0.98) * bv * bv) {
+            if (ogc_is_saturated(d2, bv_neg, bv_pos, bv_tan, b_outer, packed_n, sphere_mode)) {
                 atomicStore(&ogc_state_rw_op[OGC_OFF_SATURATED], 1u);
             }
         }
     }
 
-    let prev = prev_pos_r_op[i].xyz;
     var v = (p4.xyz - prev) * u_op.inv_dt_damp;
     let ms = u_op.max_speed;
     if ((u_op.ogc_flags & 2u) != 0u) {
@@ -1917,6 +2103,164 @@ fn ogc_post_fric_and_update_vel(@builtin(global_invocation_id) gid: vec3<u32>) {
         let pv = (state_f32_rw_op[0] - state_f32_rw_op[2]) * u_op.inv_dt_damp;
         state_f32_rw_op[1] = clamp(pv, -ms, ms);
     }
+}
+
+// ============================================================================
+// PASS 6C2: Argmin-Partner Momentum-Conserving OGC Clamp Reaction.
+//   Each vertex whose OGC bound bv was tightened below 0.4*r_query records its exact argmin
+//   closest non-adjacent partner in ogc_state[OGC_OFF_BOUNDS + n_v + i]:
+//     bits 20..31: quantized bound (0..4094, 0xFFF = no partner)
+//     bits 18..19: kind (0 = vertex, 1 = triangle Morton m, 2 = edge Morton m)
+//     bits  0..17: partner index
+//   When a vertex is clamped by delta, its removed momentum (m * delta) is returned ONLY to that
+//   exact argmin partner (approach + tangential, split by exact closest-point weights) or back to
+//   itself (separating normal, so the clamp never acts as glue).
+//   Fast early-out via OGC_OFF_ANY_CLAMPED skips idle substeps (~1 us).
+//   Fixed-point impulse sum == 0 bit-for-bit; reaction velocity respects max_speed.
+//   (7 storage buffers <= 8)
+// ============================================================================
+@group(0) @binding(0) var<uniform> u_or: SimUniforms;
+@group(0) @binding(1) var<storage, read> pos_r_or: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> detect_r_or: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> vel_rw_or: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> ogc_mom_rw_or: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> ogc_react_rw_or: array<atomic<i32>>; // per vertex: [jx, jy, jz, _]
+@group(0) @binding(6) var<storage, read> prim_geom_r_or: array<u32>;
+@group(0) @binding(7) var<storage, read_write> ogc_state_rw_or: array<atomic<u32>>;
+
+const OGC_REACT_J_SCALE: f32 = 1e10; // 1e-10 kg*m resolution; per-add clamp +/-5e7 avoids i32 wrap
+
+fn ogc_pack_partner(b: f32, r_q: f32, kind: u32, idx: u32) -> u32 {
+    if (idx >= 0x40000u) { return 0xFFFFFFFFu; }
+    let scale = 4094.0 / max(OGC_GAMMA_F32 * r_q, 1e-5);
+    let q = u32(clamp(floor(b * scale), 0.0, 4094.0));
+    return (q << 20u) | ((kind & 3u) << 18u) | (idx & 0x3FFFFu);
+}
+
+fn ogc_react_add_j(v: u32, j: vec3<i32>) {
+    if (j.x != 0i) { atomicAdd(&ogc_react_rw_or[v * 4u], j.x); }
+    if (j.y != 0i) { atomicAdd(&ogc_react_rw_or[v * 4u + 1u], j.y); }
+    if (j.z != 0i) { atomicAdd(&ogc_react_rw_or[v * 4u + 2u], j.z); }
+}
+
+@compute @workgroup_size(64)
+fn ogc_react_distribute(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (atomicLoad(&ogc_state_rw_or[OGC_OFF_ANY_CLAMPED]) == 0u) { return; }
+    let i = gid.x;
+    let n_v = u_or.num_verts;
+    if (i >= n_v) { return; }
+    let d = ogc_mom_rw_or[i].xyz;
+    let w = pos_r_or[i].w;
+    if (w <= 0.0 || dot(d, d) <= 0.0) { return; }
+    let packed = atomicLoad(&ogc_state_rw_or[OGC_OFF_BOUNDS + n_v + i]);
+    if (packed == 0xFFFFFFFFu) { return; }
+
+    let kind = (packed >> 18u) & 3u;
+    let pidx = packed & 0x3FFFFu;
+    let dp_i = detect_r_or[i].xyz;
+    let mom = d / w; // exact removed linear momentum m_i * delta_i (kg*m)
+
+    var u0 = 0u;
+    var u1 = 0u;
+    var u2 = 0u;
+    var w0 = 1.0;
+    var w1 = 0.0;
+    var w2 = 0.0;
+    var dp_q = dp_i;
+
+    if (kind == 0u) {
+        if (pidx >= n_v) { return; }
+        u0 = pidx;
+        dp_q = detect_r_or[u0].xyz;
+    } else if (kind == 1u) {
+        if (pidx >= u_or.num_tris) { return; }
+        let tb = pidx * 8u;
+        u0 = prim_geom_r_or[tb + 0u];
+        u1 = prim_geom_r_or[tb + 1u];
+        u2 = prim_geom_r_or[tb + 2u];
+        let cp = closest_point_on_triangle(dp_i, detect_r_or[u0].xyz, detect_r_or[u1].xyz, detect_r_or[u2].xyz);
+        dp_q = cp[0];
+        w0 = cp[1].x;
+        w1 = cp[1].y;
+        w2 = cp[1].z;
+    } else if (kind == 2u) {
+        if (pidx >= u_or.num_edges) { return; }
+        let eb = u_or.num_tris * 8u + pidx * 12u;
+        u0 = prim_geom_r_or[eb + 0u];
+        u1 = prim_geom_r_or[eb + 1u];
+        let a = detect_r_or[u0].xyz;
+        let b = detect_r_or[u1].xyz;
+        let ab = b - a;
+        let ab_sq = dot(ab, ab);
+        let s = select(0.5, clamp(dot(dp_i - a, ab) / ab_sq, 0.0, 1.0), ab_sq > 1e-18);
+        dp_q = a + ab * s;
+        w0 = 1.0 - s;
+        w1 = s;
+    } else {
+        return;
+    }
+
+    let r0 = dp_i - dp_q;
+    let r0_sq = dot(r0, r0);
+    var sep = vec3<f32>(0.0);
+    if (r0_sq > 1e-14) {
+        let n0 = r0 * inverseSqrt(r0_sq);
+        // Separating normal component is returned to i (never glue);
+        // approaching & any crease-tangential clamp transfers to partner q.
+        sep = n0 * max(dot(mom, n0), 0.0);
+    }
+    let trans = mom - sep;
+
+    if (dot(sep, sep) > 0.0) {
+        let j_sep = vec3<i32>(round(clamp(sep * OGC_REACT_J_SCALE, vec3<f32>(-5e7), vec3<f32>(5e7))));
+        ogc_react_add_j(i, j_sep);
+    }
+    if (dot(trans, trans) > 0.0) {
+        let j_tr = vec3<i32>(round(clamp(trans * OGC_REACT_J_SCALE, vec3<f32>(-5e7), vec3<f32>(5e7))));
+        if (kind == 0u) {
+            ogc_react_add_j(u0, j_tr);
+        } else if (kind == 2u) {
+            let j0 = vec3<i32>(round(vec3<f32>(j_tr) * w0));
+            let j1 = j_tr - j0;
+            ogc_react_add_j(u0, j0);
+            ogc_react_add_j(u1, j1);
+        } else {
+            let j0 = vec3<i32>(round(vec3<f32>(j_tr) * w0));
+            let j1 = vec3<i32>(round(vec3<f32>(j_tr) * w1));
+            let j2 = j_tr - j0 - j1;
+            ogc_react_add_j(u0, j0);
+            ogc_react_add_j(u1, j1);
+            ogc_react_add_j(u2, j2);
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn ogc_react_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (atomicLoad(&ogc_state_rw_or[OGC_OFF_ANY_CLAMPED]) == 0u) { return; }
+    let i = gid.x;
+    if (i >= u_or.num_verts) { return; }
+    ogc_mom_rw_or[i] = vec4<f32>(0.0);
+    let jx = atomicExchange(&ogc_react_rw_or[i * 4u], 0i);
+    let jy = atomicExchange(&ogc_react_rw_or[i * 4u + 1u], 0i);
+    let jz = atomicExchange(&ogc_react_rw_or[i * 4u + 2u], 0i);
+    let w = pos_r_or[i].w;
+    if (w > 0.0 && (jx != 0i || jy != 0i || jz != 0i)) {
+        let disp = (vec3<f32>(f32(jx), f32(jy), f32(jz)) / OGC_REACT_J_SCALE) * w;
+        let v4 = vel_rw_or[i];
+        var v = v4.xyz + disp * u_or.inv_dt_damp;
+        let ms = u_or.max_speed;
+        let spd_sq = dot(v, v);
+        if (spd_sq > ms * ms) {
+            v = v * (ms * inverseSqrt(spd_sq));
+        }
+        vel_rw_or[i] = vec4<f32>(v, v4.w);
+    }
+}
+
+@compute @workgroup_size(1)
+fn ogc_react_clear_flag() {
+    atomicStore(&ogc_state_rw_or[OGC_OFF_ANY_CLAMPED], 0u);
 }
 
 // ============================================================================
@@ -1949,10 +2293,16 @@ fn lbvh_prep_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let n_v = u_rfb.num_verts;
+    let p_off = OGC_OFF_BOUNDS + n_v;
+    let n_off = OGC_OFF_BOUNDS + 2u * n_v;
     if (i < n_v) {
         detect_pos_rw_rfb[i] = pos_r_rfb[i];
-        let init_b = max(OGC_GAMMA_F32 * u_rfb.r_query, 1e-5);
-        atomicStore(&ogc_state_rfb[OGC_OFF_BOUNDS + i], bitcast<u32>(init_b));
+        let init_b = bitcast<u32>(max(OGC_GAMMA_F32 * u_rfb.r_query, 1e-5));
+        atomicStore(&ogc_state_rfb[OGC_OFF_BOUNDS + i], init_b);
+        atomicStore(&ogc_state_rfb[p_off + i], 0xFFFFFFFFu);
+        atomicStore(&ogc_state_rfb[n_off + i], 0xFFFFFFFFu);
+        atomicStore(&ogc_state_rfb[OGC_OFF_BOUNDS + 3u * n_v + i], init_b);
+        atomicStore(&ogc_state_rfb[OGC_OFF_BOUNDS + 4u * n_v + i], init_b);
         atomicStore(&csr_counts_rw_rfb[i], 0u);
         if (i == 0u) {
             atomicStore(&ogc_state_rfb[OGC_OFF_CAND_CNT], 0u);
@@ -2112,6 +2462,9 @@ fn contact_detect_all_lbvh(
         let use_ogc_cd = (u_cd.ogc_flags & 1u) != 0u;
         let init_b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * r_q, 1e-5));
         var v_min_b = init_b_bits;
+        var v_min_p = 0xFFFFFFFFu;
+        var v_min_n = 0xFFFFFFFFu;
+        var v_min_nc = init_b_bits;
 
         let n_v32 = v_wgs * 32u;
         let n_e32 = ((n_e + 31u) / 32u) * 32u;
@@ -2250,13 +2603,30 @@ fn contact_detect_all_lbvh(
             let tan_sq = max(dist_sq - plane_sep * plane_sep, 0.0);
 
             let dist = sqrt(dist_sq);
+            var vt_b_bits = init_b_bits;
             if (use_ogc_cd) {
-                let bound_dist = select(max(dist, d_contact * 0.25), dist, is_hinge);
-                let b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * bound_dist, 1e-5));
+                let bound_dist = max(dist, d_contact * 0.25);
+                let b_val = max(OGC_GAMMA_F32 * bound_dist, 1e-5);
+                let b_bits = bitcast<u32>(b_val);
+                vt_b_bits = b_bits;
+                let r_dir = select(select(-n_unit, n_unit, plane_sep >= 0.0), r / dist, dist > 1e-7);
+                let rn_dot = dot(r_dir, n_unit);
+                let n_pair = select(r_dir, select(-n_unit, n_unit, rn_dot >= 0.0), abs(rn_dot) > 0.90);
+                let p_n_v = ogc_pack_normal(b_val, r_q, n_pair);
+                let p_n_t = ogc_pack_normal(b_val, r_q, -n_pair);
                 v_min_b = min(v_min_b, b_bits);
+                v_min_p = min(v_min_p, ogc_pack_partner(b_val, r_q, 1u, m));
+                v_min_n = min(v_min_n, p_n_v);
+                let p_v = ogc_pack_partner(b_val, r_q, 0u, v);
                 atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + ti0], b_bits);
                 atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + ti1], b_bits);
                 atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + ti2], b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + ti0], p_v);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + ti1], p_v);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + ti2], p_v);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + ti0], p_n_t);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + ti1], p_n_t);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + ti2], p_n_t);
             }
 
             let t = prim_geom_r_cd[tb + 7u];
@@ -2264,6 +2634,15 @@ fn contact_detect_all_lbvh(
             let tan_keep = max(d_contact * 3.0, r_q * 0.55);
             let tan_keep_sq = tan_keep * tan_keep;
             if (tan_sq > tan_keep_sq) {
+                if (use_ogc_cd) {
+                    v_min_nc = min(v_min_nc, vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti0], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti1], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti2], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti0], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti1], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti2], vt_b_bits);
+                }
                 continue;
             }
             var prev_side = 0i;
@@ -2288,6 +2667,15 @@ fn contact_detect_all_lbvh(
                 side = geo_side;
             }
             if (side == 0i) {
+                if (use_ogc_cd) {
+                    v_min_nc = min(v_min_nc, vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti0], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti1], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti2], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti0], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti1], vt_b_bits);
+                    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti2], vt_b_bits);
+                }
                 continue;
             }
 
@@ -2327,11 +2715,25 @@ fn contact_detect_all_lbvh(
                         0.0, 0.0, 0.0, eff_d,
                     );
                 }
+            } else if (use_ogc_cd) {
+                v_min_nc = min(v_min_nc, vt_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti0], vt_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti1], vt_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + ti2], vt_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti0], vt_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti1], vt_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + ti2], vt_b_bits);
             }
         }
 
         if (use_ogc_cd && v_min_b < init_b_bits) {
             atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + v], v_min_b);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + v], v_min_p);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + v], v_min_n);
+            if (v_min_nc < init_b_bits) {
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + v], v_min_nc);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + v], v_min_nc);
+            }
         }
 
         if (n_next > 0u || has_prev_any) {
@@ -2373,6 +2775,9 @@ fn contact_detect_all_lbvh(
     let use_ogc_cd = (u_cd.ogc_flags & 1u) != 0u;
     let init_b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * r_q, 1e-5));
     var a_min_b = init_b_bits;
+    var a_min_p = 0xFFFFFFFFu;
+    var a_min_n = 0xFFFFFFFFu;
+    var a_min_nc = init_b_bits;
 
     let n_v32 = v_wgs * 32u;
     let n_e32 = ((n_e + 31u) / 32u) * 32u;
@@ -2539,15 +2944,36 @@ fn contact_detect_all_lbvh(
             has_sn = true;
         }
 
+        var ee_b_bits = init_b_bits;
         if (use_ogc_cd) {
-            let bound_dist = select(max(dist, d_contact * 0.25), dist, is_hinge);
-            let b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * bound_dist, 1e-5));
+            let bound_dist = max(dist, d_contact * 0.25);
+            let b_val = max(OGC_GAMMA_F32 * bound_dist, 1e-5);
+            let b_bits = bitcast<u32>(b_val);
+            ee_b_bits = b_bits;
+            let diff_len = sqrt(dist_sq);
+            let n_pair = select(select(vec3<f32>(0.0, 1.0, 0.0), sn, has_sn), diff / diff_len, diff_len > 1e-7);
+            let p_n_a = ogc_pack_normal(b_val, r_q, n_pair);
+            let p_n_b = ogc_pack_normal(b_val, r_q, -n_pair);
             a_min_b = min(a_min_b, b_bits);
+            a_min_p = min(a_min_p, ogc_pack_partner(b_val, r_q, 2u, m));
+            a_min_n = min(a_min_n, p_n_a);
+            let p_a = ogc_pack_partner(b_val, r_q, 2u, e_li);
             atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + b_v0], b_bits);
             atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + b_v1], b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + b_v0], p_a);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + b_v1], p_a);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + b_v0], p_n_b);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + b_v1], p_n_b);
         }
 
         if (!has_sn) {
+            if (use_ogc_cd) {
+                a_min_nc = min(a_min_nc, ee_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + b_v0], ee_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + b_v1], ee_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + b_v0], ee_b_bits);
+                atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + b_v1], ee_b_bits);
+            }
             continue;
         }
 
@@ -2589,12 +3015,28 @@ fn contact_detect_all_lbvh(
                     sn.x, sn.y, sn.z, eff_d,
                 );
             }
+        } else if (use_ogc_cd) {
+            a_min_nc = min(a_min_nc, ee_b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + b_v0], ee_b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + b_v1], ee_b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + b_v0], ee_b_bits);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + b_v1], ee_b_bits);
         }
     }
 
     if (use_ogc_cd && a_min_b < init_b_bits) {
         atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + a_v0], a_min_b);
         atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + a_v1], a_min_b);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + a_v0], a_min_p);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + a_v1], a_min_p);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + a_v0], a_min_n);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + a_v1], a_min_n);
+        if (a_min_nc < init_b_bits) {
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + a_v0], a_min_nc);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + a_v1], a_min_nc);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + a_v0], a_min_nc);
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + a_v1], a_min_nc);
+        }
     }
 
     if (n_next > 0u || has_prev_any) {
@@ -2604,6 +3046,87 @@ fn contact_detect_all_lbvh(
         }
         if (n_next < EE_SIDE_SLOTS) {
             side_mem_all_rw[ee_tile + n_next * 64u] = 0u;
+        }
+    }
+}
+
+fn ogc_update_asym_bound(u: u32, n_v: u32, n_safe: vec3<f32>, b_k: f32) {
+    let packed_n = atomicLoad(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + u]);
+    if (packed_n == 0xFFFFFFFFu) { return; }
+    let n0 = ogc_unpack_normal(packed_n);
+    let b0 = bitcast<f32>(atomicLoad(&ogc_state_cd[OGC_OFF_BOUNDS + u]));
+    let c = dot(n0, n_safe);
+    let abs_c = abs(c);
+    let sin_t = sqrt(max(1.0 - abs_c * abs_c, 0.0));
+    if (c < -0.25) {
+        let denom = abs_c + sin_t;
+        let b_pos_k = max(b_k / denom, 0.70710678 * b0);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + u], bitcast<u32>(b_pos_k));
+        if (abs_c <= 0.94) {
+            atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + u], bitcast<u32>(b_pos_k));
+        }
+    } else if (c < -0.05) {
+        let b_pos_k = max((0.25 * b_k) / (-c), b0);
+        let b_tan_k = max((0.75 * b_k) / max(sin_t, 1e-3), 0.70710678 * b0);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 3u * n_v + u], bitcast<u32>(b_pos_k));
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + u], bitcast<u32>(b_tan_k));
+    } else if (abs_c <= 0.94) {
+        let b_tan_k = max((b_k - b0 * max(c, 0.0)) / max(sin_t, 1e-3), 0.70710678 * b0);
+        atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 4u * n_v + u], bitcast<u32>(b_tan_k));
+    }
+}
+
+@compute @workgroup_size(64)
+fn ogc_compute_asym_bounds(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    if ((u_cd.ogc_flags & 1u) == 0u) { return; }
+    if ((d_arg.flags & 1u) != 0u && atomicLoad(&ogc_state_cd[OGC_OFF_REDET_ACTIVE]) == 0u) {
+        return;
+    }
+    let n_v = u_cd.num_verts;
+    let n_cand = min(atomicLoad(&ogc_state_cd[OGC_OFF_CAND_CNT]), u_cd.max_contacts);
+    if (n_cand == 0u) { return; }
+    let d_contact = u_cd.d_contact;
+    let stride = num_wgs.x * 64u;
+
+    for (var ci = gid.x; ci < n_cand; ci = ci + stride) {
+        let cand = cands_rw_cd[ci];
+        if (cand.kind == 0u) {
+            let p = pos_r_cd[cand.v0].xyz;
+            let a = pos_r_cd[cand.v1].xyz;
+            let b = pos_r_cd[cand.v2].xyz;
+            let c = pos_r_cd[cand.v3].xyz;
+            let n_raw = cross(b - a, c - a);
+            let n_len_sq = dot(n_raw, n_raw);
+            if (n_len_sq < 1e-22) { continue; }
+            let n_unit = n_raw * inverseSqrt(n_len_sq);
+            let cp = closest_point_on_triangle(p, a, b, c);
+            let r = p - cp[0];
+            let dist = length(r);
+            let b_k = max(OGC_GAMMA_F32 * max(dist, d_contact * 0.25), 1e-5);
+            let r_dir = select(select(-n_unit, n_unit, dot(p - a, n_unit) >= 0.0), r / dist, dist > 1e-7);
+            let rn_dot = dot(r_dir, n_unit);
+            let n_k = select(r_dir, select(-n_unit, n_unit, rn_dot >= 0.0), abs(rn_dot) > 0.90);
+            ogc_update_asym_bound(cand.v0, n_v, n_k, b_k);
+            ogc_update_asym_bound(cand.v1, n_v, -n_k, b_k);
+            ogc_update_asym_bound(cand.v2, n_v, -n_k, b_k);
+            ogc_update_asym_bound(cand.v3, n_v, -n_k, b_k);
+        } else {
+            let p0 = pos_r_cd[cand.v0].xyz;
+            let p1 = pos_r_cd[cand.v1].xyz;
+            let q0 = pos_r_cd[cand.v2].xyz;
+            let q1 = pos_r_cd[cand.v3].xyz;
+            let ss = closest_points_segments(p0, p1, q0, q1);
+            let diff = ss.ca - ss.cb;
+            let dist = length(diff);
+            let b_k = max(OGC_GAMMA_F32 * max(dist, d_contact * 0.25), 1e-5);
+            let n_k = select(vec3<f32>(cand.snx, cand.sny, cand.snz), diff / dist, dist > 1e-7);
+            ogc_update_asym_bound(cand.v0, n_v, n_k, b_k);
+            ogc_update_asym_bound(cand.v1, n_v, n_k, b_k);
+            ogc_update_asym_bound(cand.v2, n_v, -n_k, b_k);
+            ogc_update_asym_bound(cand.v3, n_v, -n_k, b_k);
         }
     }
 }
@@ -4165,6 +4688,7 @@ fn smooth_seam_failure_metric(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(4) var<storage, read> bend_role_flags_br: array<u32>; // 0=none, 1=u_top, 2=u_bot, 3=l_top, 4=l_bot
 @group(0) @binding(5) var<storage, read_write> render_verts_br: array<RenderVertexGpu>;
 @group(0) @binding(6) var<storage, read_write> state_atomic_br: array<atomic<i32>>;
+@group(0) @binding(7) var<storage, read> isect_flags_br: array<u32>;
 
 @compute @workgroup_size(64)
 fn build_render_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -4197,6 +4721,8 @@ fn build_render_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
         col = scalar_to_rgb_cmap(strain / max(u_br.high_strain, 1.0), cmap);
     } else if (cm == 3u) {
         col = safety_factor_rgb(util);
+    } else if (cm == 4u) {
+        col = select(ISECT_BASE_RGB, ISECT_HIT_RGB, isect_flags_br[i] != 0u);
     } else {
         col = select(scalar_to_rgb_cmap(min(tension / max(u_br.cloth_break, 1.0), 0.999), cmap), RIP_RGB, util >= 1.0);
     }
@@ -4344,6 +4870,14 @@ fn build_seam_lines(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(3) var<storage, read> lbvh_nodes_r_isect: array<vec4<u32>>;
 @group(0) @binding(4) var<storage, read> vert_cmeta_isect: array<i32>;
 @group(0) @binding(5) var<storage, read_write> state_atomic_isect: array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read_write> isect_flags_rw: array<atomic<u32>>;
+
+@compute @workgroup_size(64)
+fn clear_isect_flags(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < u_isect.num_verts) {
+        atomicStore(&isect_flags_rw[gid.x], 0u);
+    }
+}
 
 @compute @workgroup_size(64)
 fn detect_mesh_intersections(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -4414,10 +4948,15 @@ fn detect_mesh_intersections(@builtin(global_invocation_id) gid: vec3<u32>) {
         let seg_t = dot(e2, qv) * inv_det;
         if (seg_t > 1e-4 && seg_t < 1.0 - 1e-4) {
             hits = hits + 1i;
+            atomicStore(&isect_flags_rw[ti0], 1u);
+            atomicStore(&isect_flags_rw[ti1], 1u);
+            atomicStore(&isect_flags_rw[ti2], 1u);
         }
     }
 
     if (hits > 0i) {
+        atomicStore(&isect_flags_rw[ev0], 1u);
+        atomicStore(&isect_flags_rw[ev1], 1u);
         atomicAdd(&state_atomic_isect[ST_INTERSECT_CNT], hits);
     }
 }

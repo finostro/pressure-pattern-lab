@@ -22,6 +22,10 @@ mod tests_gpu_containers;
 mod tests_arm50_opt;
 #[cfg(test)]
 mod tests_gpu_vbd;
+#[cfg(test)]
+mod tests_arm50_no_c2;
+#[cfg(test)]
+mod tests_shoulder;
 
 use eframe::egui;
 

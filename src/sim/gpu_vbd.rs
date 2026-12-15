@@ -174,6 +174,7 @@ pub struct GpuVbdState {
     pub p_solve_hubs: wgpu::ComputePipeline,
     pub p_cheb_pre: wgpu::ComputePipeline,
     pub p_cheb_update: wgpu::ComputePipeline,
+    pub p_rigid_com_project: wgpu::ComputePipeline,
     pub p_write_tri_tensions: wgpu::ComputePipeline,
     pub p_write_stitch_lambdas: wgpu::ComputePipeline,
 }
@@ -316,6 +317,11 @@ impl GpuVbdState {
             rev,
             use_sor,
         );
+    }
+
+    pub fn dispatch_rigid_com_project<'a>(&'a self, pass: &mut wgpu::ComputePass<'a>) {
+        pass.set_pipeline(&self.p_rigid_com_project);
+        pass.dispatch_workgroups(1, 1, 1);
     }
 
     pub fn dispatch_hubs<'a>(&'a self, pass: &mut wgpu::ComputePass<'a>, use_sor: bool) {
@@ -1015,6 +1021,7 @@ pub fn build_gpu_vbd_state(
     let p_solve_hubs = make_pipe("vbd_solve_hubs", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);
     let p_cheb_pre = make_pipe("vbd_cheb_pre", &[&bgl_vbd_solve]);
     let p_cheb_update = make_pipe("vbd_cheb_update", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);
+    let p_rigid_com_project = make_pipe("vbd_rigid_com_project", &[&bgl_vbd_solve]);
     let p_write_tri_tensions = make_pipe("vbd_write_tri_tensions", &[&bgl_vbd_tensions]);
     let p_write_stitch_lambdas = make_pipe("vbd_write_stitch_lambdas", &[&bgl_vbd_tensions]);
 
@@ -1049,6 +1056,7 @@ pub fn build_gpu_vbd_state(
         p_solve_hubs,
         p_cheb_pre,
         p_cheb_update,
+        p_rigid_com_project,
         p_write_tri_tensions,
         p_write_stitch_lambdas,
     }

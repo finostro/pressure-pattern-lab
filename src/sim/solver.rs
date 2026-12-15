@@ -7,11 +7,12 @@ use rayon::prelude::*;
 use crate::model::types::*;
 use crate::sim::contact::{
     CONTACT_COMPLIANCE, ContactCandidate, ContactConstraint, ContactSideMemory, FlatSpatialHash,
-    OGC_GAMMA, OGC_MAX_SUBSTEP_DT, apply_substep_contact_friction, capture_radius_m,
-    check_ogc_saturation, clamp_ogc_displacement, contact_cell_size_m,
-    count_mesh_intersections_with_hash, detect_candidates_and_ogc_bounds, enforcement_thickness_m,
-    project_contacts_xpbd, refresh_substep_constraints, untangle_initial_intersections, v3_add,
-    v3_cross, v3_dot, v3_scale, v3_sub,
+    OGC_GAMMA, OGC_MAX_SUBSTEP_DT, OgcState, apply_ogc_clamp_reaction,
+    apply_substep_contact_friction, capture_radius_m, check_ogc_saturation, clamp_ogc_displacement,
+    contact_cell_size_m, count_mesh_intersections_with_hash, detect_candidates_and_ogc_bounds,
+    enforcement_thickness_m, mesh_intersection_pairs_with_hash, project_contacts_xpbd,
+    refresh_substep_constraints, untangle_initial_intersections, v3_add, v3_cross, v3_dot,
+    v3_scale, v3_sub,
 };
 use crate::sim::materials::{FailureAvgKernel, MaterialTable};
 use crate::sim::mesher::{DomainPartition, SimMesh, build_sim_mesh};
@@ -245,6 +246,8 @@ pub struct SimFieldSnapshot {
     pub tension_p99_n_per_cm: f64,
     /// Human-readable weakest structural element (e.g. `"Seam 2 (Reversed)"` or `"Cloth in Tube"`).
     pub weakest_point: String,
+    /// Per-vertex flag: part of a non-adjacent edge-triangle self-intersection.
+    pub vert_isect: Vec<bool>,
 }
 
 pub(crate) fn percentile_99_f32(vals: &[f32]) -> f64 {
@@ -378,7 +381,9 @@ pub(crate) fn build_field_snapshot(
         "—".into()
     };
 
+    let vert_isect = InflatableSolver::mesh_intersection_vertex_flags(mesh, &project.material, &positions);
     SimFieldSnapshot {
+        vert_isect,
         mesh_gen,
         step_count,
         positions,
@@ -460,7 +465,7 @@ struct SolverCheckpoint {
     positions: Vec<f64>,
     prev_positions: Vec<f64>,
     contact_detect_positions: Vec<f64>,
-    ogc_bounds: Vec<f64>,
+    ogc_state: OgcState,
     contact_side_memory: ContactSideMemory,
     contact_candidates: Vec<ContactCandidate>,
     velocities: Vec<f64>,
@@ -528,7 +533,9 @@ pub struct InflatableSolver {
 
     // Spatial hash, XPBD Signorini contacts, persistent side memory & OGC bounds
     contact_detect_positions: Vec<f64>,
-    ogc_bounds: Vec<f64>,
+    ogc_state: OgcState,
+    ogc_mom: Vec<[f64; 3]>,
+    ogc_react: Vec<[f64; 3]>,
     contact_side_memory: ContactSideMemory,
     contact_candidates: Vec<ContactCandidate>,
     contacts: Vec<ContactConstraint>,
@@ -591,6 +598,7 @@ pub struct InflatableSolver {
     last_health: StepHealthMetrics,
     chamber_ids_scratch: Vec<i32>,
     plate_touched_scratch: Vec<bool>,
+    floor_pen_scratch: Vec<f64>,
     stitch_mw_nodes: Vec<(usize, usize)>,
     num_multiway_nodes: usize,
     failure_kernel: FailureAvgKernel,
@@ -613,7 +621,7 @@ impl InflatableSolver {
         let avg_edge_init = mesh.avg_edge_length_m.max(1e-5);
         let d_init = enforcement_thickness_m(&project.material, avg_edge_init);
         let rq_init = capture_radius_m(d_init, avg_edge_init);
-        let ogc_bounds = vec![OGC_GAMMA * rq_init; n_v];
+        let ogc_state = OgcState::new(n_v, OGC_GAMMA * rq_init);
         let base_target_positions = positions.clone();
         let velocities = vec![0.0; n_v * 3];
         let forces = vec![0.0; n_v * 3];
@@ -722,7 +730,7 @@ impl InflatableSolver {
             (0.0, 0.0)
         };
         let floor_y = if min_y.is_finite() {
-            min_y - 0.004
+            min_y - 0.004 - project.sim_settings.floor_offset_cm.max(0.0) * 0.01
         } else {
             -0.1
         };
@@ -755,7 +763,7 @@ impl InflatableSolver {
             positions: positions.clone(),
             prev_positions: prev_positions.clone(),
             contact_detect_positions: contact_detect_positions.clone(),
-            ogc_bounds: ogc_bounds.clone(),
+            ogc_state: ogc_state.clone(),
             contact_side_memory: ContactSideMemory::new(),
             contact_candidates: Vec::new(),
             velocities: velocities.clone(),
@@ -842,7 +850,9 @@ impl InflatableSolver {
             vert_tension_n_per_cm: vec![0.0; n_v],
             tri_aabb: vec![0.0; n_t * 6],
             contact_detect_positions,
-            ogc_bounds,
+            ogc_state,
+            ogc_mom: vec![[0.0; 3]; n_v],
+            ogc_react: vec![[0.0; 3]; n_v],
             contact_side_memory: ContactSideMemory::new(),
             contact_candidates: Vec::with_capacity(n_v),
             contacts: Vec::with_capacity(n_v),
@@ -896,6 +906,7 @@ impl InflatableSolver {
             last_health,
             chamber_ids_scratch,
             plate_touched_scratch: vec![false; n_v],
+            floor_pen_scratch: vec![0.0; n_v],
             stitch_mw_nodes,
             num_multiway_nodes,
             failure_kernel,
@@ -1255,8 +1266,8 @@ impl InflatableSolver {
             .contact_detect_positions
             .copy_from_slice(&self.contact_detect_positions);
         self.checkpoint_scratch
-            .ogc_bounds
-            .copy_from_slice(&self.ogc_bounds);
+            .ogc_state
+            .copy_from(&self.ogc_state);
         self.checkpoint_scratch.contact_side_memory = self.contact_side_memory.clone();
         self.checkpoint_scratch.contact_candidates.clear();
         self.checkpoint_scratch
@@ -1303,8 +1314,9 @@ impl InflatableSolver {
             .copy_from_slice(&self.checkpoint_scratch.prev_positions);
         self.contact_detect_positions
             .copy_from_slice(&self.checkpoint_scratch.contact_detect_positions);
-        self.ogc_bounds
-            .copy_from_slice(&self.checkpoint_scratch.ogc_bounds);
+        self.ogc_state.copy_from(&self.checkpoint_scratch.ogc_state);
+        self.ogc_mom.fill([0.0; 3]);
+        self.ogc_react.fill([0.0; 3]);
         self.contact_side_memory = self.checkpoint_scratch.contact_side_memory.clone();
         self.contact_candidates.clear();
         self.contact_candidates
@@ -1366,6 +1378,28 @@ impl InflatableSolver {
             d_contact * 0.5 + 1e-4,
         );
         count_mesh_intersections_with_hash(mesh, pos, &tri_aabb, &sh, cell)
+    }
+
+    /// Per-vertex flags: vertex belongs to an edge or triangle in a non-adjacent edge-triangle intersection.
+    pub fn mesh_intersection_vertex_flags(mesh: &SimMesh, material: &FabricMaterial, pos: &[f64]) -> Vec<bool> {
+        let n_t = mesh.num_triangles;
+        let mut flags = vec![false; mesh.num_vertices];
+        if n_t == 0 || mesh.cloth_edges.is_empty() {
+            return flags;
+        }
+        let avg_edge = mesh.avg_edge_length_m.max(1e-5);
+        let d_contact = enforcement_thickness_m(material, avg_edge);
+        let cell = (avg_edge * 1.5).max(d_contact * 4.0);
+        let mut sh = FlatSpatialHash::new(n_t);
+        let mut tri_aabb = vec![0.0_f64; n_t * 6];
+        sh.build_tris(pos, &mesh.triangles, &mut tri_aabb, cell, d_contact * 0.5 + 1e-4);
+        for (e, t) in mesh_intersection_pairs_with_hash(mesh, pos, &tri_aabb, &sh, cell) {
+            let ed = &mesh.cloth_edges[e];
+            for v in [ed.v0, ed.v1, mesh.triangles[3 * t], mesh.triangles[3 * t + 1], mesh.triangles[3 * t + 2]] {
+                flags[v] = true;
+            }
+        }
+        flags
     }
 
     fn count_mesh_intersections_internal(&mut self, reuse_existing_tri_hash: bool) -> usize {
@@ -1497,7 +1531,9 @@ impl InflatableSolver {
         let avg_edge = self.mesh.avg_edge_length_m.max(1e-5);
         let d_init = enforcement_thickness_m(&self.material, avg_edge);
         let rq_init = capture_radius_m(d_init, avg_edge);
-        self.ogc_bounds.fill(OGC_GAMMA * rq_init);
+        self.ogc_state.reset(OGC_GAMMA * rq_init);
+        self.ogc_mom.fill([0.0; 3]);
+        self.ogc_react.fill([0.0; 3]);
         self.contact_side_memory.clear();
         self.contact_candidates.clear();
         self.contacts.clear();
@@ -1672,7 +1708,7 @@ impl InflatableSolver {
         let mut best_pos = self.positions.clone();
         let mut best_prev = self.prev_positions.clone();
         let mut best_cdet = self.contact_detect_positions.clone();
-        let mut best_ogc_b = self.ogc_bounds.clone();
+        let mut best_ogc_b = self.ogc_state.clone();
         let mut best_side_mem = self.contact_side_memory.clone();
         let mut best_cands = self.contact_candidates.clone();
         let mut best_c_allowed = self.contact_was_allowed;
@@ -1751,7 +1787,7 @@ impl InflatableSolver {
                 best_pos.copy_from_slice(&self.positions);
                 best_prev.copy_from_slice(&self.prev_positions);
                 best_cdet.copy_from_slice(&self.contact_detect_positions);
-                best_ogc_b.copy_from_slice(&self.ogc_bounds);
+                best_ogc_b.copy_from(&self.ogc_state);
                 best_side_mem = self.contact_side_memory.clone();
                 best_cands.clear();
                 best_cands.extend_from_slice(&self.contact_candidates);
@@ -1781,7 +1817,7 @@ impl InflatableSolver {
             self.positions.copy_from_slice(&best_pos);
             self.prev_positions.copy_from_slice(&best_prev);
             self.contact_detect_positions.copy_from_slice(&best_cdet);
-            self.ogc_bounds.copy_from_slice(&best_ogc_b);
+            self.ogc_state.copy_from(&best_ogc_b);
             self.contact_side_memory = best_side_mem;
             self.contact_candidates = best_cands;
             self.contact_was_allowed = best_c_allowed;
@@ -1940,6 +1976,7 @@ impl InflatableSolver {
         let r_query = capture_radius_m(d_contact, avg_edge);
         let contact_cell = contact_cell_size_m(d_contact, r_query, avg_edge);
         let use_ogc = self.ogc_bounds_enabled && contact_allowed && dt <= OGC_MAX_SUBSTEP_DT;
+        let ogc_sphere_mode = self.step_count < self.seam_close_steps;
         let use_global_clamps = if use_ogc {
             self.global_clamps_enabled
         } else {
@@ -1967,7 +2004,9 @@ impl InflatableSolver {
             }
             self.contact_detect_positions
                 .copy_from_slice(&self.positions);
-            self.ogc_bounds.fill(OGC_GAMMA * r_query);
+            self.ogc_state.reset(OGC_GAMMA * r_query);
+            self.ogc_mom.fill([0.0; 3]);
+            self.ogc_react.fill([0.0; 3]);
         } else if !contact_allowed {
             self.contact_side_memory.clear();
             self.contact_candidates.clear();
@@ -2115,8 +2154,14 @@ impl InflatableSolver {
         } else if self.settings.press_plate_enabled {
             self.plate_touched_scratch.fill(false);
         }
+        if self.floor_pen_scratch.len() != n_v {
+            self.floor_pen_scratch.resize(n_v, 0.0);
+        } else if self.settings.floor_enabled {
+            self.floor_pen_scratch.fill(0.0);
+        }
 
         for sub in 0..substeps {
+            let mut ogc_any_clamped = false;
             // 0. Per-substep polytropic sealed/flow-limited gas + finite reservoir coupling
             if has_sealed_chambers && self.step_count >= self.seam_close_steps {
                 let p_cap = res_cap_ref_pa.max(350_000.0);
@@ -2367,7 +2412,7 @@ impl InflatableSolver {
                         &mut self.edge_spatial_hash,
                         &mut self.contact_side_memory,
                         &mut self.contact_candidates,
-                        &mut self.ogc_bounds,
+                        &mut self.ogc_state,
                         use_ogc,
                     );
                     if !self.contact_candidates.is_empty() {
@@ -2501,7 +2546,18 @@ impl InflatableSolver {
                 }
 
                 // Stabilize base (remains active even when Weighted Press Plate or Floor Plane is enabled!)
-                if self.settings.stabilize_base {
+                let bs = &self.mesh.base_stabilize_vertices;
+                if self.settings.stabilize_base && self.settings.base_vertical_slider && !bs.is_empty() {
+                    let m = |vi: usize| 1.0 / self.inv_mass[vi].max(1e-9);
+                    let dy = bs.iter().map(|&vi| m(vi) * (self.positions[vi * 3 + 1] - self.base_target_positions[vi * 3 + 1])).sum::<f64>()
+                        / bs.iter().map(|&vi| m(vi)).sum::<f64>();
+                    for &vi in bs {
+                        let i3 = vi * 3;
+                        self.positions[i3] += (self.base_target_positions[i3] - self.positions[i3]) * 0.75;
+                        self.positions[i3 + 1] = self.base_target_positions[i3 + 1] + dy;
+                        self.positions[i3 + 2] += (self.base_target_positions[i3 + 2] - self.positions[i3 + 2]) * 0.75;
+                    }
+                } else if self.settings.stabilize_base {
                     for &vi in &self.mesh.base_stabilize_vertices {
                         let i3 = vi * 3;
                         self.positions[i3] +=
@@ -2513,29 +2569,16 @@ impl InflatableSolver {
                     }
                 }
 
-                // Floor plane with physical Coulomb tangential friction applied ONCE per substep (it == 0)
+                // Floor plane: accumulate total substep normal penetration across all iterations;
+                // Coulomb tangential friction is applied ONCE per substep after the iteration loop
+                // using per-vertex friction `mat_table.vert_friction_mu[i]`.
                 if self.settings.floor_enabled {
                     let fy = self.floor_y;
-                    let apply_fric = it == 0 && friction_mu > 1e-4;
                     for i in 0..n_v {
                         let i3 = i * 3;
                         if self.positions[i3 + 1] < fy {
-                            let pen = fy - self.positions[i3 + 1];
+                            self.floor_pen_scratch[i] += fy - self.positions[i3 + 1];
                             self.positions[i3 + 1] = fy;
-                            if apply_fric {
-                                let dtx = self.positions[i3] - self.prev_positions[i3];
-                                let dtz = self.positions[i3 + 2] - self.prev_positions[i3 + 2];
-                                let dt_len = (dtx * dtx + dtz * dtz).sqrt();
-                                let max_fric = friction_mu * pen;
-                                if dt_len <= max_fric {
-                                    self.positions[i3] = self.prev_positions[i3];
-                                    self.positions[i3 + 2] = self.prev_positions[i3 + 2];
-                                } else if dt_len > 1e-12 {
-                                    let s = (dt_len - max_fric) / dt_len;
-                                    self.positions[i3] = self.prev_positions[i3] + dtx * s;
-                                    self.positions[i3 + 2] = self.prev_positions[i3 + 2] + dtz * s;
-                                }
-                            }
                         }
                     }
                 }
@@ -2544,7 +2587,7 @@ impl InflatableSolver {
                 if self.settings.press_plate_enabled {
                     let w_plate = 1.0 / plate_mass_eff;
                     let mut py = self.press_plate_y;
-                    let apply_fric = it == 0 && friction_mu > 1e-4;
+                    let apply_fric = it == 0;
                     let plate_half = (self.settings.press_plate_size_cm * 0.005).max(0.0);
                     let pcx = self.plate_cx;
                     let pcz = self.plate_cz;
@@ -2564,11 +2607,12 @@ impl InflatableSolver {
                                 self.positions[i3 + 1] -= dp_n;
                                 py += corr * w_plate;
                                 plate_impulse_sum += corr;
-                                if apply_fric {
+                                let vert_mu = self.mat_table.vert_friction_mu[i];
+                                if apply_fric && vert_mu > 1e-4 {
                                     let dtx = self.positions[i3] - self.prev_positions[i3];
                                     let dtz = self.positions[i3 + 2] - self.prev_positions[i3 + 2];
                                     let dt_len = (dtx * dtx + dtz * dtz).sqrt();
-                                    let max_fric = friction_mu * dp_n;
+                                    let max_fric = vert_mu * dp_n;
                                     if dt_len <= max_fric {
                                         self.positions[i3] = self.prev_positions[i3];
                                         self.positions[i3 + 2] = self.prev_positions[i3 + 2];
@@ -2592,7 +2636,10 @@ impl InflatableSolver {
                     let clamped = clamp_ogc_displacement(
                         &mut self.positions,
                         &self.contact_detect_positions,
-                        &self.ogc_bounds,
+                        &self.ogc_state,
+                        ogc_sphere_mode,
+                        &mut self.ogc_mom,
+                        &mut ogc_any_clamped,
                     );
                     if clamped && self.settings.press_plate_enabled {
                         let plate_half = (self.settings.press_plate_size_cm * 0.005).max(0.0);
@@ -2644,7 +2691,10 @@ impl InflatableSolver {
                     clamp_ogc_displacement(
                         &mut self.positions,
                         &self.contact_detect_positions,
-                        &self.ogc_bounds,
+                        &self.ogc_state,
+                        ogc_sphere_mode,
+                        &mut self.ogc_mom,
+                        &mut ogc_any_clamped,
                     );
                 }
                 let inv_dt_sq_sub = 1.0 / dt_sq;
@@ -2667,11 +2717,56 @@ impl InflatableSolver {
                     contact_stride = contact_stride.min(active_contact_stride);
                 }
             }
+            // 3h. Once-per-substep per-vertex Coulomb floor friction using total accumulated normal
+            //     penetration across all constraint iterations (prevents frictionless slip on it >= 1).
+            if self.settings.floor_enabled {
+                let fy = self.floor_y;
+                let mut any_floor_moved = false;
+                for i in 0..n_v {
+                    let pen = self.floor_pen_scratch[i];
+                    if pen > 0.0 {
+                        self.floor_pen_scratch[i] = 0.0;
+                        let i3 = i * 3;
+                        if self.positions[i3 + 1] < fy {
+                            self.positions[i3 + 1] = fy;
+                            any_floor_moved = true;
+                        }
+                        let vert_mu = self.mat_table.vert_friction_mu[i];
+                        if vert_mu > 1e-4 {
+                            let dtx = self.positions[i3] - self.prev_positions[i3];
+                            let dtz = self.positions[i3 + 2] - self.prev_positions[i3 + 2];
+                            let dt_len = (dtx * dtx + dtz * dtz).sqrt();
+                            let max_fric = vert_mu * pen;
+                            if dt_len <= max_fric {
+                                self.positions[i3] = self.prev_positions[i3];
+                                self.positions[i3 + 2] = self.prev_positions[i3 + 2];
+                                any_floor_moved = true;
+                            } else if dt_len > 1e-12 {
+                                let s = (dt_len - max_fric) / dt_len;
+                                self.positions[i3] = self.prev_positions[i3] + dtx * s;
+                                self.positions[i3 + 2] = self.prev_positions[i3 + 2] + dtz * s;
+                                any_floor_moved = true;
+                            }
+                        }
+                    }
+                }
+                if any_floor_moved && use_ogc {
+                    clamp_ogc_displacement(
+                        &mut self.positions,
+                        &self.contact_detect_positions,
+                        &self.ogc_state,
+                        ogc_sphere_mode,
+                        &mut self.ogc_mom,
+                        &mut ogc_any_clamped,
+                    );
+                }
+            }
             if use_ogc
                 && check_ogc_saturation(
                     &self.positions,
                     &self.contact_detect_positions,
-                    &self.ogc_bounds,
+                    &self.ogc_state,
+                    ogc_sphere_mode,
                 )
             {
                 force_redetect = true;
@@ -2734,6 +2829,21 @@ impl InflatableSolver {
             if self.settings.press_plate_enabled {
                 self.press_plate_vel = ((self.press_plate_y - prev_plate_y) * inv_dt_damp)
                     .clamp(-max_speed, max_speed);
+            }
+
+            if use_ogc && !ogc_sphere_mode && ogc_any_clamped {
+                apply_ogc_clamp_reaction(
+                    &self.mesh,
+                    &self.contact_detect_positions,
+                    &self.inv_mass,
+                    &mut self.velocities,
+                    &self.ogc_state,
+                    &mut self.ogc_mom,
+                    &mut self.ogc_react,
+                    &mut ogc_any_clamped,
+                    inv_dt_damp,
+                    max_speed,
+                );
             }
 
             // 4a. Galilean-invariant pairwise inelastic normal contact damping on active contacts

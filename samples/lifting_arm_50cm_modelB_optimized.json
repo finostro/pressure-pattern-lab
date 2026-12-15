@@ -1,0 +1,3582 @@
+{
+  "version": 1,
+  "name": "50cm 2-Chamber Lifting Arm Model B Optimized (Ø12cm, ±10°, 3-Lens Bellows + 2 Patches)",
+  "description": "Optimized 50 cm 210D Model B lifting arm (Ø12 cm, ±10° miter, 110° top hinge, 3 series balloon-gore lenses with 0.20% seam mismatch, top-center longitudinal seam, 2 Box-X hinge-corner patches). Rated across the full 0-50 kPa x 0-50 kPa pressure sweep with 2 kg tip payload.",
+  "material": {
+    "id": "tpu-nylon-210d",
+    "name": "TPU-Coated Nylon (210D)",
+    "description": "Airtight heat-sealable inflatable robotics/packraft fabric (~240 gsm); strip break ~190 N/cm, lap weld/sewn+taped ~120 N/cm",
+    "tensileStiffnessNPerMm": 160.0,
+    "arealDensityGsm": 240.0,
+    "thicknessMm": 0.32,
+    "seamBreakStrengthNPerCm": 120.0,
+    "clothBreakStrengthNPerCm": 190.0,
+    "highStrainPct": 3.5,
+    "bendingFactor": 0.28,
+    "orthotropicEnabled": true,
+    "weftStiffnessRatio": 0.92,
+    "biasShearRatio": 0.18,
+    "shearLockDeg": 32.0,
+    "contactFriction": 0.36
+  },
+  "chambers": [
+    {
+      "id": 1,
+      "name": "Chamber 1 (Main Arm - Bends Down)",
+      "pressureKPa": 20.0,
+      "color": "#2563EB",
+      "sealed": true,
+      "valveOrificeMm": 4.0,
+      "hoseInnerDiamMm": 8.0,
+      "hoseLengthM": 1.0
+    },
+    {
+      "id": 2,
+      "name": "Chamber 2 (Bottom Bellows - Bends Up)",
+      "pressureKPa": 0.0,
+      "color": "#10B981",
+      "sealed": true,
+      "valveOrificeMm": 4.5,
+      "hoseInnerDiamMm": 8.0,
+      "hoseLengthM": 1.0
+    }
+  ],
+  "pieces": [
+    {
+      "id": "arm_root_collar",
+      "name": "Root Mounting Collar (Fixed)",
+      "offsetX": 0.0,
+      "offsetY": -12.0,
+      "vertices": [
+        {
+          "id": "v_613",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_614",
+          "x": 37.69911184307752,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_615",
+          "x": 37.69911184307752,
+          "y": 7.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_616",
+          "x": 0.0,
+          "y": 7.0,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "rect",
+        "width": 37.69911184307752,
+        "height": 7.0
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 6.0,
+        "originCm": [
+          0.0,
+          60.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.0,
+        "xSign": 1,
+        "normalOutward": true
+      },
+      "isBase": true
+    },
+    {
+      "id": "arm_prox_tube",
+      "name": "Proximal Tube",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "pt_0",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pt_1",
+          "x": 37.69911184307752,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pt_2",
+          "x": 37.69911184307752,
+          "y": 11.05796188425079,
+          "isAnchor": true
+        },
+        {
+          "id": "pt_tr_1",
+          "x": 36.87631376713733,
+          "y": 11.048029732170667,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tr_2",
+          "x": 36.05351569119715,
+          "y": 11.018419762128733,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tr_3",
+          "x": 35.230717615256964,
+          "y": 10.969687931253354,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tr_4",
+          "x": 34.40791953931678,
+          "y": 10.902749228945574,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tr_5",
+          "x": 33.585121463376595,
+          "y": 10.818860497027885,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tr_6",
+          "x": 32.76232338743641,
+          "y": 10.71959683126814,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_3",
+          "x": 31.93952531149623,
+          "y": 10.606822007363807,
+          "isAnchor": true
+        },
+        {
+          "id": "pt_bot_1",
+          "x": 30.630528372500482,
+          "y": 10.40486448517653,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_2",
+          "x": 29.321531433504735,
+          "y": 10.183713153241222,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_3",
+          "x": 28.012534494508987,
+          "y": 9.953852350753104,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_4",
+          "x": 26.70353755551324,
+          "y": 9.726179315363346,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_5",
+          "x": 25.394540616517496,
+          "y": 9.511487567091674,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_6",
+          "x": 24.08554367752175,
+          "y": 9.319955209282968,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_7",
+          "x": 22.776546738526,
+          "y": 9.160662405228827,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_8",
+          "x": 21.467549799530254,
+          "y": 9.041160905915541,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_9",
+          "x": 20.158552860534506,
+          "y": 8.967116036720872,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_10",
+          "x": 18.84955592153876,
+          "y": 8.94203811574921,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_11",
+          "x": 17.54055898254301,
+          "y": 8.967116036720872,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_12",
+          "x": 16.231562043547264,
+          "y": 9.041160905915543,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_13",
+          "x": 14.922565104551516,
+          "y": 9.160662405228827,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_14",
+          "x": 13.613568165555773,
+          "y": 9.319955209282966,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_15",
+          "x": 12.304571226560025,
+          "y": 9.511487567091674,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_16",
+          "x": 10.995574287564274,
+          "y": 9.726179315363348,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_17",
+          "x": 9.68657734856853,
+          "y": 9.953852350753104,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_18",
+          "x": 8.377580409572783,
+          "y": 10.183713153241222,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_bot_19",
+          "x": 7.068583470577035,
+          "y": 10.40486448517653,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_4",
+          "x": 5.759586531581288,
+          "y": 10.606822007363807,
+          "isAnchor": true
+        },
+        {
+          "id": "pt_tl_1",
+          "x": 4.936788455641104,
+          "y": 10.71959683126814,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tl_2",
+          "x": 4.11399037970092,
+          "y": 10.818860497027885,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tl_3",
+          "x": 3.291192303760736,
+          "y": 10.902749228945574,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tl_4",
+          "x": 2.468394227820552,
+          "y": 10.969687931253354,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tl_5",
+          "x": 1.645596151880368,
+          "y": 11.018419762128733,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_tl_6",
+          "x": 0.8227980759401843,
+          "y": 11.048029732170667,
+          "isAnchor": false
+        },
+        {
+          "id": "pt_5",
+          "x": 0.0,
+          "y": 11.05796188425079,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [
+        {
+          "id": "iline_823",
+          "name": "Hinge Corner Patch Left Outline",
+          "points": [
+            {
+              "x": 0.782206441840897,
+              "y": 11.048519721506866
+            },
+            {
+              "x": 0.2739430140179009,
+              "y": 5.3210274004349625
+            },
+            {
+              "x": 5.251323103758292,
+              "y": 4.879329686291904
+            },
+            {
+              "x": 5.759586531581288,
+              "y": 10.606822007363807
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_832",
+          "name": "Hinge Corner Patch Left Stitch 1",
+          "points": [
+            {
+              "x": 0.2739430140179009,
+              "y": 5.3210274004349625
+            },
+            {
+              "x": 3.277555661789508,
+              "y": 10.903858637370414
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_833",
+          "name": "Hinge Corner Patch Left Stitch 2",
+          "points": [
+            {
+              "x": 5.251323103758292,
+              "y": 4.879329686291904
+            },
+            {
+              "x": 3.277555661789508,
+              "y": 10.903858637370414
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_850",
+          "name": "Hinge Corner Patch Right Outline",
+          "points": [
+            {
+              "x": 31.93952531149623,
+              "y": 10.606822007363807
+            },
+            {
+              "x": 32.44778873931923,
+              "y": 4.879329686291904
+            },
+            {
+              "x": 37.425168829059615,
+              "y": 5.3210274004349625
+            },
+            {
+              "x": 36.91690540123662,
+              "y": 11.048519721506866
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_859",
+          "name": "Hinge Corner Patch Right Stitch 1",
+          "points": [
+            {
+              "x": 32.44778873931923,
+              "y": 4.879329686291904
+            },
+            {
+              "x": 34.421556181288004,
+              "y": 10.903858637370414
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_860",
+          "name": "Hinge Corner Patch Right Stitch 2",
+          "points": [
+            {
+              "x": 37.425168829059615,
+              "y": 5.3210274004349625
+            },
+            {
+              "x": 34.421556181288004,
+              "y": 10.903858637370414
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        }
+      ],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 6.0,
+        "originCm": [
+          7.0,
+          60.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.0,
+        "xSign": 1,
+        "normalOutward": true
+      },
+      "bendRole": "lower"
+    },
+    {
+      "id": "arm_dist_tube",
+      "name": "Distal Boom Tube",
+      "offsetX": 0.0,
+      "offsetY": 20.0,
+      "vertices": [
+        {
+          "id": "dt_0",
+          "x": 0.0,
+          "y": -1.0579618842507899,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_tl_1",
+          "x": 0.822798075940184,
+          "y": -1.0480297321706662,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tl_2",
+          "x": 1.645596151880368,
+          "y": -1.0184197621287323,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tl_3",
+          "x": 2.4683942278205517,
+          "y": -0.9696879312533546,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tl_4",
+          "x": 3.291192303760736,
+          "y": -0.9027492289455731,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tl_5",
+          "x": 4.11399037970092,
+          "y": -0.8188604970278849,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tl_6",
+          "x": 4.9367884556411035,
+          "y": -0.7195968312681402,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_1",
+          "x": 5.759586531581288,
+          "y": -0.6068220073638059,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_bot_1",
+          "x": 7.068583470577035,
+          "y": -0.4048644851765299,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_2",
+          "x": 8.377580409572783,
+          "y": -0.18371315324122142,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_3",
+          "x": 9.686577348568528,
+          "y": 0.04614764924689585,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_4",
+          "x": 10.995574287564278,
+          "y": 0.2738206846366534,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_5",
+          "x": 12.304571226560023,
+          "y": 0.4885124329083255,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_6",
+          "x": 13.613568165555769,
+          "y": 0.680044790717032,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_7",
+          "x": 14.922565104551516,
+          "y": 0.8393375947711731,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_8",
+          "x": 16.231562043547264,
+          "y": 0.9588390940844578,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_9",
+          "x": 17.54055898254301,
+          "y": 1.0328839632791271,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_10",
+          "x": 18.84955592153876,
+          "y": 1.0579618842507899,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_11",
+          "x": 20.158552860534506,
+          "y": 1.0328839632791273,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_12",
+          "x": 21.467549799530254,
+          "y": 0.9588390940844579,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_13",
+          "x": 22.776546738526,
+          "y": 0.8393375947711732,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_14",
+          "x": 24.085543677521745,
+          "y": 0.6800447907170326,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_15",
+          "x": 25.394540616517492,
+          "y": 0.48851243290832613,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_16",
+          "x": 26.703537555513243,
+          "y": 0.2738206846366529,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_17",
+          "x": 28.012534494508987,
+          "y": 0.046147649246896114,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_18",
+          "x": 29.321531433504735,
+          "y": -0.18371315324122114,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_bot_19",
+          "x": 30.630528372500482,
+          "y": -0.40486448517652945,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_2",
+          "x": 31.93952531149623,
+          "y": -0.6068220073638059,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_tr_1",
+          "x": 32.76232338743641,
+          "y": -0.7195968312681397,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tr_2",
+          "x": 33.585121463376595,
+          "y": -0.8188604970278844,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tr_3",
+          "x": 34.40791953931678,
+          "y": -0.9027492289455727,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tr_4",
+          "x": 35.230717615256964,
+          "y": -0.9696879312533544,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tr_5",
+          "x": 36.05351569119715,
+          "y": -1.0184197621287323,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_tr_6",
+          "x": 36.87631376713733,
+          "y": -1.0480297321706662,
+          "isAnchor": false
+        },
+        {
+          "id": "dt_3",
+          "x": 37.69911184307752,
+          "y": -1.0579618842507899,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_4",
+          "x": 37.69911184307752,
+          "y": 30.011348958771148,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_5",
+          "x": 0.0,
+          "y": 30.011348958771148,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [
+        {
+          "id": "iline_822",
+          "name": "Hinge Corner Patch Left Outline",
+          "points": [
+            {
+              "x": 0.7822064418408969,
+              "y": -1.048519721506864
+            },
+            {
+              "x": 0.2739430140179018,
+              "y": 4.678972599565039
+            },
+            {
+              "x": 5.251323103758293,
+              "y": 5.120670313708097
+            },
+            {
+              "x": 5.759586531581288,
+              "y": -0.6068220073638059
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_830",
+          "name": "Hinge Corner Patch Left Stitch 1",
+          "points": [
+            {
+              "x": 0.2739430140179018,
+              "y": 4.678972599565039
+            },
+            {
+              "x": 3.2775556617895085,
+              "y": -0.9038586373704126
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_831",
+          "name": "Hinge Corner Patch Left Stitch 2",
+          "points": [
+            {
+              "x": 5.251323103758293,
+              "y": 5.120670313708097
+            },
+            {
+              "x": 3.2775556617895085,
+              "y": -0.9038586373704126
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_849",
+          "name": "Hinge Corner Patch Right Outline",
+          "points": [
+            {
+              "x": 31.93952531149623,
+              "y": -0.6068220073638059
+            },
+            {
+              "x": 32.44778873931922,
+              "y": 5.120670313708097
+            },
+            {
+              "x": 37.425168829059615,
+              "y": 4.678972599565039
+            },
+            {
+              "x": 36.91690540123662,
+              "y": -1.048519721506864
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_857",
+          "name": "Hinge Corner Patch Right Stitch 1",
+          "points": [
+            {
+              "x": 32.44778873931922,
+              "y": 5.120670313708097
+            },
+            {
+              "x": 34.421556181288004,
+              "y": -0.9038586373704123
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_858",
+          "name": "Hinge Corner Patch Right Stitch 2",
+          "points": [
+            {
+              "x": 37.425168829059615,
+              "y": 4.678972599565039
+            },
+            {
+              "x": 34.421556181288004,
+              "y": -0.9038586373704123
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        }
+      ],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 6.0,
+        "originCm": [
+          19.98865104122885,
+          60.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.0,
+        "xSign": 1,
+        "normalOutward": true
+      },
+      "bendRole": "upper"
+    },
+    {
+      "id": "arm_root_cap",
+      "name": "Root Cap (Fixed Mount)",
+      "offsetX": -13.0,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "v_617",
+          "x": 6.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_618",
+          "x": 5.9088,
+          "y": 1.0419,
+          "isAnchor": false
+        },
+        {
+          "id": "v_619",
+          "x": 5.6382,
+          "y": 2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_620",
+          "x": 5.1962,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_621",
+          "x": 4.5963,
+          "y": 3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_622",
+          "x": 3.8567,
+          "y": 4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_623",
+          "x": 3.0,
+          "y": 5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_624",
+          "x": 2.0521,
+          "y": 5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_625",
+          "x": 1.0419,
+          "y": 5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_626",
+          "x": 0.0,
+          "y": 6.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_627",
+          "x": -1.0419,
+          "y": 5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_628",
+          "x": -2.0521,
+          "y": 5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_629",
+          "x": -3.0,
+          "y": 5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_630",
+          "x": -3.8567,
+          "y": 4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_631",
+          "x": -4.5963,
+          "y": 3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_632",
+          "x": -5.1962,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_633",
+          "x": -5.6382,
+          "y": 2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_634",
+          "x": -5.9088,
+          "y": 1.0419,
+          "isAnchor": false
+        },
+        {
+          "id": "v_635",
+          "x": -6.0,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_636",
+          "x": -5.9088,
+          "y": -1.0419,
+          "isAnchor": false
+        },
+        {
+          "id": "v_637",
+          "x": -5.6382,
+          "y": -2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_638",
+          "x": -5.1962,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_639",
+          "x": -4.5963,
+          "y": -3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_640",
+          "x": -3.8567,
+          "y": -4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_641",
+          "x": -3.0,
+          "y": -5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_642",
+          "x": -2.0521,
+          "y": -5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_643",
+          "x": -1.0419,
+          "y": -5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_644",
+          "x": -0.0,
+          "y": -6.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_645",
+          "x": 1.0419,
+          "y": -5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_646",
+          "x": 2.0521,
+          "y": -5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_647",
+          "x": 3.0,
+          "y": -5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_648",
+          "x": 3.8567,
+          "y": -4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_649",
+          "x": 4.5963,
+          "y": -3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_650",
+          "x": 5.1962,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_651",
+          "x": 5.6382,
+          "y": -2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_652",
+          "x": 5.9088,
+          "y": -1.0419,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 6.0,
+        "segments": 36
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          0.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "axisY": [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      },
+      "isBase": true
+    },
+    {
+      "id": "arm_tip_cap",
+      "name": "Tip Cap (2 kg Payload)",
+      "offsetX": 50.69911184307752,
+      "offsetY": 25.005674479385576,
+      "vertices": [
+        {
+          "id": "v_653",
+          "x": 6.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_654",
+          "x": 5.9088,
+          "y": 1.0419,
+          "isAnchor": false
+        },
+        {
+          "id": "v_655",
+          "x": 5.6382,
+          "y": 2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_656",
+          "x": 5.1962,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_657",
+          "x": 4.5963,
+          "y": 3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_658",
+          "x": 3.8567,
+          "y": 4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_659",
+          "x": 3.0,
+          "y": 5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_660",
+          "x": 2.0521,
+          "y": 5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_661",
+          "x": 1.0419,
+          "y": 5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_662",
+          "x": 0.0,
+          "y": 6.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_663",
+          "x": -1.0419,
+          "y": 5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_664",
+          "x": -2.0521,
+          "y": 5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_665",
+          "x": -3.0,
+          "y": 5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_666",
+          "x": -3.8567,
+          "y": 4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_667",
+          "x": -4.5963,
+          "y": 3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_668",
+          "x": -5.1962,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_669",
+          "x": -5.6382,
+          "y": 2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_670",
+          "x": -5.9088,
+          "y": 1.0419,
+          "isAnchor": false
+        },
+        {
+          "id": "v_671",
+          "x": -6.0,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_672",
+          "x": -5.9088,
+          "y": -1.0419,
+          "isAnchor": false
+        },
+        {
+          "id": "v_673",
+          "x": -5.6382,
+          "y": -2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_674",
+          "x": -5.1962,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_675",
+          "x": -4.5963,
+          "y": -3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_676",
+          "x": -3.8567,
+          "y": -4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_677",
+          "x": -3.0,
+          "y": -5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_678",
+          "x": -2.0521,
+          "y": -5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_679",
+          "x": -1.0419,
+          "y": -5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_680",
+          "x": -0.0,
+          "y": -6.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_681",
+          "x": 1.0419,
+          "y": -5.9088,
+          "isAnchor": false
+        },
+        {
+          "id": "v_682",
+          "x": 2.0521,
+          "y": -5.6382,
+          "isAnchor": false
+        },
+        {
+          "id": "v_683",
+          "x": 3.0,
+          "y": -5.1962,
+          "isAnchor": false
+        },
+        {
+          "id": "v_684",
+          "x": 3.8567,
+          "y": -4.5963,
+          "isAnchor": false
+        },
+        {
+          "id": "v_685",
+          "x": 4.5963,
+          "y": -3.8567,
+          "isAnchor": false
+        },
+        {
+          "id": "v_686",
+          "x": 5.1962,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_687",
+          "x": 5.6382,
+          "y": -2.0521,
+          "isAnchor": false
+        },
+        {
+          "id": "v_688",
+          "x": 5.9088,
+          "y": -1.0419,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 6.0,
+        "segments": 36
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          50.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "axisY": [
+          0.0,
+          -0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": "arm_prox_wall",
+      "name": "Proximal Pocket Wall (C2/C1)",
+      "offsetX": 55.69911184307752,
+      "offsetY": 16.0,
+      "vertices": [
+        {
+          "id": "arm_prox_wall_c0",
+          "x": -4.914912265733951,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "arm_prox_wall_c1",
+          "x": 4.914912265733951,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "arm_prox_wall_a1",
+          "x": 5.54327719506772,
+          "y": 1.1630270176209099,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a2",
+          "x": 5.908846518073249,
+          "y": 2.436586780277866,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a3",
+          "x": 5.994289329491147,
+          "y": 3.7603023848781443,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a4",
+          "x": 5.79555495773441,
+          "y": 5.071419140888395,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a5",
+          "x": 5.32206499906933,
+          "y": 6.307779643809807,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a6",
+          "x": 4.596266658713868,
+          "y": 7.410770532525491,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a7",
+          "x": 3.6525685740523253,
+          "y": 8.32810123068966,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a8",
+          "x": 2.5357095704441948,
+          "y": 9.016282937626414,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a9",
+          "x": 1.2986376836286164,
+          "y": 9.442690344772906,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a10",
+          "x": 7.347880794884119e-16,
+          "y": 9.587108335843125,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a11",
+          "x": -1.2986376836286202,
+          "y": 9.442690344772904,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a12",
+          "x": -2.535709570444198,
+          "y": 9.016282937626412,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a13",
+          "x": -3.652568574052324,
+          "y": 8.32810123068966,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a14",
+          "x": -4.596266658713867,
+          "y": 7.4107705325254924,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a15",
+          "x": -5.322064999069331,
+          "y": 6.307779643809804,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a16",
+          "x": -5.79555495773441,
+          "y": 5.071419140888393,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a17",
+          "x": -5.994289329491147,
+          "y": 3.760302384878145,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a18",
+          "x": -5.908846518073248,
+          "y": 2.436586780277862,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_prox_wall_a19",
+          "x": -5.543277195067722,
+          "y": 1.1630270176209139,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": 1,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          17.825003825545625,
+          63.441458618106275,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "axisY": [
+          -0.17364817766693033,
+          -0.984807753012208,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "arm_dist_wall",
+      "name": "Distal Pocket Wall (C2/C1)",
+      "offsetX": 55.69911184307752,
+      "offsetY": 34.0,
+      "vertices": [
+        {
+          "id": "arm_dist_wall_c0",
+          "x": -4.914912265733951,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "arm_dist_wall_c1",
+          "x": 4.914912265733951,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "arm_dist_wall_a1",
+          "x": 5.54327719506772,
+          "y": 1.1630270176209099,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a2",
+          "x": 5.908846518073249,
+          "y": 2.436586780277866,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a3",
+          "x": 5.994289329491147,
+          "y": 3.7603023848781443,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a4",
+          "x": 5.79555495773441,
+          "y": 5.071419140888395,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a5",
+          "x": 5.32206499906933,
+          "y": 6.307779643809807,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a6",
+          "x": 4.596266658713868,
+          "y": 7.410770532525491,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a7",
+          "x": 3.6525685740523253,
+          "y": 8.32810123068966,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a8",
+          "x": 2.5357095704441948,
+          "y": 9.016282937626414,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a9",
+          "x": 1.2986376836286164,
+          "y": 9.442690344772906,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a10",
+          "x": 7.347880794884119e-16,
+          "y": 9.587108335843125,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a11",
+          "x": -1.2986376836286202,
+          "y": 9.442690344772904,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a12",
+          "x": -2.535709570444198,
+          "y": 9.016282937626412,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a13",
+          "x": -3.652568574052324,
+          "y": 8.32810123068966,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a14",
+          "x": -4.596266658713867,
+          "y": 7.4107705325254924,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a15",
+          "x": -5.322064999069331,
+          "y": 6.307779643809804,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a16",
+          "x": -5.79555495773441,
+          "y": 5.071419140888393,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a17",
+          "x": -5.994289329491147,
+          "y": 3.760302384878145,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a18",
+          "x": -5.908846518073248,
+          "y": 2.436586780277862,
+          "isAnchor": false
+        },
+        {
+          "id": "arm_dist_wall_a19",
+          "x": -5.543277195067722,
+          "y": 1.1630270176209139,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": 1,
+      "parametric": {
+        "type": "polygon"
+      },
+      "symmetryLink": {
+        "targetPieceId": "arm_prox_wall",
+        "mode": "equal"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          19.163647215683223,
+          63.441458618106275,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "axisY": [
+          0.17364817766693033,
+          -0.984807753012208,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "arm_bottom_lens_1",
+      "name": "Bottom Bellows Lens 1/3 (C2)",
+      "offsetX": 55.69911184307752,
+      "offsetY": -8.0,
+      "vertices": [
+        {
+          "id": "v_689",
+          "x": -13.0255,
+          "y": -0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_690",
+          "x": -11.8413,
+          "y": -0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_691",
+          "x": -10.6572,
+          "y": -0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_692",
+          "x": -9.4731,
+          "y": -0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_693",
+          "x": -8.2889,
+          "y": -1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_694",
+          "x": -7.1048,
+          "y": -1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_695",
+          "x": -5.9207,
+          "y": -1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_696",
+          "x": -4.7365,
+          "y": -1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_697",
+          "x": -3.5524,
+          "y": -1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_698",
+          "x": -2.3683,
+          "y": -1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_699",
+          "x": -1.1841,
+          "y": -1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_700",
+          "x": 0.0,
+          "y": -2.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_701",
+          "x": 1.1841,
+          "y": -1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_702",
+          "x": 2.3683,
+          "y": -1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_703",
+          "x": 3.5524,
+          "y": -1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_704",
+          "x": 4.7365,
+          "y": -1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_705",
+          "x": 5.9207,
+          "y": -1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_706",
+          "x": 7.1048,
+          "y": -1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_707",
+          "x": 8.2889,
+          "y": -1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_708",
+          "x": 9.4731,
+          "y": -0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_709",
+          "x": 10.6572,
+          "y": -0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_710",
+          "x": 11.8413,
+          "y": -0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_711",
+          "x": 13.0255,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_712",
+          "x": 11.8413,
+          "y": 0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_713",
+          "x": 10.6572,
+          "y": 0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_714",
+          "x": 9.4731,
+          "y": 0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_715",
+          "x": 8.2889,
+          "y": 1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_716",
+          "x": 7.1048,
+          "y": 1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_717",
+          "x": 5.9207,
+          "y": 1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_718",
+          "x": 4.7365,
+          "y": 1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_719",
+          "x": 3.5524,
+          "y": 1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_720",
+          "x": 2.3683,
+          "y": 1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_721",
+          "x": 1.1841,
+          "y": 1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_722",
+          "x": 0.0,
+          "y": 2.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_723",
+          "x": -1.1841,
+          "y": 1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_724",
+          "x": -2.3683,
+          "y": 1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_725",
+          "x": -3.5524,
+          "y": 1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_726",
+          "x": -4.7365,
+          "y": 1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_727",
+          "x": -5.9207,
+          "y": 1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_728",
+          "x": -7.1048,
+          "y": 1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_729",
+          "x": -8.2889,
+          "y": 1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_730",
+          "x": -9.4731,
+          "y": 0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_731",
+          "x": -10.6572,
+          "y": 0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_732",
+          "x": -11.8413,
+          "y": 0.2846,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "lens",
+        "length": 26.05090295530687,
+        "width": 4.0,
+        "segments": 22
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          14.994325520614424,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 6.0,
+        "centerAngleRad": 3.141592653589793,
+        "angularSpanRad": 4.363323129985824,
+        "radialOffsetCm": 1.309090909090909,
+        "axisX": true
+      }
+    },
+    {
+      "id": "arm_bottom_lens_2",
+      "name": "Bottom Bellows Lens 2/3 (C2)",
+      "offsetX": 55.69911184307752,
+      "offsetY": -14.5,
+      "vertices": [
+        {
+          "id": "v_733",
+          "x": -13.0255,
+          "y": -0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_734",
+          "x": -11.8413,
+          "y": -0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_735",
+          "x": -10.6572,
+          "y": -0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_736",
+          "x": -9.4731,
+          "y": -0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_737",
+          "x": -8.2889,
+          "y": -1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_738",
+          "x": -7.1048,
+          "y": -1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_739",
+          "x": -5.9207,
+          "y": -1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_740",
+          "x": -4.7365,
+          "y": -1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_741",
+          "x": -3.5524,
+          "y": -1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_742",
+          "x": -2.3683,
+          "y": -1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_743",
+          "x": -1.1841,
+          "y": -1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_744",
+          "x": 0.0,
+          "y": -2.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_745",
+          "x": 1.1841,
+          "y": -1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_746",
+          "x": 2.3683,
+          "y": -1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_747",
+          "x": 3.5524,
+          "y": -1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_748",
+          "x": 4.7365,
+          "y": -1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_749",
+          "x": 5.9207,
+          "y": -1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_750",
+          "x": 7.1048,
+          "y": -1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_751",
+          "x": 8.2889,
+          "y": -1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_752",
+          "x": 9.4731,
+          "y": -0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_753",
+          "x": 10.6572,
+          "y": -0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_754",
+          "x": 11.8413,
+          "y": -0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_755",
+          "x": 13.0255,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_756",
+          "x": 11.8413,
+          "y": 0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_757",
+          "x": 10.6572,
+          "y": 0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_758",
+          "x": 9.4731,
+          "y": 0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_759",
+          "x": 8.2889,
+          "y": 1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_760",
+          "x": 7.1048,
+          "y": 1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_761",
+          "x": 5.9207,
+          "y": 1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_762",
+          "x": 4.7365,
+          "y": 1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_763",
+          "x": 3.5524,
+          "y": 1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_764",
+          "x": 2.3683,
+          "y": 1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_765",
+          "x": 1.1841,
+          "y": 1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_766",
+          "x": 0.0,
+          "y": 2.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_767",
+          "x": -1.1841,
+          "y": 1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_768",
+          "x": -2.3683,
+          "y": 1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_769",
+          "x": -3.5524,
+          "y": 1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_770",
+          "x": -4.7365,
+          "y": 1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_771",
+          "x": -5.9207,
+          "y": 1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_772",
+          "x": -7.1048,
+          "y": 1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_773",
+          "x": -8.2889,
+          "y": 1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_774",
+          "x": -9.4731,
+          "y": 0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_775",
+          "x": -10.6572,
+          "y": 0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_776",
+          "x": -11.8413,
+          "y": 0.2846,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "lens",
+        "length": 26.05090295530687,
+        "width": 4.0,
+        "segments": 22
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          18.494325520614424,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 6.0,
+        "centerAngleRad": 3.141592653589793,
+        "angularSpanRad": 4.363323129985824,
+        "radialOffsetCm": 1.5272727272727271,
+        "axisX": true
+      }
+    },
+    {
+      "id": "arm_bottom_lens_3",
+      "name": "Bottom Bellows Lens 3/3 (C2)",
+      "offsetX": 55.69911184307752,
+      "offsetY": -21.0,
+      "vertices": [
+        {
+          "id": "v_777",
+          "x": -13.0255,
+          "y": -0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_778",
+          "x": -11.8413,
+          "y": -0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_779",
+          "x": -10.6572,
+          "y": -0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_780",
+          "x": -9.4731,
+          "y": -0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_781",
+          "x": -8.2889,
+          "y": -1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_782",
+          "x": -7.1048,
+          "y": -1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_783",
+          "x": -5.9207,
+          "y": -1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_784",
+          "x": -4.7365,
+          "y": -1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_785",
+          "x": -3.5524,
+          "y": -1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_786",
+          "x": -2.3683,
+          "y": -1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_787",
+          "x": -1.1841,
+          "y": -1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_788",
+          "x": 0.0,
+          "y": -2.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_789",
+          "x": 1.1841,
+          "y": -1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_790",
+          "x": 2.3683,
+          "y": -1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_791",
+          "x": 3.5524,
+          "y": -1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_792",
+          "x": 4.7365,
+          "y": -1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_793",
+          "x": 5.9207,
+          "y": -1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_794",
+          "x": 7.1048,
+          "y": -1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_795",
+          "x": 8.2889,
+          "y": -1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_796",
+          "x": 9.4731,
+          "y": -0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_797",
+          "x": 10.6572,
+          "y": -0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_798",
+          "x": 11.8413,
+          "y": -0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_799",
+          "x": 13.0255,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_800",
+          "x": 11.8413,
+          "y": 0.2846,
+          "isAnchor": false
+        },
+        {
+          "id": "v_801",
+          "x": 10.6572,
+          "y": 0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_802",
+          "x": 9.4731,
+          "y": 0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_803",
+          "x": 8.2889,
+          "y": 1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_804",
+          "x": 7.1048,
+          "y": 1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_805",
+          "x": 5.9207,
+          "y": 1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_806",
+          "x": 4.7365,
+          "y": 1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_807",
+          "x": 3.5524,
+          "y": 1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_808",
+          "x": 2.3683,
+          "y": 1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_809",
+          "x": 1.1841,
+          "y": 1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_810",
+          "x": 0.0,
+          "y": 2.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_811",
+          "x": -1.1841,
+          "y": 1.9796,
+          "isAnchor": false
+        },
+        {
+          "id": "v_812",
+          "x": -2.3683,
+          "y": 1.919,
+          "isAnchor": false
+        },
+        {
+          "id": "v_813",
+          "x": -3.5524,
+          "y": 1.8193,
+          "isAnchor": false
+        },
+        {
+          "id": "v_814",
+          "x": -4.7365,
+          "y": 1.6825,
+          "isAnchor": false
+        },
+        {
+          "id": "v_815",
+          "x": -5.9207,
+          "y": 1.5115,
+          "isAnchor": false
+        },
+        {
+          "id": "v_816",
+          "x": -7.1048,
+          "y": 1.3097,
+          "isAnchor": false
+        },
+        {
+          "id": "v_817",
+          "x": -8.2889,
+          "y": 1.0813,
+          "isAnchor": false
+        },
+        {
+          "id": "v_818",
+          "x": -9.4731,
+          "y": 0.8308,
+          "isAnchor": false
+        },
+        {
+          "id": "v_819",
+          "x": -10.6572,
+          "y": 0.5635,
+          "isAnchor": false
+        },
+        {
+          "id": "v_820",
+          "x": -11.8413,
+          "y": 0.2846,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "lens",
+        "length": 26.05090295530687,
+        "width": 4.0,
+        "segments": 22
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          21.994325520614424,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 6.0,
+        "centerAngleRad": 3.141592653589793,
+        "angularSpanRad": 4.363323129985824,
+        "radialOffsetCm": 1.309090909090909,
+        "axisX": true
+      }
+    },
+    {
+      "id": "patch_821",
+      "name": "Hinge Corner Patch Left",
+      "offsetX": 72.0,
+      "offsetY": 19.0,
+      "vertices": [
+        {
+          "id": "v_824",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_825",
+          "x": -1.1102230246251565e-16,
+          "y": -5.75,
+          "isAnchor": true
+        },
+        {
+          "id": "v_826",
+          "x": 4.996940006486296,
+          "y": -5.749999999999999,
+          "isAnchor": true
+        },
+        {
+          "id": "v_827",
+          "x": 4.996940006486296,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_828",
+          "x": 4.996940006486296,
+          "y": 5.75,
+          "isAnchor": true
+        },
+        {
+          "id": "v_829",
+          "x": -2.220446049250313e-16,
+          "y": 5.75,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [
+        {
+          "id": "iline_834",
+          "name": "Stitch A 1",
+          "points": [
+            {
+              "x": -1.1102230246251565e-16,
+              "y": -5.75
+            },
+            {
+              "x": 2.498368597242473,
+              "y": 0.07647817384296629
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_835",
+          "name": "Stitch A 2",
+          "points": [
+            {
+              "x": 4.996940006486296,
+              "y": -5.749999999999999
+            },
+            {
+              "x": 2.498368597242473,
+              "y": 0.07647817384296629
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_836",
+          "name": "Stitch B 1",
+          "points": [
+            {
+              "x": -2.220446049250313e-16,
+              "y": 5.75
+            },
+            {
+              "x": 2.4983685972424725,
+              "y": -0.07647817384296632
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_837",
+          "name": "Stitch B 2",
+          "points": [
+            {
+              "x": 4.996940006486296,
+              "y": 5.75
+            },
+            {
+              "x": 2.4983685972424725,
+              "y": -0.07647817384296632
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        }
+      ],
+      "chamberIn": null,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "seamAllowanceCm": 0.0,
+      "patchLink": {
+        "mode": "seam-bridge",
+        "bridgedSeamId": "s_top_hinge_left",
+        "pieceAId": "arm_dist_tube",
+        "sideAIndex": 0,
+        "sideAReverse": false,
+        "outlineALineId": "iline_822",
+        "stitchALineIds": [
+          "iline_830",
+          "iline_831"
+        ],
+        "pieceBId": "arm_prox_tube",
+        "sideBIndex": 4,
+        "sideBReverse": true,
+        "outlineBLineId": "iline_823",
+        "stitchBLineIds": [
+          "iline_832",
+          "iline_833"
+        ],
+        "patchStitchALineIds": [
+          "iline_834",
+          "iline_835"
+        ],
+        "patchStitchBLineIds": [
+          "iline_836",
+          "iline_837"
+        ],
+        "stitch": "box-x"
+      }
+    },
+    {
+      "id": "patch_848",
+      "name": "Hinge Corner Patch Right",
+      "offsetX": 80.0,
+      "offsetY": 19.0,
+      "vertices": [
+        {
+          "id": "v_851",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_852",
+          "x": -2.6645352591003757e-15,
+          "y": -5.749999999999999,
+          "isAnchor": true
+        },
+        {
+          "id": "v_853",
+          "x": 4.996940006486295,
+          "y": -5.75,
+          "isAnchor": true
+        },
+        {
+          "id": "v_854",
+          "x": 4.9969400064862945,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_855",
+          "x": 4.9969400064862945,
+          "y": 5.75,
+          "isAnchor": true
+        },
+        {
+          "id": "v_856",
+          "x": 3.4416913763379853e-15,
+          "y": 5.75,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [
+        {
+          "id": "iline_861",
+          "name": "Stitch A 1",
+          "points": [
+            {
+              "x": -2.6645352591003757e-15,
+              "y": -5.749999999999999
+            },
+            {
+              "x": 2.4985714092438185,
+              "y": 0.07647817384296635
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_862",
+          "name": "Stitch A 2",
+          "points": [
+            {
+              "x": 4.996940006486295,
+              "y": -5.75
+            },
+            {
+              "x": 2.4985714092438185,
+              "y": 0.07647817384296635
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_863",
+          "name": "Stitch B 1",
+          "points": [
+            {
+              "x": 3.4416913763379853e-15,
+              "y": 5.75
+            },
+            {
+              "x": 2.4985714092438185,
+              "y": -0.0764781738429667
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        },
+        {
+          "id": "iline_864",
+          "name": "Stitch B 2",
+          "points": [
+            {
+              "x": 4.9969400064862945,
+              "y": 5.75
+            },
+            {
+              "x": 2.4985714092438185,
+              "y": -0.0764781738429667
+            }
+          ],
+          "pointAnchors": [
+            true,
+            true
+          ]
+        }
+      ],
+      "chamberIn": null,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "seamAllowanceCm": 0.0,
+      "patchLink": {
+        "mode": "seam-bridge",
+        "bridgedSeamId": "s_top_hinge_right",
+        "pieceAId": "arm_dist_tube",
+        "sideAIndex": 2,
+        "sideAReverse": false,
+        "outlineALineId": "iline_849",
+        "stitchALineIds": [
+          "iline_857",
+          "iline_858"
+        ],
+        "pieceBId": "arm_prox_tube",
+        "sideBIndex": 2,
+        "sideBReverse": true,
+        "outlineBLineId": "iline_850",
+        "stitchBLineIds": [
+          "iline_859",
+          "iline_860"
+        ],
+        "patchStitchALineIds": [
+          "iline_861",
+          "iline_862"
+        ],
+        "patchStitchBLineIds": [
+          "iline_863",
+          "iline_864"
+        ],
+        "stitch": "box-x"
+      }
+    }
+  ],
+  "seams": [
+    {
+      "id": "s_collar_long",
+      "name": "Collar Cylinder Seam",
+      "members": [
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_root_cap",
+      "name": "Root Cap Seam",
+      "members": [
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_root_cap",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_collar_prox",
+      "name": "Collar-to-Proximal Seam",
+      "members": [
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488",
+      "construction": "joined-fold"
+    },
+    {
+      "id": "s_prox_long",
+      "name": "Proximal Cylinder Seam",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_dist_long",
+      "name": "Distal Cylinder Seam",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_tip_cap",
+      "name": "Tip Cap Seam",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_tip_cap",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_top_hinge_left",
+      "name": "Top Hinge Seam Left",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_top_hinge_right",
+      "name": "Top Hinge Seam Right",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_pocket_hinge",
+      "name": "Pocket Walls Hinge Seam",
+      "members": [
+        {
+          "pieceId": "arm_dist_wall",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_wall",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857",
+      "construction": "joined-fold"
+    },
+    {
+      "id": "s_prox_pocket_3way",
+      "name": "Proximal Pocket 3-Way Seam",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_bottom_lens_1",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        },
+        {
+          "pieceId": "arm_prox_wall",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "s_lens_gore_1",
+      "name": "Bellows Lens Gore Seam 1-2",
+      "members": [
+        {
+          "pieceId": "arm_bottom_lens_1",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_bottom_lens_2",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "s_lens_gore_2",
+      "name": "Bellows Lens Gore Seam 2-3",
+      "members": [
+        {
+          "pieceId": "arm_bottom_lens_2",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_bottom_lens_3",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_dist_pocket_3way",
+      "name": "Distal Pocket 3-Way Seam",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_bottom_lens_3",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        },
+        {
+          "pieceId": "arm_dist_wall",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "seam_838",
+      "name": "Hinge Corner Patch Left (A-1)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "sideIndex": 0,
+          "internalLineId": "iline_822",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "seam_839",
+      "name": "Hinge Corner Patch Left (A-2)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "sideIndex": 1,
+          "internalLineId": "iline_822",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "seam_840",
+      "name": "Hinge Corner Patch Left (A-3)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "sideIndex": 2,
+          "internalLineId": "iline_822",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "seam_841",
+      "name": "Hinge Corner Patch Left (B-1)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "sideIndex": 2,
+          "internalLineId": "iline_823",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "seam_842",
+      "name": "Hinge Corner Patch Left (B-2)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "sideIndex": 1,
+          "internalLineId": "iline_823",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "seam_843",
+      "name": "Hinge Corner Patch Left (B-3)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "sideIndex": 0,
+          "internalLineId": "iline_823",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "seam_844",
+      "name": "Hinge Corner Patch Left (Stitch A1)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "internal",
+          "internalLineId": "iline_834",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "internalLineId": "iline_830",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "seam_845",
+      "name": "Hinge Corner Patch Left (Stitch A2)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "internal",
+          "internalLineId": "iline_835",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "internalLineId": "iline_831",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "seam_846",
+      "name": "Hinge Corner Patch Left (Stitch B1)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "internal",
+          "internalLineId": "iline_836",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "internalLineId": "iline_832",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "seam_847",
+      "name": "Hinge Corner Patch Left (Stitch B2)",
+      "members": [
+        {
+          "pieceId": "patch_821",
+          "kind": "internal",
+          "internalLineId": "iline_837",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "internalLineId": "iline_833",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "seam_865",
+      "name": "Hinge Corner Patch Right (A-1)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "sideIndex": 0,
+          "internalLineId": "iline_849",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "seam_866",
+      "name": "Hinge Corner Patch Right (A-2)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "sideIndex": 1,
+          "internalLineId": "iline_849",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "seam_867",
+      "name": "Hinge Corner Patch Right (A-3)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "sideIndex": 2,
+          "internalLineId": "iline_849",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "seam_868",
+      "name": "Hinge Corner Patch Right (B-1)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "sideIndex": 2,
+          "internalLineId": "iline_850",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "seam_869",
+      "name": "Hinge Corner Patch Right (B-2)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "sideIndex": 1,
+          "internalLineId": "iline_850",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "seam_870",
+      "name": "Hinge Corner Patch Right (B-3)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "sideIndex": 0,
+          "internalLineId": "iline_850",
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "seam_871",
+      "name": "Hinge Corner Patch Right (Stitch A1)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "internal",
+          "internalLineId": "iline_861",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "internalLineId": "iline_857",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "seam_872",
+      "name": "Hinge Corner Patch Right (Stitch A2)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "internal",
+          "internalLineId": "iline_862",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "internal",
+          "internalLineId": "iline_858",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "seam_873",
+      "name": "Hinge Corner Patch Right (Stitch B1)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "internal",
+          "internalLineId": "iline_863",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "internalLineId": "iline_859",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "seam_874",
+      "name": "Hinge Corner Patch Right (Stitch B2)",
+      "members": [
+        {
+          "pieceId": "patch_848",
+          "kind": "internal",
+          "internalLineId": "iline_864",
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "internal",
+          "internalLineId": "iline_860",
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    }
+  ],
+  "weights": [
+    {
+      "id": "arm_tip_weight",
+      "name": "2 kg Tip Payload",
+      "pieceId": "arm_tip_cap",
+      "x": 0.0,
+      "y": 0.0,
+      "radiusCm": 3.545454545454545,
+      "massKg": 2.0,
+      "enabled": true
+    }
+  ],
+  "simSettings": {
+    "contactEnabled": true,
+    "settleBeforeContact": false,
+    "settleSteps": 90,
+    "floorEnabled": false,
+    "pressPlateEnabled": false,
+    "pressPlateLoadN": 50.0,
+    "meshResolutionCm": 1.6,
+    "gravityEnabled": true,
+    "stabilizeBase": true,
+    "reservoirPressureKpa": 50.0,
+    "trueTimeDynamics": true
+  },
+  "snapToGrid": false,
+  "gridSizeCm": 1.0,
+  "globalLockSeamLengths": false,
+  "defaultSeamAllowanceCm": 1.5,
+  "showSeamAllowance": true
+}

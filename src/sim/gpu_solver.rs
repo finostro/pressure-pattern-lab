@@ -24,7 +24,7 @@ use crate::sim::solver::{
 };
 use crate::ui::colormap::parse_hex_rgb;
 
-const OGC_STATE_HEADER_U32S: usize = 4; // [0]=contact_cnt, [1]=cand_cnt, [2]=ogc_saturated, [3]=reserved, [4..4+n_v]=ogc_bounds
+const OGC_STATE_HEADER_U32S: usize = 5; // [0]=contact_cnt, [1]=cand_cnt, [2]=ogc_saturated, [3]=redet_active, [4]=any_clamped, [5..5+n_v]=bounds, [5+n_v..5+2*n_v]=partners
 const VT_SIDE_SLOTS: usize = 32;
 const EE_SIDE_SLOTS: usize = 32;
 const STATE_F32_COUNT: usize = 136; // [0..8] plate state, [8..40] live sealed P (Pa), [40..72] live sealed T (K), [72..104] live sealed m (kg), [104..136] live sealed flow_accum (kg/frame)
@@ -1011,7 +1011,7 @@ struct ComputePipelines {
     frame_reset_telemetry: wgpu::ComputePipeline,
     plate_predict: wgpu::ComputePipeline,
     stabilize_base: wgpu::ComputePipeline,
-    project_floor: wgpu::ComputePipeline,
+    stabilize_base_slider: wgpu::ComputePipeline,
     plate_clear_iter: wgpu::ComputePipeline,
     plate_accum: wgpu::ComputePipeline,
     plate_resolve: wgpu::ComputePipeline,
@@ -1023,9 +1023,13 @@ struct ComputePipelines {
     prepare_ogc_redetect_indirect: wgpu::ComputePipeline,
     project_floor_and_ogc_clamp: wgpu::ComputePipeline,
     ogc_post_fric_and_update_vel: wgpu::ComputePipeline,
+    ogc_react_distribute: wgpu::ComputePipeline,
+    ogc_react_apply: wgpu::ComputePipeline,
+    ogc_react_clear_flag: wgpu::ComputePipeline,
     lbvh_prep_clear: wgpu::ComputePipeline,
     lbvh_refit_karras: wgpu::ComputePipeline,
     contact_detect_all_lbvh: wgpu::ComputePipeline,
+    ogc_compute_asym_bounds: wgpu::ComputePipeline,
     csr_count_cands: wgpu::ComputePipeline,
     csr_scan_1wg: wgpu::ComputePipeline,
     csr_scatter_cands: wgpu::ComputePipeline,
@@ -1053,6 +1057,7 @@ struct ComputePipelines {
     reduce_weight_centroids: wgpu::ComputePipeline,
     build_seam_lines: wgpu::ComputePipeline,
     detect_mesh_intersections: wgpu::ComputePipeline,
+    clear_isect_flags: wgpu::ComputePipeline,
     frame_init_sealed_gas: wgpu::ComputePipeline,
     clear_substep_chamber_vols: wgpu::ComputePipeline,
     update_sealed_gas_substep: wgpu::ComputePipeline,
@@ -1229,7 +1234,7 @@ pub struct GpuInflatableSolver {
     stitch_color_plan: ColorPlan,
     bend_color_plan: ColorPlan,
     edge_color_plan: ColorPlan,
-    slot_flags: [u32; 8],
+    slot_flags: [u32; 16],
 
     // Core GPU Buffers
     sim_uniform_buf: wgpu::Buffer,
@@ -1243,6 +1248,8 @@ pub struct GpuInflatableSolver {
     csr_data_buf: wgpu::Buffer,
     vert_contact_force_buf: wgpu::Buffer,
     ogc_state_buf: wgpu::Buffer,
+    ogc_mom_buf: wgpu::Buffer,
+    ogc_react_buf: wgpu::Buffer,
     vel_buf: wgpu::Buffer,
     tri_aux_buf: wgpu::Buffer,
     vert_tri_csr_buf: wgpu::Buffer,
@@ -1288,6 +1295,7 @@ pub struct GpuInflatableSolver {
     bg_telemetry: wgpu::BindGroup,
     bg_seam_lines: wgpu::BindGroup,
     bg_isect: wgpu::BindGroup,
+    bg_ogc_react: wgpu::BindGroup,
     bg_gas: wgpu::BindGroup,
     live_gas_buf: wgpu::Buffer,
     gas_ctrl_buf: wgpu::Buffer,
@@ -1494,7 +1502,7 @@ impl GpuInflatableSolver {
             max_y = max_y.max(y);
         }
         let floor_y = if min_y.is_finite() {
-            min_y - 0.004
+            min_y - 0.004 - project.sim_settings.floor_offset_cm.max(0.0) * 0.01
         } else {
             -0.1
         };
@@ -1609,7 +1617,7 @@ impl GpuInflatableSolver {
             offset
         };
 
-        let mut slot_flags = [0u32; 8];
+        let mut slot_flags = [0u32; 16];
         for (f, dst) in slot_flags.iter_mut().enumerate() {
             *dst = push_arg(DispatchArg {
                 start: 0,
@@ -2084,6 +2092,7 @@ impl GpuInflatableSolver {
             &vec![[0.0_f32, 1.0, 0.0, 0.0]; n_v.max(1)],
             rw_storage,
         );
+        let isect_flags_buf = create_nonempty_buf(device, "isect_flags_buf", &vec![0u32; n_v.max(1)], rw_storage);
         let prim_geom_buf =
             create_nonempty_buf(device, "prim_geom_buf", &prim_geom_init, ro_storage);
         let lbvh_nodes_buf = create_nonempty_buf(
@@ -2104,12 +2113,46 @@ impl GpuInflatableSolver {
         let d_init = enforcement_thickness_m(&project.material, avg_edge_init);
         let rq_init = capture_radius_m(d_init, avg_edge_init);
         let init_ogc_b = ((OGC_GAMMA * rq_init).max(1e-5) as f32).to_bits();
-        let mut ogc_state_init = vec![0_u32; OGC_STATE_HEADER_U32S + n_v.max(1)];
-        for b in &mut ogc_state_init[OGC_STATE_HEADER_U32S..] {
+        let ogc_n_v = n_v.max(1);
+        let mut ogc_state_init = vec![0_u32; OGC_STATE_HEADER_U32S + 6 * ogc_n_v];
+        for b in &mut ogc_state_init[OGC_STATE_HEADER_U32S..OGC_STATE_HEADER_U32S + ogc_n_v] {
             *b = init_ogc_b;
+        }
+        for p in &mut ogc_state_init
+            [OGC_STATE_HEADER_U32S + ogc_n_v..OGC_STATE_HEADER_U32S + 3 * ogc_n_v]
+        {
+            *p = u32::MAX;
+        }
+        for b in &mut ogc_state_init
+            [OGC_STATE_HEADER_U32S + 3 * ogc_n_v..OGC_STATE_HEADER_U32S + 5 * ogc_n_v]
+        {
+            *b = init_ogc_b;
+        }
+        let default_mu_bits = (project.material.friction_mu() as f32).to_bits();
+        for (i, slot) in ogc_state_init
+            [OGC_STATE_HEADER_U32S + 5 * ogc_n_v..OGC_STATE_HEADER_U32S + 6 * ogc_n_v]
+            .iter_mut()
+            .enumerate()
+        {
+            *slot = mat_table
+                .vert_friction_mu
+                .get(i)
+                .map_or(default_mu_bits, |&mu| (mu as f32).to_bits());
         }
         let ogc_state_buf =
             create_nonempty_buf(device, "ogc_state_buf", &ogc_state_init, rw_storage);
+        let ogc_mom_buf = create_nonempty_buf(
+            device,
+            "ogc_mom_buf",
+            &vec![[0.0_f32; 4]; ogc_n_v],
+            rw_storage,
+        );
+        let ogc_react_buf = create_nonempty_buf(
+            device,
+            "ogc_react_buf",
+            &vec![0_i32; 4 * ogc_n_v],
+            rw_storage,
+        );
         let vert_cmeta_buf =
             create_nonempty_buf(device, "vert_cmeta_buf", &vert_cmeta_init, ro_storage);
         let candidates_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2410,6 +2453,7 @@ impl GpuInflatableSolver {
                 bgl_storage(4, true),
                 bgl_storage(5, false),
                 bgl_storage(6, false),
+                bgl_storage(7, true),
             ],
             &[
                 &sim_uniform_buf,
@@ -2419,6 +2463,7 @@ impl GpuInflatableSolver {
                 &base_stab_buf,
                 &state_f32_buf,
                 &state_atomic_buf,
+                &ogc_state_buf,
             ],
         );
         let (bgl_normals_tris, bg_normals_tris) = make_bg(
@@ -2454,6 +2499,7 @@ impl GpuInflatableSolver {
                 bgl_storage(2, false),
                 bgl_storage(3, false),
                 bgl_storage(4, false),
+                bgl_storage(5, false),
             ],
             &[
                 &sim_uniform_buf,
@@ -2461,6 +2507,7 @@ impl GpuInflatableSolver {
                 &contact_detect_pos_buf,
                 &ogc_state_buf,
                 &state_atomic_buf,
+                &ogc_mom_buf,
             ],
         );
         let (bgl_ogc_post, bg_ogc_post) = make_bg(
@@ -2474,6 +2521,7 @@ impl GpuInflatableSolver {
                 bgl_storage(5, false),
                 bgl_storage(6, false),
                 bgl_storage(7, false),
+                bgl_storage(8, false),
             ],
             &[
                 &sim_uniform_buf,
@@ -2484,6 +2532,30 @@ impl GpuInflatableSolver {
                 &ogc_state_buf,
                 &state_f32_buf,
                 &state_atomic_buf,
+                &ogc_mom_buf,
+            ],
+        );
+        let (bgl_ogc_react, bg_ogc_react) = make_bg(
+            "ogc_react",
+            &[
+                bgl_uniform(0, false),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, false),
+                bgl_storage(4, false),
+                bgl_storage(5, false),
+                bgl_storage(6, true),
+                bgl_storage(7, false),
+            ],
+            &[
+                &sim_uniform_buf,
+                &pos_buf,
+                &contact_detect_pos_buf,
+                &vel_buf,
+                &ogc_mom_buf,
+                &ogc_react_buf,
+                &prim_geom_buf,
+                &ogc_state_buf,
             ],
         );
         let (bgl_lbvh_refit, bg_lbvh_refit) = make_bg(
@@ -2662,6 +2734,7 @@ impl GpuInflatableSolver {
                 bgl_storage(4, true),
                 bgl_storage(5, false),
                 bgl_storage(6, false),
+                bgl_storage(7, true),
             ],
             &[
                 &sim_uniform_buf,
@@ -2671,6 +2744,7 @@ impl GpuInflatableSolver {
                 &bend_role_flags_buf,
                 &render_verts_buf,
                 &state_atomic_buf,
+                &isect_flags_buf,
             ],
         );
         let (bgl_telemetry, bg_telemetry) = make_bg(
@@ -2720,6 +2794,7 @@ impl GpuInflatableSolver {
                 bgl_storage(3, true),
                 bgl_storage(4, true),
                 bgl_storage(5, false),
+                bgl_storage(6, false),
             ],
             &[
                 &sim_uniform_buf,
@@ -2728,6 +2803,7 @@ impl GpuInflatableSolver {
                 &lbvh_nodes_buf,
                 &vert_cmeta_buf,
                 &state_atomic_buf,
+                &isect_flags_buf,
             ],
         );
         let failure_kernel = FailureAvgKernel::build(&mesh);
@@ -2895,12 +2971,7 @@ impl GpuInflatableSolver {
             ),
             plate_predict: make_pipeline(device, &shader, "plate_predict", &[&bgl_constraints]),
             stabilize_base: make_pipeline(device, &shader, "stabilize_base", &[&bgl_constraints]),
-            project_floor: make_pipeline(
-                device,
-                &shader,
-                "project_floor",
-                &[&bgl_constraints, &bgl_dispatch],
-            ),
+            stabilize_base_slider: make_pipeline(device, &shader, "stabilize_base_slider", &[&bgl_constraints]),
             plate_clear_iter: make_pipeline(
                 device,
                 &shader,
@@ -2938,7 +3009,12 @@ impl GpuInflatableSolver {
                 "compute_vert_normals",
                 &[&bgl_normals_verts],
             ),
-            clamp_ogc_pos: make_pipeline(device, &shader, "clamp_ogc_pos", &[&bgl_ogc]),
+            clamp_ogc_pos: make_pipeline(
+                device,
+                &shader,
+                "clamp_ogc_pos",
+                &[&bgl_ogc, &bgl_dispatch],
+            ),
             prepare_ogc_redetect_indirect: make_pipeline(
                 device,
                 &shader,
@@ -2957,6 +3033,24 @@ impl GpuInflatableSolver {
                 "ogc_post_fric_and_update_vel",
                 &[&bgl_ogc_post, &bgl_dispatch],
             ),
+            ogc_react_distribute: make_pipeline(
+                device,
+                &shader,
+                "ogc_react_distribute",
+                &[&bgl_ogc_react],
+            ),
+            ogc_react_apply: make_pipeline(
+                device,
+                &shader,
+                "ogc_react_apply",
+                &[&bgl_ogc_react],
+            ),
+            ogc_react_clear_flag: make_pipeline(
+                device,
+                &shader,
+                "ogc_react_clear_flag",
+                &[&bgl_ogc_react],
+            ),
             lbvh_prep_clear: make_pipeline(
                 device,
                 &shader,
@@ -2973,6 +3067,12 @@ impl GpuInflatableSolver {
                 device,
                 &shader,
                 "contact_detect_all_lbvh",
+                &[&bgl_contact_detect, &bgl_dispatch],
+            ),
+            ogc_compute_asym_bounds: make_pipeline(
+                device,
+                &shader,
+                "ogc_compute_asym_bounds",
                 &[&bgl_contact_detect, &bgl_dispatch],
             ),
             csr_count_cands: make_pipeline(
@@ -3137,6 +3237,7 @@ impl GpuInflatableSolver {
                 "detect_mesh_intersections",
                 &[&bgl_isect],
             ),
+            clear_isect_flags: make_pipeline(device, &shader, "clear_isect_flags", &[&bgl_isect]),
             frame_init_sealed_gas: make_pipeline(
                 device,
                 &shader,
@@ -3360,6 +3461,8 @@ impl GpuInflatableSolver {
             csr_data_buf,
             vert_contact_force_buf,
             ogc_state_buf,
+            ogc_mom_buf,
+            ogc_react_buf,
             vel_buf,
             tri_aux_buf,
             vert_tri_csr_buf,
@@ -3401,6 +3504,7 @@ impl GpuInflatableSolver {
             bg_telemetry,
             bg_seam_lines,
             bg_isect,
+            bg_ogc_react,
             bg_gas,
             live_gas_buf,
             gas_ctrl_buf,
@@ -3794,7 +3898,25 @@ impl GpuInflatableSolver {
                 .iter()
                 .zip(&self.mat_table.stitch_cloth_break_n_per_cm)
                 .any(|(a, b)| (a - b).abs() > 1e-6);
+        let fric_changed = new_table
+            .vert_friction_mu
+            .iter()
+            .zip(&self.mat_table.vert_friction_mu)
+            .any(|(a, b)| (a - b).abs() > 1e-6);
         self.mat_table = new_table;
+        if fric_changed && !self.mat_table.vert_friction_mu.is_empty() {
+            let ogc_n_v = self.mesh.num_vertices.max(1);
+            let mu_bits: Vec<u32> = self
+                .mat_table
+                .vert_friction_mu
+                .iter()
+                .map(|&mu| (mu as f32).to_bits())
+                .collect();
+            let byte_off = ((OGC_STATE_HEADER_U32S + 5 * ogc_n_v) * 4) as u64;
+            self.ctx
+                .queue
+                .write_buffer(&self.ogc_state_buf, byte_off, bytemuck::cast_slice(&mu_bits));
+        }
         if stitches_changed && !self.mesh.seam_stitches.is_empty() {
             let stitches_up: Vec<StitchGpu> = self
                 .mesh
@@ -4205,7 +4327,14 @@ impl GpuInflatableSolver {
             let d_contact = enforcement_thickness_m(&self.material, avg_edge);
             let r_query = capture_radius_m(d_contact, avg_edge);
             let init_ogc_b = ((OGC_GAMMA * r_query).max(1e-5) as f32).to_bits();
-            let ogc_reset = vec![init_ogc_b; n_v];
+            let nv1 = n_v.max(1);
+            let mut ogc_reset = vec![u32::MAX; 5 * nv1];
+            for b in &mut ogc_reset[..nv1] {
+                *b = init_ogc_b;
+            }
+            for b in &mut ogc_reset[3 * nv1..] {
+                *b = init_ogc_b;
+            }
             let ogc_byte_off = (OGC_STATE_HEADER_U32S * 4) as u64;
             self.ctx.queue.write_buffer(
                 &self.ogc_state_buf,
@@ -4226,6 +4355,8 @@ impl GpuInflatableSolver {
             enc.clear_buffer(&self.csr_data_buf, 0, None);
             enc.clear_buffer(&self.vert_contact_force_buf, 0, None);
             enc.clear_buffer(&self.ogc_state_buf, 0, Some((OGC_STATE_HEADER_U32S * 4) as u64));
+            enc.clear_buffer(&self.ogc_mom_buf, 0, None);
+            enc.clear_buffer(&self.ogc_react_buf, 0, None);
             self.ctx.queue.submit(Some(enc.finish()));
         }
         if n_t > 0 {
@@ -4747,6 +4878,9 @@ impl GpuInflatableSolver {
         if contact_allowed {
             ogc_flags |= 4;
         }
+        if self.step_count < self.seam_close_steps {
+            ogc_flags |= 8;
+        }
         let max_step_disp = ((avg_edge * 0.24).min(0.01)) * ov.disp_scale;
         let zip_cap = (max_step_disp * 0.5).max(d_contact * 0.75);
         let post_zip_cap = if !self.settings.contact_enabled || self.settings.true_time_dynamics {
@@ -5143,6 +5277,12 @@ impl GpuInflatableSolver {
                 if self.material.is_orthotropic() {
                     vf |= 1;
                 }
+                if self.settings.stabilize_base && !self.mesh.base_stabilize_vertices.is_empty() {
+                    vf |= 4;
+                    if self.settings.base_vertical_slider {
+                        vf |= 8;
+                    }
+                }
                 if !self.mesh.bending_pairs.is_empty() && uniforms.bend_alpha < 1e25 {
                     vf |= 2;
                 }
@@ -5195,6 +5335,8 @@ impl GpuInflatableSolver {
         if (contact_allowed != self.contact_was_allowed) || post_seam_zip_init {
             encoder.clear_buffer(&self.side_mem_all_buf, 0, Some(self.side_mem_active_bytes));
             encoder.clear_buffer(&self.ogc_state_buf, 0, Some((OGC_STATE_HEADER_U32S * 4) as u64));
+            encoder.clear_buffer(&self.ogc_mom_buf, 0, None);
+            encoder.clear_buffer(&self.ogc_react_buf, 0, None);
         }
         self.contact_was_allowed = contact_allowed;
 
@@ -5350,6 +5492,10 @@ impl GpuInflatableSolver {
                             ts_mark!("cd_sched_lbvh_query", {
                                 pass.set_pipeline(&self.pipelines.contact_detect_all_lbvh);
                                 pass.dispatch_workgroups(cd_wgs, 1, 1);
+                                if use_ogc {
+                                    pass.set_pipeline(&self.pipelines.ogc_compute_asym_bounds);
+                                    pass.dispatch_workgroups(wg_sort, 1, 1);
+                                }
                             });
 
                             ts_mark!("cd_sched_csr_build", {
@@ -5389,6 +5535,8 @@ impl GpuInflatableSolver {
                                 pass.set_bind_group(0, &self.bg_contact_detect, &[]);
                                 pass.set_pipeline(&self.pipelines.contact_detect_all_lbvh);
                                 pass.dispatch_workgroups(cd_wgs, 1, 1);
+                                pass.set_pipeline(&self.pipelines.ogc_compute_asym_bounds);
+                                pass.dispatch_workgroups(wg_sort, 1, 1);
 
                                 pass.set_bind_group(0, &self.bg_csr_build, &[]);
                                 if use_1wg_contact {
@@ -5470,6 +5618,9 @@ impl GpuInflatableSolver {
                             });
                             if track_cheb {
                                 vbd.dispatch_cheb_update(&mut pass, wg_v, it, !is_final_iter);
+                            }
+                            if is_final_iter {
+                                vbd.dispatch_rigid_com_project(&mut pass);
                             }
                             if is_last_sub && is_final_iter {
                                 ts_mark!("vbd_tensions", {
@@ -5599,28 +5750,35 @@ impl GpuInflatableSolver {
                                 && n_bs > 0
                                 && (!vbd_active || is_final_iter)
                             {
-                                pass.set_pipeline(&self.pipelines.stabilize_base);
-                                pass.set_bind_group(0, &self.bg_constraints, &[]);
-                                pass.dispatch_workgroups(n_bs.div_ceil(64), 1, 1);
+                                if self.settings.base_vertical_slider {
+                                    pass.set_pipeline(&self.pipelines.stabilize_base_slider);
+                                    pass.set_bind_group(0, &self.bg_constraints, &[]);
+                                    pass.dispatch_workgroups(1, 1, 1);
+                                } else {
+                                    pass.set_pipeline(&self.pipelines.stabilize_base);
+                                    pass.set_bind_group(0, &self.bg_constraints, &[]);
+                                    pass.dispatch_workgroups(n_bs.div_ceil(64), 1, 1);
+                                }
                             }
 
+                            let do_ogc_iter = use_ogc && (!vbd_active || is_final_iter);
                             if !self.settings.press_plate_enabled {
-                                if self.settings.floor_enabled || use_ogc {
-                                    let f_flag = usize::from(self.settings.floor_enabled && it == 0)
-                                        | (usize::from(self.settings.floor_enabled) << 1)
-                                        | (usize::from(use_ogc) << 2);
+                                if self.settings.floor_enabled || do_ogc_iter {
+                                    let f_flag = (usize::from(self.settings.floor_enabled) << 1)
+                                        | (usize::from(do_ogc_iter) << 2)
+                                        | (usize::from(do_ogc_iter) << 3);
                                     pass.set_pipeline(&self.pipelines.project_floor_and_ogc_clamp);
                                     pass.set_bind_group(0, &self.bg_ogc_post, &[]);
                                     pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flags[f_flag]]);
                                     pass.dispatch_workgroups(wg_v, 1, 1);
                                 }
                             } else {
-                            // 3e. Floor plane (Coulomb friction once per substep: it == 0)
+                            // 3e. Floor plane (accumulates total substep penetration in ogc_mom.w;
+                            //     once-per-substep per-vertex Coulomb friction runs in ogc_post_fric_and_update_vel)
                             if self.settings.floor_enabled {
-                                let floor_flag = self.slot_flags[usize::from(it == 0)];
-                                pass.set_pipeline(&self.pipelines.project_floor);
-                                pass.set_bind_group(0, &self.bg_constraints, &[]);
-                                pass.set_bind_group(1, &self.bg_dispatch_arg, &[floor_flag]);
+                                pass.set_pipeline(&self.pipelines.project_floor_and_ogc_clamp);
+                                pass.set_bind_group(0, &self.bg_ogc_post, &[]);
+                                pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flags[2]]);
                                 pass.dispatch_workgroups(wg_v, 1, 1);
                             }
 
@@ -5640,9 +5798,14 @@ impl GpuInflatableSolver {
                             pass.set_bind_group(1, &self.bg_dispatch_arg, &[clamp_flag]);
                             pass.dispatch_workgroups(wg_v, 1, 1);
 
-                                if use_ogc {
+                                if do_ogc_iter {
                                     pass.set_pipeline(&self.pipelines.clamp_ogc_pos);
                                     pass.set_bind_group(0, &self.bg_ogc, &[]);
+                                    pass.set_bind_group(
+                                        1,
+                                        &self.bg_dispatch_arg,
+                                        &[self.slot_flags[1]],
+                                    );
                                     pass.dispatch_workgroups(wg_v, 1, 1);
                                 }
                             }
@@ -5689,7 +5852,7 @@ impl GpuInflatableSolver {
                     });
                 }
 
-                // 4. Fused post-friction OGC clamp/sat + velocity update + contact damping
+                // 4. Fused post-friction OGC clamp + saturation + velocity update + argmin-partner momentum reaction + contact damping
                 ts_mark!("vel_and_damp", {
                     let post_flags = usize::from(use_ogc && contact_allowed && n_t > 0 && has_friction)
                         | (usize::from(use_ogc) << 1);
@@ -5697,6 +5860,16 @@ impl GpuInflatableSolver {
                     pass.set_bind_group(0, &self.bg_ogc_post, &[]);
                     pass.set_bind_group(1, &self.bg_dispatch_arg, &[self.slot_flags[post_flags]]);
                     pass.dispatch_workgroups(wg_v, 1, 1);
+
+                    if use_ogc && n_t > 0 && self.step_count >= self.seam_close_steps {
+                        pass.set_bind_group(0, &self.bg_ogc_react, &[]);
+                        pass.set_pipeline(&self.pipelines.ogc_react_distribute);
+                        pass.dispatch_workgroups(wg_v, 1, 1);
+                        pass.set_pipeline(&self.pipelines.ogc_react_apply);
+                        pass.dispatch_workgroups(wg_v, 1, 1);
+                        pass.set_pipeline(&self.pipelines.ogc_react_clear_flag);
+                        pass.dispatch_workgroups(1, 1, 1);
+                    }
 
                     // 4a. Galilean-invariant pairwise contact damping + last-substep telemetry (reuses vcf.w!)
                     if contact_allowed && n_t > 0 {
@@ -5852,8 +6025,11 @@ impl GpuInflatableSolver {
                     pass.set_pipeline(&self.pipelines.lbvh_refit_karras);
                     pass.dispatch_workgroups(wg_t, 1, 1);
 
-                    pass.set_pipeline(&self.pipelines.detect_mesh_intersections);
+                    pass.set_pipeline(&self.pipelines.clear_isect_flags);
                     pass.set_bind_group(0, &self.bg_isect, &[]);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
+
+                    pass.set_pipeline(&self.pipelines.detect_mesh_intersections);
                     pass.dispatch_workgroups(wg_e, 1, 1);
                 });
             }
@@ -6473,6 +6649,31 @@ impl GpuInflatableSolver {
             .into_iter()
             .map(|v| [v[0] as f64, v[1] as f64, v[2] as f64])
             .collect()
+    }
+
+    /// Per-vertex render colors from the zero-copy VBO (diagnostics/tests).
+    pub fn readback_render_colors(&self) -> Vec<[f32; 3]> {
+        let n_v = self.mesh.num_vertices;
+        if n_v == 0 {
+            return Vec::new();
+        }
+        let byte_size = (n_v * std::mem::size_of::<RenderVertexGpu>()) as u64;
+        let staging = self.ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render_colors_readback"),
+            size: byte_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render_colors_copy") });
+        encoder.copy_buffer_to_buffer(&self.render_verts_buf, 0, &staging, 0, byte_size);
+        self.ctx.queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
+        let view = staging.slice(..).get_mapped_range().unwrap();
+        let verts: Vec<RenderVertexGpu> = bytemuck::cast_slice(&view).to_vec();
+        drop(view);
+        staging.unmap();
+        verts.iter().map(|v| [v.r, v.g, v.b]).collect()
     }
 
     fn readback_vec4_buffer(&self, src: &wgpu::Buffer, count: usize) -> Vec<[f32; 4]> {

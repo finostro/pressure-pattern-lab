@@ -2205,10 +2205,12 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
 #[test]
 fn verify_fabric_preset_parameters_physical_bounds() {
     let presets = fabric_presets();
-    assert_eq!(presets.len(), 5);
+    assert_eq!(presets.len(), 6);
     for m in &presets {
+        let is_rubber = m.id.contains("rubber");
+        let max_gsm = if is_rubber { 750.0 } else { 450.0 };
         assert!(
-            m.areal_density_gsm >= 40.0 && m.areal_density_gsm <= 450.0,
+            m.areal_density_gsm >= 40.0 && m.areal_density_gsm <= max_gsm,
             "{} gsm={}",
             m.name,
             m.areal_density_gsm
@@ -2241,13 +2243,22 @@ fn verify_fabric_preset_parameters_physical_bounds() {
         let wr = m.weft_ratio();
         assert!((0.65..=1.05).contains(&wr), "{} weft_ratio={wr}", m.name);
         let br = m.bias_ratio();
-        assert!((0.05..=0.25).contains(&br), "{} bias_ratio={br}", m.name);
+        let max_br = if is_rubber { 0.40 } else { 0.25 };
+        assert!((0.05..=max_br).contains(&br), "{} bias_ratio={br}", m.name);
         let lock = m.shear_lock();
         assert!(
             (28.0..=45.0).contains(&lock),
             "{} shear_lock={lock}",
             m.name
         );
+        if is_rubber {
+            assert!(
+                m.friction_mu() >= 0.9 && m.friction_mu() <= 1.5,
+                "{} friction_mu={}",
+                m.name,
+                m.friction_mu()
+            );
+        }
     }
 }
 

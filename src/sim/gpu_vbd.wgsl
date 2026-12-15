@@ -901,6 +901,68 @@ fn vbd_cheb_update(@builtin(global_invocation_id) gid: vec3<u32>) {
     vbd_state_rw[2u * n_v + i] = vec4<f32>(x_k, 0.0);
 }
 
+var<workgroup> sm_com_r: array<vec4<f32>, 256>;
+var<workgroup> sm_com_pin: array<u32, 256>;
+var<workgroup> sm_com_shift: vec4<f32>;
+
+// Exact 3-DOF rigid-body translation subspace projection of VBD's substep energy:
+//   min_c E(x + c) => c* = -sum_i (m_i/h^2 * (x_i - y_i) - f_ext_i) / sum_i (m_i/h^2)
+// Eliminates incomplete Gauss-Seidel linear-momentum drift on free/slider bodies in 1 WG (~3 us)
+// while strictly decreasing VBD's energy functional and preserving all internal strains identically.
+@compute @workgroup_size(256)
+fn vbd_rigid_com_project(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let tid = lid.x;
+    let has_base = (u_vbd.flags & 4u) != 0u;
+    let is_slider = (u_vbd.flags & 8u) != 0u;
+    // Fixed 3-axis base mount legitimately absorbs net force; skip unless free or vertical slider.
+    if (has_base && !is_slider) { return; }
+    let n_v = u_sim.num_verts;
+    var r_acc = vec3<f32>(0.0);
+    var m_acc = 0.0;
+    var any_pin = 0u;
+    for (var i = tid; i < n_v; i = i + 256u) {
+        let p4 = pos_rw[i];
+        if (p4.w <= 0.0) {
+            any_pin = 1u;
+            continue;
+        }
+        let y4 = vbd_state_rw[i];
+        let f_ext = vbd_state_rw[n_v + i].xyz;
+        r_acc = r_acc + (y4.w * (p4.xyz - y4.xyz) - f_ext);
+        m_acc = m_acc + y4.w;
+    }
+    sm_com_r[tid] = vec4<f32>(r_acc, m_acc);
+    sm_com_pin[tid] = any_pin;
+    workgroupBarrier();
+
+    for (var s = 128u; s > 0u; s = s >> 1u) {
+        if (tid < s) {
+            sm_com_r[tid] = sm_com_r[tid] + sm_com_r[tid + s];
+            sm_com_pin[tid] = sm_com_pin[tid] | sm_com_pin[tid + s];
+        }
+        workgroupBarrier();
+    }
+
+    if (tid == 0u) {
+        let tot = sm_com_r[0];
+        if (sm_com_pin[0] == 0u && tot.w > 1e-12) {
+            let raw = -tot.xyz / tot.w;
+            let shift = select(raw, vec3<f32>(0.0, raw.y, 0.0), is_slider);
+            sm_com_shift = vec4<f32>(shift, 1.0);
+        } else {
+            sm_com_shift = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+    workgroupBarrier();
+
+    let sh = sm_com_shift;
+    if (sh.w <= 0.5) { return; }
+    for (var i = tid; i < n_v; i = i + 256u) {
+        let p4 = pos_rw[i];
+        pos_rw[i] = vec4<f32>(p4.xyz + sh.xyz, p4.w);
+    }
+}
+
 // ============================================================================
 // Bind Group 0 (Post-Frame Tension Writer)
 // ============================================================================

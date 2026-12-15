@@ -29,6 +29,8 @@ pub struct MatParams {
     pub seam_slip_gap_m: f64,
     /// Seam micro-leakage equivalent orifice area per meter of seam length (m²/m).
     pub seam_leak_m2_per_m: f64,
+    /// Surface Coulomb friction coefficient μ (floor / press plate / contact).
+    pub friction_mu: f64,
 }
 
 pub fn e_warp_of(m: &FabricMaterial) -> f64 {
@@ -68,6 +70,7 @@ impl MatParams {
             seam_k_per_m: m.seam_k_per_m(),
             seam_slip_gap_m: m.seam_slip_gap_m(),
             seam_leak_m2_per_m: m.seam_leak_area_m2_per_m(),
+            friction_mu: m.friction_mu(),
         }
     }
 
@@ -91,6 +94,8 @@ pub struct MaterialTable {
     pub hinge_scale: Vec<f64>,
     /// Real nodal fabric mass in kg.
     pub vert_true_mass: Vec<f64>,
+    /// Per-vertex surface Coulomb friction coefficient μ from each vertex's piece material.
+    pub vert_friction_mu: Vec<f64>,
     /// Per-piece-range material index (matches `mesh.piece_ranges`).
     pub range_mat: Vec<u32>,
     /// Per-stitch stiffness in N/m (`k_line * spacing_m * stiffness_scale`), resolution-independent.
@@ -214,6 +219,9 @@ impl MaterialTable {
                 (mesh.vert_area[v].max(1e-5) * gsm).max(1e-6)
             })
             .collect();
+        let vert_friction_mu = (0..mesh.num_vertices)
+            .map(|v| mats[mat_of_range(mesh.vert_piece_idx[v])].friction_mu)
+            .collect();
 
         let mut stitch_k = Vec::with_capacity(mesh.seam_stitches.len());
         let mut stitch_slip_gap = Vec::with_capacity(mesh.seam_stitches.len());
@@ -277,6 +285,7 @@ impl MaterialTable {
             edge_scale,
             hinge_scale,
             vert_true_mass,
+            vert_friction_mu,
             range_mat,
             stitch_k,
             stitch_slip_gap,

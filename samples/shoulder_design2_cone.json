@@ -1,0 +1,7231 @@
+{
+  "version": 1,
+  "name": "Shoulder Design 2: One Joint, Four Pockets Around (Experimental)",
+  "description": "Prox/dist tubes closed by 3 cm shallow cones meeting at a central pivot; four quadrant pockets (bottom C2 flex up, top C3 flex down, -z C4 side +, +z C5 side -) skinned by 3 truncated lens gores, separated by slack triangular dividers. C1 = main tubes.",
+  "material": {
+    "id": "tpu-nylon-210d",
+    "name": "TPU-Coated Nylon (210D)",
+    "description": "Airtight heat-sealable inflatable robotics/packraft fabric (~240 gsm); strip break ~190 N/cm, lap weld/sewn+taped ~120 N/cm",
+    "tensileStiffnessNPerMm": 160.0,
+    "arealDensityGsm": 240.0,
+    "thicknessMm": 0.32,
+    "seamBreakStrengthNPerCm": 120.0,
+    "clothBreakStrengthNPerCm": 190.0,
+    "highStrainPct": 3.5,
+    "bendingFactor": 0.28,
+    "orthotropicEnabled": true,
+    "weftStiffnessRatio": 0.92,
+    "biasShearRatio": 0.18,
+    "shearLockDeg": 32.0,
+    "contactFriction": 0.36
+  },
+  "chambers": [
+    {
+      "id": 1,
+      "name": "Chamber 1 (Main Tubes)",
+      "pressureKPa": 20.0,
+      "color": "#2563EB",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    },
+    {
+      "id": 2,
+      "name": "Chamber 2 (Bottom Pocket (Flex Up))",
+      "pressureKPa": 0.0,
+      "color": "#10B981",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    },
+    {
+      "id": 3,
+      "name": "Chamber 3 (Top Pocket (Flex Down))",
+      "pressureKPa": 0.0,
+      "color": "#F59E0B",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    },
+    {
+      "id": 4,
+      "name": "Chamber 4 (-Z Pocket (Side +))",
+      "pressureKPa": 0.0,
+      "color": "#EC4899",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    },
+    {
+      "id": 5,
+      "name": "Chamber 5 (+Z Pocket (Side -))",
+      "pressureKPa": 0.0,
+      "color": "#8B5CF6",
+      "sealed": false,
+      "valveOrificeMm": 2.0,
+      "hoseInnerDiamMm": 4.0,
+      "hoseLengthM": 1.0
+    }
+  ],
+  "pieces": [
+    {
+      "id": "arm_root_collar",
+      "name": "Root Mounting Collar (Fixed)",
+      "offsetX": 0.0,
+      "offsetY": -12.0,
+      "vertices": [
+        {
+          "id": "v_1",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_2",
+          "x": 34.55751918948772,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_3",
+          "x": 34.55751918948772,
+          "y": 7.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_4",
+          "x": 0.0,
+          "y": 7.0,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "rect",
+        "width": 34.55751918948772,
+        "height": 7.0
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 5.5,
+        "originCm": [
+          0.0,
+          60.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.7853981633974483,
+        "xSign": 1,
+        "normalOutward": true
+      },
+      "isBase": true
+    },
+    {
+      "id": "arm_root_cap",
+      "name": "Root Cap (Fixed Mount)",
+      "offsetX": -12.5,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "v_5",
+          "x": 5.5,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_6",
+          "x": 5.4164,
+          "y": 0.9551,
+          "isAnchor": false
+        },
+        {
+          "id": "v_7",
+          "x": 5.1683,
+          "y": 1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_8",
+          "x": 4.7631,
+          "y": 2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_9",
+          "x": 4.2132,
+          "y": 3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_10",
+          "x": 3.5353,
+          "y": 4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_11",
+          "x": 2.75,
+          "y": 4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_12",
+          "x": 1.8811,
+          "y": 5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_13",
+          "x": 0.9551,
+          "y": 5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_14",
+          "x": 0.0,
+          "y": 5.5,
+          "isAnchor": false
+        },
+        {
+          "id": "v_15",
+          "x": -0.9551,
+          "y": 5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_16",
+          "x": -1.8811,
+          "y": 5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_17",
+          "x": -2.75,
+          "y": 4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_18",
+          "x": -3.5353,
+          "y": 4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_19",
+          "x": -4.2132,
+          "y": 3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_20",
+          "x": -4.7631,
+          "y": 2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_21",
+          "x": -5.1683,
+          "y": 1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_22",
+          "x": -5.4164,
+          "y": 0.9551,
+          "isAnchor": false
+        },
+        {
+          "id": "v_23",
+          "x": -5.5,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_24",
+          "x": -5.4164,
+          "y": -0.9551,
+          "isAnchor": false
+        },
+        {
+          "id": "v_25",
+          "x": -5.1683,
+          "y": -1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_26",
+          "x": -4.7631,
+          "y": -2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_27",
+          "x": -4.2132,
+          "y": -3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_28",
+          "x": -3.5353,
+          "y": -4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_29",
+          "x": -2.75,
+          "y": -4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_30",
+          "x": -1.8811,
+          "y": -5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_31",
+          "x": -0.9551,
+          "y": -5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_32",
+          "x": -0.0,
+          "y": -5.5,
+          "isAnchor": false
+        },
+        {
+          "id": "v_33",
+          "x": 0.9551,
+          "y": -5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_34",
+          "x": 1.8811,
+          "y": -5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_35",
+          "x": 2.75,
+          "y": -4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_36",
+          "x": 3.5353,
+          "y": -4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_37",
+          "x": 4.2132,
+          "y": -3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_38",
+          "x": 4.7631,
+          "y": -2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_39",
+          "x": 5.1683,
+          "y": -1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_40",
+          "x": 5.4164,
+          "y": -0.9551,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 5.5,
+        "segments": 36
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          0.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          0.7071067811865476,
+          0.7071067811865475
+        ],
+        "axisY": [
+          0.0,
+          0.7071067811865475,
+          -0.7071067811865476
+        ]
+      },
+      "isBase": true
+    },
+    {
+      "id": "arm_prox_tube",
+      "name": "Proximal Tube",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "pt_a",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pt_b",
+          "x": 34.55751918948772,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pe40",
+          "x": 34.55751918948772,
+          "y": 12.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pe39",
+          "x": 33.693581209750526,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe38",
+          "x": 32.82964323001333,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe37",
+          "x": 31.96570525027614,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe36",
+          "x": 31.10176727053895,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe35",
+          "x": 30.237829290801756,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe34",
+          "x": 29.37389131106456,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe33",
+          "x": 28.50995333132737,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe32",
+          "x": 27.646015351590176,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe31",
+          "x": 26.782077371852985,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe30",
+          "x": 25.91813939211579,
+          "y": 12.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pe29",
+          "x": 25.054201412378596,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe28",
+          "x": 24.190263432641405,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe27",
+          "x": 23.32632545290421,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe26",
+          "x": 22.46238747316702,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe25",
+          "x": 21.598449493429825,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe24",
+          "x": 20.73451151369263,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe23",
+          "x": 19.87057353395544,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe22",
+          "x": 19.006635554218246,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe21",
+          "x": 18.142697574481055,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe20",
+          "x": 17.27875959474386,
+          "y": 12.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pe19",
+          "x": 16.414821615006666,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe18",
+          "x": 15.550883635269475,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe17",
+          "x": 14.68694565553228,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe16",
+          "x": 13.823007675795088,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe15",
+          "x": 12.959069696057895,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe14",
+          "x": 12.095131716320703,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe13",
+          "x": 11.23119373658351,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe12",
+          "x": 10.367255756846316,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe11",
+          "x": 9.503317777109123,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe10",
+          "x": 8.63937979737193,
+          "y": 12.0,
+          "isAnchor": true
+        },
+        {
+          "id": "pe9",
+          "x": 7.7754418176347375,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe8",
+          "x": 6.911503837897544,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe7",
+          "x": 6.047565858160351,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe6",
+          "x": 5.183627878423158,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe5",
+          "x": 4.319689898685965,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe4",
+          "x": 3.455751918948772,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe3",
+          "x": 2.591813939211579,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe2",
+          "x": 1.727875959474386,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe1",
+          "x": 0.863937979737193,
+          "y": 12.0,
+          "isAnchor": false
+        },
+        {
+          "id": "pe0",
+          "x": 0.0,
+          "y": 12.0,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 5.5,
+        "originCm": [
+          7.0,
+          60.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.7853981633974483,
+        "xSign": 1,
+        "normalOutward": true
+      }
+    },
+    {
+      "id": "arm_dist_tube",
+      "name": "Distal Tube",
+      "offsetX": 0.0,
+      "offsetY": 24.0,
+      "vertices": [
+        {
+          "id": "ds0",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "ds1",
+          "x": 0.863937979737193,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds2",
+          "x": 1.727875959474386,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds3",
+          "x": 2.591813939211579,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds4",
+          "x": 3.455751918948772,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds5",
+          "x": 4.319689898685965,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds6",
+          "x": 5.183627878423158,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds7",
+          "x": 6.047565858160351,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds8",
+          "x": 6.911503837897544,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds9",
+          "x": 7.7754418176347375,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds10",
+          "x": 8.63937979737193,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "ds11",
+          "x": 9.503317777109123,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds12",
+          "x": 10.367255756846316,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds13",
+          "x": 11.23119373658351,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds14",
+          "x": 12.095131716320703,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds15",
+          "x": 12.959069696057895,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds16",
+          "x": 13.823007675795088,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds17",
+          "x": 14.68694565553228,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds18",
+          "x": 15.550883635269475,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds19",
+          "x": 16.414821615006666,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds20",
+          "x": 17.27875959474386,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "ds21",
+          "x": 18.142697574481055,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds22",
+          "x": 19.006635554218246,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds23",
+          "x": 19.87057353395544,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds24",
+          "x": 20.73451151369263,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds25",
+          "x": 21.598449493429825,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds26",
+          "x": 22.46238747316702,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds27",
+          "x": 23.32632545290421,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds28",
+          "x": 24.190263432641405,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds29",
+          "x": 25.054201412378596,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds30",
+          "x": 25.91813939211579,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "ds31",
+          "x": 26.782077371852985,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds32",
+          "x": 27.646015351590176,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds33",
+          "x": 28.50995333132737,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds34",
+          "x": 29.37389131106456,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds35",
+          "x": 30.237829290801756,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds36",
+          "x": 31.10176727053895,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds37",
+          "x": 31.96570525027614,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds38",
+          "x": 32.82964323001333,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds39",
+          "x": 33.693581209750526,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "ds40",
+          "x": 34.55751918948772,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_c",
+          "x": 34.55751918948772,
+          "y": 33.0,
+          "isAnchor": true
+        },
+        {
+          "id": "dt_0",
+          "x": 0.0,
+          "y": 33.0,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "cylinder-x",
+        "radiusCm": 5.5,
+        "originCm": [
+          25.0,
+          60.0,
+          0.0
+        ],
+        "angleOffsetRad": 0.7853981633974483,
+        "xSign": 1,
+        "normalOutward": true
+      }
+    },
+    {
+      "id": "arm_tip_cap",
+      "name": "Tip Cap",
+      "offsetX": 47.05751918948772,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "v_49",
+          "x": 5.5,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "v_50",
+          "x": 5.4164,
+          "y": 0.9551,
+          "isAnchor": false
+        },
+        {
+          "id": "v_51",
+          "x": 5.1683,
+          "y": 1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_52",
+          "x": 4.7631,
+          "y": 2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_53",
+          "x": 4.2132,
+          "y": 3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_54",
+          "x": 3.5353,
+          "y": 4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_55",
+          "x": 2.75,
+          "y": 4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_56",
+          "x": 1.8811,
+          "y": 5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_57",
+          "x": 0.9551,
+          "y": 5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_58",
+          "x": 0.0,
+          "y": 5.5,
+          "isAnchor": false
+        },
+        {
+          "id": "v_59",
+          "x": -0.9551,
+          "y": 5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_60",
+          "x": -1.8811,
+          "y": 5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_61",
+          "x": -2.75,
+          "y": 4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_62",
+          "x": -3.5353,
+          "y": 4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_63",
+          "x": -4.2132,
+          "y": 3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_64",
+          "x": -4.7631,
+          "y": 2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_65",
+          "x": -5.1683,
+          "y": 1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_66",
+          "x": -5.4164,
+          "y": 0.9551,
+          "isAnchor": false
+        },
+        {
+          "id": "v_67",
+          "x": -5.5,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "v_68",
+          "x": -5.4164,
+          "y": -0.9551,
+          "isAnchor": false
+        },
+        {
+          "id": "v_69",
+          "x": -5.1683,
+          "y": -1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_70",
+          "x": -4.7631,
+          "y": -2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_71",
+          "x": -4.2132,
+          "y": -3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_72",
+          "x": -3.5353,
+          "y": -4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_73",
+          "x": -2.75,
+          "y": -4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_74",
+          "x": -1.8811,
+          "y": -5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_75",
+          "x": -0.9551,
+          "y": -5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_76",
+          "x": -0.0,
+          "y": -5.5,
+          "isAnchor": false
+        },
+        {
+          "id": "v_77",
+          "x": 0.9551,
+          "y": -5.4164,
+          "isAnchor": false
+        },
+        {
+          "id": "v_78",
+          "x": 1.8811,
+          "y": -5.1683,
+          "isAnchor": false
+        },
+        {
+          "id": "v_79",
+          "x": 2.75,
+          "y": -4.7631,
+          "isAnchor": false
+        },
+        {
+          "id": "v_80",
+          "x": 3.5353,
+          "y": -4.2132,
+          "isAnchor": false
+        },
+        {
+          "id": "v_81",
+          "x": 4.2132,
+          "y": -3.5353,
+          "isAnchor": false
+        },
+        {
+          "id": "v_82",
+          "x": 4.7631,
+          "y": -2.75,
+          "isAnchor": false
+        },
+        {
+          "id": "v_83",
+          "x": 5.1683,
+          "y": -1.8811,
+          "isAnchor": false
+        },
+        {
+          "id": "v_84",
+          "x": 5.4164,
+          "y": -0.9551,
+          "isAnchor": false
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": null,
+      "parametric": {
+        "type": "circle",
+        "radius": 5.5,
+        "segments": 36
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          58.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          0.7071067811865476,
+          0.7071067811865475
+        ],
+        "axisY": [
+          0.0,
+          -0.7071067811865475,
+          0.7071067811865476
+        ]
+      }
+    },
+    {
+      "id": "cone_prox_top",
+      "name": "Proximal Cone top",
+      "offsetX": 49.55751918948772,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 3,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          -0.4788521306805733,
+          0.8778955729143844,
+          0.0
+        ],
+        "axisY": [
+          0.0,
+          -0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": "cone_dist_top",
+      "name": "Distal Cone top",
+      "offsetX": 49.55751918948772,
+      "offsetY": 14.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 3,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.4788521306805733,
+          0.8778955729143844,
+          0.0
+        ],
+        "axisY": [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      }
+    },
+    {
+      "id": "gore_top_1",
+      "name": "Bellows Gore top 1/3",
+      "offsetX": 49.55751918948772,
+      "offsetY": 30.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3894524077990807,
+          "y": -1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7789048155981614,
+          "y": -1.3908662784207149,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.168357223397242,
+          "y": -1.4577075065009433,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5578096311963228,
+          "y": -1.5203204087277988,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9472620389954034,
+          "y": -1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.336714446794484,
+          "y": -1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.726166854593565,
+          "y": -1.6706267664155905,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1156192623926455,
+          "y": -1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.505071670191726,
+          "y": -1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.894524077990807,
+          "y": -1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.283976485789887,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.673428893588968,
+          "y": -1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.062881301388049,
+          "y": -1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.45233370918713,
+          "y": -1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.84178611698621,
+          "y": -1.6706267664155907,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.231238524785291,
+          "y": -1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.620690932584371,
+          "y": -1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.010143340383452,
+          "y": -1.5203204087277986,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.3995957481825325,
+          "y": -1.457707506500943,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.789048155981614,
+          "y": -1.390866278420715,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.178500563780695,
+          "y": -1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.567952971579775,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.567952971579775,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.178500563780695,
+          "y": 1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.789048155981614,
+          "y": 1.390866278420715,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.3995957481825325,
+          "y": 1.457707506500943,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.010143340383452,
+          "y": 1.5203204087277986,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.620690932584371,
+          "y": 1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.231238524785291,
+          "y": 1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.84178611698621,
+          "y": 1.6706267664155907,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.45233370918713,
+          "y": 1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.062881301388049,
+          "y": 1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.673428893588968,
+          "y": 1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.283976485789887,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.894524077990807,
+          "y": 1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.505071670191726,
+          "y": 1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1156192623926455,
+          "y": 1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.726166854593565,
+          "y": 1.6706267664155905,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.336714446794484,
+          "y": 1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9472620389954034,
+          "y": 1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5578096311963228,
+          "y": 1.5203204087277988,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.168357223397242,
+          "y": 1.4577075065009433,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7789048155981614,
+          "y": 1.3908662784207149,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3894524077990807,
+          "y": 1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.25,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 3,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          18.666666666666668,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 0.0,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_top_2",
+      "name": "Bellows Gore top 2/3",
+      "offsetX": 49.55751918948772,
+      "offsetY": 38.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3894524077990807,
+          "y": -1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7789048155981614,
+          "y": -1.3908662784207149,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.168357223397242,
+          "y": -1.4577075065009433,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5578096311963228,
+          "y": -1.5203204087277988,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9472620389954034,
+          "y": -1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.336714446794484,
+          "y": -1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.726166854593565,
+          "y": -1.6706267664155905,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1156192623926455,
+          "y": -1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.505071670191726,
+          "y": -1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.894524077990807,
+          "y": -1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.283976485789887,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.673428893588968,
+          "y": -1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.062881301388049,
+          "y": -1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.45233370918713,
+          "y": -1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.84178611698621,
+          "y": -1.6706267664155907,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.231238524785291,
+          "y": -1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.620690932584371,
+          "y": -1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.010143340383452,
+          "y": -1.5203204087277986,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.3995957481825325,
+          "y": -1.457707506500943,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.789048155981614,
+          "y": -1.390866278420715,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.178500563780695,
+          "y": -1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.567952971579775,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.567952971579775,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.178500563780695,
+          "y": 1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.789048155981614,
+          "y": 1.390866278420715,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.3995957481825325,
+          "y": 1.457707506500943,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.010143340383452,
+          "y": 1.5203204087277986,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.620690932584371,
+          "y": 1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.231238524785291,
+          "y": 1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.84178611698621,
+          "y": 1.6706267664155907,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.45233370918713,
+          "y": 1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.062881301388049,
+          "y": 1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.673428893588968,
+          "y": 1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.283976485789887,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.894524077990807,
+          "y": 1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.505071670191726,
+          "y": 1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1156192623926455,
+          "y": 1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.726166854593565,
+          "y": 1.6706267664155905,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.336714446794484,
+          "y": 1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9472620389954034,
+          "y": 1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5578096311963228,
+          "y": 1.5203204087277988,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.168357223397242,
+          "y": 1.4577075065009433,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7789048155981614,
+          "y": 1.3908662784207149,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3894524077990807,
+          "y": 1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.25,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 3,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 0.0,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 1.7999999999999998,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_top_3",
+      "name": "Bellows Gore top 3/3",
+      "offsetX": 49.55751918948772,
+      "offsetY": 46.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3894524077990807,
+          "y": -1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7789048155981614,
+          "y": -1.3908662784207149,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.168357223397242,
+          "y": -1.4577075065009433,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5578096311963228,
+          "y": -1.5203204087277988,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9472620389954034,
+          "y": -1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.336714446794484,
+          "y": -1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.726166854593565,
+          "y": -1.6706267664155905,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1156192623926455,
+          "y": -1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.505071670191726,
+          "y": -1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.894524077990807,
+          "y": -1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.283976485789887,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.673428893588968,
+          "y": -1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.062881301388049,
+          "y": -1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.45233370918713,
+          "y": -1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.84178611698621,
+          "y": -1.6706267664155907,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.231238524785291,
+          "y": -1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.620690932584371,
+          "y": -1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.010143340383452,
+          "y": -1.5203204087277986,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.3995957481825325,
+          "y": -1.457707506500943,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.789048155981614,
+          "y": -1.390866278420715,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.178500563780695,
+          "y": -1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.567952971579775,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.567952971579775,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.178500563780695,
+          "y": 1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.789048155981614,
+          "y": 1.390866278420715,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.3995957481825325,
+          "y": 1.457707506500943,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.010143340383452,
+          "y": 1.5203204087277986,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.620690932584371,
+          "y": 1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.231238524785291,
+          "y": 1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.84178611698621,
+          "y": 1.6706267664155907,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.45233370918713,
+          "y": 1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.062881301388049,
+          "y": 1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.673428893588968,
+          "y": 1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.283976485789887,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.894524077990807,
+          "y": 1.7449107209404664,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.505071670191726,
+          "y": 1.7297464868072487,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1156192623926455,
+          "y": 1.7048159976772592,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.726166854593565,
+          "y": 1.6706267664155905,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.336714446794484,
+          "y": 1.627874787177129,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9472620389954034,
+          "y": 1.5774303669726426,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5578096311963228,
+          "y": 1.5203204087277988,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.168357223397242,
+          "y": 1.4577075065009433,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7789048155981614,
+          "y": 1.3908662784207149,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3894524077990807,
+          "y": 1.3211574191366426,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.25,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 3,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          25.333333333333336,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 0.0,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "cone_prox_pz",
+      "name": "Proximal Cone pz",
+      "offsetX": 63.55751918948772,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 5,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          -0.4788521306805733,
+          5.375560016776164e-17,
+          0.8778955729143844
+        ],
+        "axisY": [
+          0.0,
+          -1.0,
+          6.123233995736766e-17
+        ]
+      }
+    },
+    {
+      "id": "cone_dist_pz",
+      "name": "Distal Cone pz",
+      "offsetX": 63.55751918948772,
+      "offsetY": 14.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 5,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.4788521306805733,
+          5.375560016776164e-17,
+          0.8778955729143844
+        ],
+        "axisY": [
+          0.0,
+          1.0,
+          -6.123233995736766e-17
+        ]
+      }
+    },
+    {
+      "id": "gore_pz_1",
+      "name": "Bellows Gore pz 1/3",
+      "offsetX": 63.55751918948772,
+      "offsetY": 30.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3911401247682288,
+          "y": -1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7822802495364576,
+          "y": -1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1734203743046863,
+          "y": -1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5645604990729152,
+          "y": -1.4834444808487917,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9557006238411438,
+          "y": -1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.3468407486093725,
+          "y": -1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.737980873377601,
+          "y": -1.6279413713181852,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1291209981458303,
+          "y": -1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.520261122914059,
+          "y": -1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.9114012476822877,
+          "y": -1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.302541372450516,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.693681497218745,
+          "y": -1.7659706478213326,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.084821621986974,
+          "y": -1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.475961746755202,
+          "y": -1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.867101871523431,
+          "y": -1.779456522833337,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.258241996291661,
+          "y": -1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.6493821210598885,
+          "y": -1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.040522245828118,
+          "y": -1.7485959960003068,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.431662370596347,
+          "y": -1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.822802495364575,
+          "y": -1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.213942620132805,
+          "y": -1.6892357672236478,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.605082744901033,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.605082744901033,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.213942620132805,
+          "y": 1.6892357672236478,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.822802495364575,
+          "y": 1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.431662370596347,
+          "y": 1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.040522245828118,
+          "y": 1.7485959960003068,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.6493821210598885,
+          "y": 1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.258241996291661,
+          "y": 1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.867101871523431,
+          "y": 1.779456522833337,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.475961746755202,
+          "y": 1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.084821621986974,
+          "y": 1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.693681497218745,
+          "y": 1.7659706478213326,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.302541372450516,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.9114012476822877,
+          "y": 1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.520261122914059,
+          "y": 1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1291209981458303,
+          "y": 1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.737980873377601,
+          "y": 1.6279413713181852,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.3468407486093725,
+          "y": 1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9557006238411438,
+          "y": 1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5645604990729152,
+          "y": 1.4834444808487917,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1734203743046863,
+          "y": 1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7822802495364576,
+          "y": 1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3911401247682288,
+          "y": 1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.25,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 5,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          18.666666666666668,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 1.5707963267948966,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_pz_2",
+      "name": "Bellows Gore pz 2/3",
+      "offsetX": 63.55751918948772,
+      "offsetY": 38.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3911401247682288,
+          "y": -1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7822802495364576,
+          "y": -1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1734203743046863,
+          "y": -1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5645604990729152,
+          "y": -1.4834444808487917,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9557006238411438,
+          "y": -1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.3468407486093725,
+          "y": -1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.737980873377601,
+          "y": -1.6279413713181852,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1291209981458303,
+          "y": -1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.520261122914059,
+          "y": -1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.9114012476822877,
+          "y": -1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.302541372450516,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.693681497218745,
+          "y": -1.7659706478213326,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.084821621986974,
+          "y": -1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.475961746755202,
+          "y": -1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.867101871523431,
+          "y": -1.779456522833337,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.258241996291661,
+          "y": -1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.6493821210598885,
+          "y": -1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.040522245828118,
+          "y": -1.7485959960003068,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.431662370596347,
+          "y": -1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.822802495364575,
+          "y": -1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.213942620132805,
+          "y": -1.6892357672236478,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.605082744901033,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.605082744901033,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.213942620132805,
+          "y": 1.6892357672236478,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.822802495364575,
+          "y": 1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.431662370596347,
+          "y": 1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.040522245828118,
+          "y": 1.7485959960003068,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.6493821210598885,
+          "y": 1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.258241996291661,
+          "y": 1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.867101871523431,
+          "y": 1.779456522833337,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.475961746755202,
+          "y": 1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.084821621986974,
+          "y": 1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.693681497218745,
+          "y": 1.7659706478213326,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.302541372450516,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.9114012476822877,
+          "y": 1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.520261122914059,
+          "y": 1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1291209981458303,
+          "y": 1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.737980873377601,
+          "y": 1.6279413713181852,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.3468407486093725,
+          "y": 1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9557006238411438,
+          "y": 1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5645604990729152,
+          "y": 1.4834444808487917,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1734203743046863,
+          "y": 1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7822802495364576,
+          "y": 1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3911401247682288,
+          "y": 1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.25,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 5,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 1.5707963267948966,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 1.7999999999999998,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_pz_3",
+      "name": "Bellows Gore pz 3/3",
+      "offsetX": 63.55751918948772,
+      "offsetY": 46.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3911401247682288,
+          "y": -1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7822802495364576,
+          "y": -1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1734203743046863,
+          "y": -1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5645604990729152,
+          "y": -1.4834444808487917,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9557006238411438,
+          "y": -1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.3468407486093725,
+          "y": -1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.737980873377601,
+          "y": -1.6279413713181852,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1291209981458303,
+          "y": -1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.520261122914059,
+          "y": -1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.9114012476822877,
+          "y": -1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.302541372450516,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.693681497218745,
+          "y": -1.7659706478213326,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.084821621986974,
+          "y": -1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.475961746755202,
+          "y": -1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.867101871523431,
+          "y": -1.779456522833337,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.258241996291661,
+          "y": -1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.6493821210598885,
+          "y": -1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.040522245828118,
+          "y": -1.7485959960003068,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.431662370596347,
+          "y": -1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.822802495364575,
+          "y": -1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.213942620132805,
+          "y": -1.6892357672236478,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.605082744901033,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.605082744901033,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.213942620132805,
+          "y": 1.6892357672236478,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.822802495364575,
+          "y": 1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.431662370596347,
+          "y": 1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.040522245828118,
+          "y": 1.7485959960003068,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.6493821210598885,
+          "y": 1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.258241996291661,
+          "y": 1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.867101871523431,
+          "y": 1.779456522833337,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.475961746755202,
+          "y": 1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.084821621986974,
+          "y": 1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.693681497218745,
+          "y": 1.7659706478213326,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.302541372450516,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.9114012476822877,
+          "y": 1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.520261122914059,
+          "y": 1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1291209981458303,
+          "y": 1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.737980873377601,
+          "y": 1.6279413713181852,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.3468407486093725,
+          "y": 1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9557006238411438,
+          "y": 1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5645604990729152,
+          "y": 1.4834444808487917,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1734203743046863,
+          "y": 1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7822802495364576,
+          "y": 1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3911401247682288,
+          "y": 1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.25,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 5,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          25.333333333333336,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 1.5707963267948966,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "cone_prox_bot",
+      "name": "Proximal Cone bot",
+      "offsetX": 77.55751918948772,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 2,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          -0.4788521306805733,
+          -0.8778955729143844,
+          1.0751120033552328e-16
+        ],
+        "axisY": [
+          0.0,
+          -1.2246467991473532e-16,
+          -1.0
+        ]
+      }
+    },
+    {
+      "id": "cone_dist_bot",
+      "name": "Distal Cone bot",
+      "offsetX": 77.55751918948772,
+      "offsetY": 14.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 2,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.4788521306805733,
+          -0.8778955729143844,
+          1.0751120033552328e-16
+        ],
+        "axisY": [
+          0.0,
+          1.2246467991473532e-16,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": "gore_bot_1",
+      "name": "Bellows Gore bot 1/3",
+      "offsetX": 77.55751918948772,
+      "offsetY": 30.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.36930075951170077,
+          "y": -1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7386015190234015,
+          "y": -2.042310075788573,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1079022785351023,
+          "y": -2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.477203038046803,
+          "y": -2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.8465037975585037,
+          "y": -2.5398143119270467,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.2158045570702045,
+          "y": -2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.585105316581905,
+          "y": -2.788338043774908,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 2.954406076093606,
+          "y": -2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.323706835605307,
+          "y": -2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.6930075951170074,
+          "y": -2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.062308354628708,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.431609114140409,
+          "y": -2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 4.8009098736521105,
+          "y": -2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.17021063316381,
+          "y": -2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.539511392675511,
+          "y": -2.7883380437749086,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 5.908812152187212,
+          "y": -2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.278112911698913,
+          "y": -2.539814311927047,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 6.647413671210614,
+          "y": -2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.016714430722315,
+          "y": -2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.386015190234015,
+          "y": -2.0423100757885733,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 7.755315949745716,
+          "y": -1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.124616709257417,
+          "y": -1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.124616709257417,
+          "y": 1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 7.755315949745716,
+          "y": 1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.386015190234015,
+          "y": 2.0423100757885733,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.016714430722315,
+          "y": 2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 6.647413671210614,
+          "y": 2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.278112911698913,
+          "y": 2.539814311927047,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 5.908812152187212,
+          "y": 2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.539511392675511,
+          "y": 2.7883380437749086,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.17021063316381,
+          "y": 2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 4.8009098736521105,
+          "y": 2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.431609114140409,
+          "y": 2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.062308354628708,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.6930075951170074,
+          "y": 2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.323706835605307,
+          "y": 2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 2.954406076093606,
+          "y": 2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.585105316581905,
+          "y": 2.788338043774908,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.2158045570702045,
+          "y": 2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.8465037975585037,
+          "y": 2.5398143119270467,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.477203038046803,
+          "y": 2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1079022785351023,
+          "y": 2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7386015190234015,
+          "y": 2.042310075788573,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.36930075951170077,
+          "y": 1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          18.666666666666668,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 3.141592653589793,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_bot_2",
+      "name": "Bellows Gore bot 2/3",
+      "offsetX": 77.55751918948772,
+      "offsetY": 38.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.36930075951170077,
+          "y": -1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7386015190234015,
+          "y": -2.042310075788573,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1079022785351023,
+          "y": -2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.477203038046803,
+          "y": -2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.8465037975585037,
+          "y": -2.5398143119270467,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.2158045570702045,
+          "y": -2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.585105316581905,
+          "y": -2.788338043774908,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 2.954406076093606,
+          "y": -2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.323706835605307,
+          "y": -2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.6930075951170074,
+          "y": -2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.062308354628708,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.431609114140409,
+          "y": -2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 4.8009098736521105,
+          "y": -2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.17021063316381,
+          "y": -2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.539511392675511,
+          "y": -2.7883380437749086,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 5.908812152187212,
+          "y": -2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.278112911698913,
+          "y": -2.539814311927047,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 6.647413671210614,
+          "y": -2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.016714430722315,
+          "y": -2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.386015190234015,
+          "y": -2.0423100757885733,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 7.755315949745716,
+          "y": -1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.124616709257417,
+          "y": -1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.124616709257417,
+          "y": 1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 7.755315949745716,
+          "y": 1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.386015190234015,
+          "y": 2.0423100757885733,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.016714430722315,
+          "y": 2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 6.647413671210614,
+          "y": 2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.278112911698913,
+          "y": 2.539814311927047,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 5.908812152187212,
+          "y": 2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.539511392675511,
+          "y": 2.7883380437749086,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.17021063316381,
+          "y": 2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 4.8009098736521105,
+          "y": 2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.431609114140409,
+          "y": 2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.062308354628708,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.6930075951170074,
+          "y": 2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.323706835605307,
+          "y": 2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 2.954406076093606,
+          "y": 2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.585105316581905,
+          "y": 2.788338043774908,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.2158045570702045,
+          "y": 2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.8465037975585037,
+          "y": 2.5398143119270467,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.477203038046803,
+          "y": 2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1079022785351023,
+          "y": 2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7386015190234015,
+          "y": 2.042310075788573,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.36930075951170077,
+          "y": 1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 3.141592653589793,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 1.7999999999999998,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_bot_3",
+      "name": "Bellows Gore bot 3/3",
+      "offsetX": 77.55751918948772,
+      "offsetY": 46.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.36930075951170077,
+          "y": -1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7386015190234015,
+          "y": -2.042310075788573,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1079022785351023,
+          "y": -2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.477203038046803,
+          "y": -2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.8465037975585037,
+          "y": -2.5398143119270467,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.2158045570702045,
+          "y": -2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.585105316581905,
+          "y": -2.788338043774908,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 2.954406076093606,
+          "y": -2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.323706835605307,
+          "y": -2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.6930075951170074,
+          "y": -2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.062308354628708,
+          "y": -3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.431609114140409,
+          "y": -2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 4.8009098736521105,
+          "y": -2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.17021063316381,
+          "y": -2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.539511392675511,
+          "y": -2.7883380437749086,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 5.908812152187212,
+          "y": -2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.278112911698913,
+          "y": -2.539814311927047,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 6.647413671210614,
+          "y": -2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.016714430722315,
+          "y": -2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.386015190234015,
+          "y": -2.0423100757885733,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 7.755315949745716,
+          "y": -1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.124616709257417,
+          "y": -1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.124616709257417,
+          "y": 1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 7.755315949745716,
+          "y": 1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.386015190234015,
+          "y": 2.0423100757885733,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.016714430722315,
+          "y": 2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 6.647413671210614,
+          "y": 2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.278112911698913,
+          "y": 2.539814311927047,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 5.908812152187212,
+          "y": 2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.539511392675511,
+          "y": 2.7883380437749086,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.17021063316381,
+          "y": 2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 4.8009098736521105,
+          "y": 2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.431609114140409,
+          "y": 2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.062308354628708,
+          "y": 3.0,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.6930075951170074,
+          "y": 2.9864285891745768,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.323706835605307,
+          "y": 2.9459906314859965,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 2.954406076093606,
+          "y": 2.879509327139358,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.585105316581905,
+          "y": 2.788338043774908,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.2158045570702045,
+          "y": 2.6743327658056777,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.8465037975585037,
+          "y": 2.5398143119270467,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.477203038046803,
+          "y": 2.3875210899407966,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1079022785351023,
+          "y": 2.220553350669182,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7386015190234015,
+          "y": 2.042310075788573,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.36930075951170077,
+          "y": 1.8564197843643804,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          25.333333333333336,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 3.141592653589793,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "cone_prox_mz",
+      "name": "Proximal Cone mz",
+      "offsetX": 91.55751918948772,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 4,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          -0.4788521306805733,
+          -1.612668005032849e-16,
+          -0.8778955729143844
+        ],
+        "axisY": [
+          0.0,
+          1.0,
+          -1.8369701987210297e-16
+        ]
+      }
+    },
+    {
+      "id": "cone_dist_mz",
+      "name": "Distal Cone mz",
+      "offsetX": 91.55751918948772,
+      "offsetY": 14.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "r0",
+          "x": 4.833845459910115,
+          "y": -3.9854658535366183,
+          "isAnchor": true
+        },
+        {
+          "id": "r1",
+          "x": 5.158974130338367,
+          "y": -3.5545725372398134,
+          "isAnchor": false
+        },
+        {
+          "id": "r2",
+          "x": 5.445804456087594,
+          "y": -3.0972913692541924,
+          "isAnchor": false
+        },
+        {
+          "id": "r3",
+          "x": 5.6922071133033985,
+          "y": -2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r4",
+          "x": 5.89635289841595,
+          "y": -2.117314926349367,
+          "isAnchor": false
+        },
+        {
+          "id": "r5",
+          "x": 6.056726307480961,
+          "y": -1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r6",
+          "x": 6.172136786728911,
+          "y": -1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r7",
+          "x": 6.2417275708025555,
+          "y": -0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r8",
+          "x": 6.264982043070834,
+          "y": 0.0,
+          "isAnchor": false
+        },
+        {
+          "id": "r9",
+          "x": 6.2417275708025555,
+          "y": 0.5392929926146136,
+          "isAnchor": false
+        },
+        {
+          "id": "r10",
+          "x": 6.172136786728911,
+          "y": 1.074582470500847,
+          "isAnchor": false
+        },
+        {
+          "id": "r11",
+          "x": 6.056726307480961,
+          "y": 1.6018946395653018,
+          "isAnchor": false
+        },
+        {
+          "id": "r12",
+          "x": 5.89635289841595,
+          "y": 2.1173149263493674,
+          "isAnchor": false
+        },
+        {
+          "id": "r13",
+          "x": 5.6922071133033985,
+          "y": 2.617017038396616,
+          "isAnchor": false
+        },
+        {
+          "id": "r14",
+          "x": 5.445804456087594,
+          "y": 3.0972913692541915,
+          "isAnchor": false
+        },
+        {
+          "id": "r15",
+          "x": 5.1589741303383665,
+          "y": 3.554572537239814,
+          "isAnchor": false
+        },
+        {
+          "id": "r16",
+          "x": 4.833845459910115,
+          "y": 3.9854658535366183,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 1,
+      "chamberOut": 4,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.4788521306805733,
+          -1.612668005032849e-16,
+          -0.8778955729143844
+        ],
+        "axisY": [
+          0.0,
+          -1.0,
+          1.8369701987210297e-16
+        ]
+      }
+    },
+    {
+      "id": "gore_mz_1",
+      "name": "Bellows Gore mz 1/3",
+      "offsetX": 91.55751918948772,
+      "offsetY": 30.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3911401247682288,
+          "y": -1.6892357672236475,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7822802495364576,
+          "y": -1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1734203743046863,
+          "y": -1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5645604990729152,
+          "y": -1.748595996000307,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9557006238411438,
+          "y": -1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.3468407486093725,
+          "y": -1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.737980873377601,
+          "y": -1.7794565228333368,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1291209981458303,
+          "y": -1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.520261122914059,
+          "y": -1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.9114012476822877,
+          "y": -1.7659706478213324,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.302541372450516,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.693681497218745,
+          "y": -1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.084821621986974,
+          "y": -1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.475961746755202,
+          "y": -1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.867101871523431,
+          "y": -1.6279413713181854,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.258241996291661,
+          "y": -1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.6493821210598885,
+          "y": -1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.040522245828118,
+          "y": -1.4834444808487914,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.431662370596347,
+          "y": -1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.822802495364575,
+          "y": -1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.213942620132805,
+          "y": -1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.605082744901033,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.605082744901033,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.213942620132805,
+          "y": 1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.822802495364575,
+          "y": 1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.431662370596347,
+          "y": 1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.040522245828118,
+          "y": 1.4834444808487914,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.6493821210598885,
+          "y": 1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.258241996291661,
+          "y": 1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.867101871523431,
+          "y": 1.6279413713181854,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.475961746755202,
+          "y": 1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.084821621986974,
+          "y": 1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.693681497218745,
+          "y": 1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.302541372450516,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.9114012476822877,
+          "y": 1.7659706478213324,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.520261122914059,
+          "y": 1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1291209981458303,
+          "y": 1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.737980873377601,
+          "y": 1.7794565228333368,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.3468407486093725,
+          "y": 1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9557006238411438,
+          "y": 1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5645604990729152,
+          "y": 1.748595996000307,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1734203743046863,
+          "y": 1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7822802495364576,
+          "y": 1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3911401247682288,
+          "y": 1.6892357672236475,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 4,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          18.666666666666668,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 4.71238898038469,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_mz_2",
+      "name": "Bellows Gore mz 2/3",
+      "offsetX": 91.55751918948772,
+      "offsetY": 38.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3911401247682288,
+          "y": -1.6892357672236475,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7822802495364576,
+          "y": -1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1734203743046863,
+          "y": -1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5645604990729152,
+          "y": -1.748595996000307,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9557006238411438,
+          "y": -1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.3468407486093725,
+          "y": -1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.737980873377601,
+          "y": -1.7794565228333368,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1291209981458303,
+          "y": -1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.520261122914059,
+          "y": -1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.9114012476822877,
+          "y": -1.7659706478213324,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.302541372450516,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.693681497218745,
+          "y": -1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.084821621986974,
+          "y": -1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.475961746755202,
+          "y": -1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.867101871523431,
+          "y": -1.6279413713181854,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.258241996291661,
+          "y": -1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.6493821210598885,
+          "y": -1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.040522245828118,
+          "y": -1.4834444808487914,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.431662370596347,
+          "y": -1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.822802495364575,
+          "y": -1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.213942620132805,
+          "y": -1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.605082744901033,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.605082744901033,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.213942620132805,
+          "y": 1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.822802495364575,
+          "y": 1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.431662370596347,
+          "y": 1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.040522245828118,
+          "y": 1.4834444808487914,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.6493821210598885,
+          "y": 1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.258241996291661,
+          "y": 1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.867101871523431,
+          "y": 1.6279413713181854,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.475961746755202,
+          "y": 1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.084821621986974,
+          "y": 1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.693681497218745,
+          "y": 1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.302541372450516,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.9114012476822877,
+          "y": 1.7659706478213324,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.520261122914059,
+          "y": 1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1291209981458303,
+          "y": 1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.737980873377601,
+          "y": 1.7794565228333368,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.3468407486093725,
+          "y": 1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9557006238411438,
+          "y": 1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5645604990729152,
+          "y": 1.748595996000307,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1734203743046863,
+          "y": 1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7822802495364576,
+          "y": 1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3911401247682288,
+          "y": 1.6892357672236475,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 4,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 4.71238898038469,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 1.7999999999999998,
+        "axisX": true
+      }
+    },
+    {
+      "id": "gore_mz_3",
+      "name": "Bellows Gore mz 3/3",
+      "offsetX": 91.55751918948772,
+      "offsetY": 46.0,
+      "vertices": [
+        {
+          "id": "b0",
+          "x": 0.0,
+          "y": -1.6666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "b1",
+          "x": 0.3911401247682288,
+          "y": -1.6892357672236475,
+          "isAnchor": false
+        },
+        {
+          "id": "b2",
+          "x": 0.7822802495364576,
+          "y": -1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "b3",
+          "x": 1.1734203743046863,
+          "y": -1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "b4",
+          "x": 1.5645604990729152,
+          "y": -1.748595996000307,
+          "isAnchor": false
+        },
+        {
+          "id": "b5",
+          "x": 1.9557006238411438,
+          "y": -1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "b6",
+          "x": 2.3468407486093725,
+          "y": -1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "b7",
+          "x": 2.737980873377601,
+          "y": -1.7794565228333368,
+          "isAnchor": false
+        },
+        {
+          "id": "b8",
+          "x": 3.1291209981458303,
+          "y": -1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "b9",
+          "x": 3.520261122914059,
+          "y": -1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "b10",
+          "x": 3.9114012476822877,
+          "y": -1.7659706478213324,
+          "isAnchor": false
+        },
+        {
+          "id": "b11",
+          "x": 4.302541372450516,
+          "y": -1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "b12",
+          "x": 4.693681497218745,
+          "y": -1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "b13",
+          "x": 5.084821621986974,
+          "y": -1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "b14",
+          "x": 5.475961746755202,
+          "y": -1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "b15",
+          "x": 5.867101871523431,
+          "y": -1.6279413713181854,
+          "isAnchor": false
+        },
+        {
+          "id": "b16",
+          "x": 6.258241996291661,
+          "y": -1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "b17",
+          "x": 6.6493821210598885,
+          "y": -1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "b18",
+          "x": 7.040522245828118,
+          "y": -1.4834444808487914,
+          "isAnchor": false
+        },
+        {
+          "id": "b19",
+          "x": 7.431662370596347,
+          "y": -1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "b20",
+          "x": 7.822802495364575,
+          "y": -1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "b21",
+          "x": 8.213942620132805,
+          "y": -1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "b22",
+          "x": 8.605082744901033,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t22",
+          "x": 8.605082744901033,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "t21",
+          "x": 8.213942620132805,
+          "y": 1.3104478884357689,
+          "isAnchor": false
+        },
+        {
+          "id": "t20",
+          "x": 7.822802495364575,
+          "y": 1.3700507836242048,
+          "isAnchor": false
+        },
+        {
+          "id": "t19",
+          "x": 7.431662370596347,
+          "y": 1.427980893943732,
+          "isAnchor": false
+        },
+        {
+          "id": "t18",
+          "x": 7.040522245828118,
+          "y": 1.4834444808487914,
+          "isAnchor": false
+        },
+        {
+          "id": "t17",
+          "x": 6.6493821210598885,
+          "y": 1.5356980170976777,
+          "isAnchor": false
+        },
+        {
+          "id": "t16",
+          "x": 6.258241996291661,
+          "y": 1.5840633228230223,
+          "isAnchor": false
+        },
+        {
+          "id": "t15",
+          "x": 5.867101871523431,
+          "y": 1.6279413713181854,
+          "isAnchor": false
+        },
+        {
+          "id": "t14",
+          "x": 5.475961746755202,
+          "y": 1.6668244834935526,
+          "isAnchor": false
+        },
+        {
+          "id": "t13",
+          "x": 5.084821621986974,
+          "y": 1.7003066627587737,
+          "isAnchor": false
+        },
+        {
+          "id": "t12",
+          "x": 4.693681497218745,
+          "y": 1.7280918599425448,
+          "isAnchor": false
+        },
+        {
+          "id": "t11",
+          "x": 4.302541372450516,
+          "y": 1.75,
+          "isAnchor": false
+        },
+        {
+          "id": "t10",
+          "x": 3.9114012476822877,
+          "y": 1.7659706478213324,
+          "isAnchor": false
+        },
+        {
+          "id": "t9",
+          "x": 3.520261122914059,
+          "y": 1.7760642385163496,
+          "isAnchor": false
+        },
+        {
+          "id": "t8",
+          "x": 3.1291209981458303,
+          "y": 1.7804608471299161,
+          "isAnchor": false
+        },
+        {
+          "id": "t7",
+          "x": 2.737980873377601,
+          "y": 1.7794565228333368,
+          "isAnchor": false
+        },
+        {
+          "id": "t6",
+          "x": 2.3468407486093725,
+          "y": 1.7734572622169618,
+          "isAnchor": false
+        },
+        {
+          "id": "t5",
+          "x": 1.9557006238411438,
+          "y": 1.762970744370405,
+          "isAnchor": false
+        },
+        {
+          "id": "t4",
+          "x": 1.5645604990729152,
+          "y": 1.748595996000307,
+          "isAnchor": false
+        },
+        {
+          "id": "t3",
+          "x": 1.1734203743046863,
+          "y": 1.731011196974035,
+          "isAnchor": false
+        },
+        {
+          "id": "t2",
+          "x": 0.7822802495364576,
+          "y": 1.710959874533296,
+          "isAnchor": false
+        },
+        {
+          "id": "t1",
+          "x": 0.3911401247682288,
+          "y": 1.6892357672236475,
+          "isAnchor": false
+        },
+        {
+          "id": "t0",
+          "x": 0.0,
+          "y": 1.6666666666666667,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 4,
+      "chamberOut": null,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "lens-curved",
+        "originCm": [
+          25.333333333333336,
+          60.0,
+          0.0
+        ],
+        "radiusCm": 5.5,
+        "centerAngleRad": 4.71238898038469,
+        "angularSpanRad": 1.5707963267948966,
+        "radialOffsetCm": 0.6,
+        "axisX": true
+      }
+    },
+    {
+      "id": "divider_top_pz",
+      "name": "Divider top/pz",
+      "offsetX": 109.55751918948772,
+      "offsetY": 0.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "p0",
+          "x": 5.018714974971183,
+          "y": -3.75,
+          "isAnchor": true
+        },
+        {
+          "id": "p1",
+          "x": 5.018714974971183,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "p2",
+          "x": 5.018714974971183,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "p3",
+          "x": 5.018714974971183,
+          "y": 3.75,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 5,
+      "chamberOut": 3,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          0.7071067811865476,
+          0.7071067811865475
+        ],
+        "axisY": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "divider_pz_bot",
+      "name": "Divider pz/bot",
+      "offsetX": 109.55751918948772,
+      "offsetY": 12.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "p0",
+          "x": 3.774917217635375,
+          "y": -5.0,
+          "isAnchor": true
+        },
+        {
+          "id": "p1",
+          "x": 3.774917217635375,
+          "y": -1.6666666666666665,
+          "isAnchor": true
+        },
+        {
+          "id": "p2",
+          "x": 3.774917217635375,
+          "y": 1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "p3",
+          "x": 3.774917217635375,
+          "y": 5.0,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 2,
+      "chamberOut": 5,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          -0.7071067811865475,
+          0.7071067811865476
+        ],
+        "axisY": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "divider_bot_mz",
+      "name": "Divider bot/mz",
+      "offsetX": 109.55751918948772,
+      "offsetY": 24.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "p0",
+          "x": 3.774917217635375,
+          "y": -5.0,
+          "isAnchor": true
+        },
+        {
+          "id": "p1",
+          "x": 3.774917217635375,
+          "y": -1.6666666666666665,
+          "isAnchor": true
+        },
+        {
+          "id": "p2",
+          "x": 3.774917217635375,
+          "y": 1.666666666666667,
+          "isAnchor": true
+        },
+        {
+          "id": "p3",
+          "x": 3.774917217635375,
+          "y": 5.0,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 4,
+      "chamberOut": 2,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          -0.7071067811865477,
+          -0.7071067811865475
+        ],
+        "axisY": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "divider_mz_top",
+      "name": "Divider mz/top",
+      "offsetX": 109.55751918948772,
+      "offsetY": 36.0,
+      "vertices": [
+        {
+          "id": "apex",
+          "x": 0.0,
+          "y": 0.0,
+          "isAnchor": true
+        },
+        {
+          "id": "p0",
+          "x": 5.018714974971183,
+          "y": -3.75,
+          "isAnchor": true
+        },
+        {
+          "id": "p1",
+          "x": 5.018714974971183,
+          "y": -1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "p2",
+          "x": 5.018714974971183,
+          "y": 1.25,
+          "isAnchor": true
+        },
+        {
+          "id": "p3",
+          "x": 5.018714974971183,
+          "y": 3.75,
+          "isAnchor": true
+        }
+      ],
+      "internalLines": [],
+      "chamberIn": 3,
+      "chamberOut": 4,
+      "parametric": {
+        "type": "polygon"
+      },
+      "init3D": {
+        "kind": "plane",
+        "originCm": [
+          22.0,
+          60.0,
+          0.0
+        ],
+        "axisX": [
+          0.0,
+          0.7071067811865474,
+          -0.7071067811865477
+        ],
+        "axisY": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "seams": [
+    {
+      "id": "s_collar_long",
+      "name": "s_collar_long",
+      "members": [
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_root_cap",
+      "name": "s_root_cap",
+      "members": [
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_root_cap",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_collar_prox",
+      "name": "s_collar_prox",
+      "members": [
+        {
+          "pieceId": "arm_root_collar",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488",
+      "construction": "joined-fold"
+    },
+    {
+      "id": "s_prox_long",
+      "name": "s_prox_long",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 6,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_dist_long",
+      "name": "s_dist_long",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 6,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "s_tip_cap",
+      "name": "s_tip_cap",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": false
+        },
+        {
+          "pieceId": "arm_tip_cap",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "s_gore_top_1",
+      "name": "s_gore_top_1",
+      "members": [
+        {
+          "pieceId": "gore_top_1",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_2",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "s_gore_top_2",
+      "name": "s_gore_top_2",
+      "members": [
+        {
+          "pieceId": "gore_top_2",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_3",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "s_prox_rim_top",
+      "name": "s_prox_rim_top",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_1",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_prox_top",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_dist_rim_top",
+      "name": "s_dist_rim_top",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_3",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_dist_top",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_gore_pz_1",
+      "name": "s_gore_pz_1",
+      "members": [
+        {
+          "pieceId": "gore_pz_1",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_2",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "s_gore_pz_2",
+      "name": "s_gore_pz_2",
+      "members": [
+        {
+          "pieceId": "gore_pz_2",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_3",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_prox_rim_pz",
+      "name": "s_prox_rim_pz",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 5,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_1",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_prox_pz",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "s_dist_rim_pz",
+      "name": "s_dist_rim_pz",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_3",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_dist_pz",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "s_gore_bot_1",
+      "name": "s_gore_bot_1",
+      "members": [
+        {
+          "pieceId": "gore_bot_1",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_2",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "s_gore_bot_2",
+      "name": "s_gore_bot_2",
+      "members": [
+        {
+          "pieceId": "gore_bot_2",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_3",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "s_prox_rim_bot",
+      "name": "s_prox_rim_bot",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_1",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_prox_bot",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_dist_rim_bot",
+      "name": "s_dist_rim_bot",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_3",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_dist_bot",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_gore_mz_1",
+      "name": "s_gore_mz_1",
+      "members": [
+        {
+          "pieceId": "gore_mz_1",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_2",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "s_gore_mz_2",
+      "name": "s_gore_mz_2",
+      "members": [
+        {
+          "pieceId": "gore_mz_2",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_3",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_prox_rim_mz",
+      "name": "s_prox_rim_mz",
+      "members": [
+        {
+          "pieceId": "arm_prox_tube",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_1",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_prox_mz",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "s_dist_rim_mz",
+      "name": "s_dist_rim_mz",
+      "members": [
+        {
+          "pieceId": "arm_dist_tube",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_3",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "cone_dist_mz",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "s_prox_radial_0",
+      "name": "s_prox_radial_0",
+      "members": [
+        {
+          "pieceId": "cone_prox_pz",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_prox_top",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_top_pz",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "s_dist_radial_0",
+      "name": "s_dist_radial_0",
+      "members": [
+        {
+          "pieceId": "cone_dist_top",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_dist_pz",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_top_pz",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "s_div_0_0",
+      "name": "s_div_0_0",
+      "members": [
+        {
+          "pieceId": "divider_top_pz",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_1",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_1",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_div_0_1",
+      "name": "s_div_0_1",
+      "members": [
+        {
+          "pieceId": "divider_top_pz",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_2",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_2",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_div_0_2",
+      "name": "s_div_0_2",
+      "members": [
+        {
+          "pieceId": "divider_top_pz",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_3",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_3",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "s_prox_radial_1",
+      "name": "s_prox_radial_1",
+      "members": [
+        {
+          "pieceId": "cone_prox_bot",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_prox_pz",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_pz_bot",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_dist_radial_1",
+      "name": "s_dist_radial_1",
+      "members": [
+        {
+          "pieceId": "cone_dist_pz",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_dist_bot",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_pz_bot",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "s_div_1_0",
+      "name": "s_div_1_0",
+      "members": [
+        {
+          "pieceId": "divider_pz_bot",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_1",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_1",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "s_div_1_1",
+      "name": "s_div_1_1",
+      "members": [
+        {
+          "pieceId": "divider_pz_bot",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_2",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_2",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "s_div_1_2",
+      "name": "s_div_1_2",
+      "members": [
+        {
+          "pieceId": "divider_pz_bot",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_pz_3",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_3",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "s_prox_radial_2",
+      "name": "s_prox_radial_2",
+      "members": [
+        {
+          "pieceId": "cone_prox_mz",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_prox_bot",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_bot_mz",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_dist_radial_2",
+      "name": "s_dist_radial_2",
+      "members": [
+        {
+          "pieceId": "cone_dist_bot",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_dist_mz",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_bot_mz",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    },
+    {
+      "id": "s_div_2_0",
+      "name": "s_div_2_0",
+      "members": [
+        {
+          "pieceId": "divider_bot_mz",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_1",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_1",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#0D9488"
+    },
+    {
+      "id": "s_div_2_1",
+      "name": "s_div_2_1",
+      "members": [
+        {
+          "pieceId": "divider_bot_mz",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_2",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_2",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#B45309"
+    },
+    {
+      "id": "s_div_2_2",
+      "name": "s_div_2_2",
+      "members": [
+        {
+          "pieceId": "divider_bot_mz",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_bot_3",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_3",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#BE185D"
+    },
+    {
+      "id": "s_prox_radial_3",
+      "name": "s_prox_radial_3",
+      "members": [
+        {
+          "pieceId": "cone_prox_top",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_prox_mz",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_mz_top",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        }
+      ],
+      "lockLength": false,
+      "color": "#4F46E5"
+    },
+    {
+      "id": "s_dist_radial_3",
+      "name": "s_dist_radial_3",
+      "members": [
+        {
+          "pieceId": "cone_dist_mz",
+          "kind": "boundary",
+          "sideIndex": 0,
+          "reverse": false
+        },
+        {
+          "pieceId": "cone_dist_top",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": true
+        },
+        {
+          "pieceId": "divider_mz_top",
+          "kind": "boundary",
+          "sideIndex": 4,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#047857"
+    },
+    {
+      "id": "s_div_3_0",
+      "name": "s_div_3_0",
+      "members": [
+        {
+          "pieceId": "divider_mz_top",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_1",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_1",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#9A3412"
+    },
+    {
+      "id": "s_div_3_1",
+      "name": "s_div_3_1",
+      "members": [
+        {
+          "pieceId": "divider_mz_top",
+          "kind": "boundary",
+          "sideIndex": 2,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_2",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_2",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#D9532F"
+    },
+    {
+      "id": "s_div_3_2",
+      "name": "s_div_3_2",
+      "members": [
+        {
+          "pieceId": "divider_mz_top",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_mz_3",
+          "kind": "boundary",
+          "sideIndex": 1,
+          "reverse": false
+        },
+        {
+          "pieceId": "gore_top_3",
+          "kind": "boundary",
+          "sideIndex": 3,
+          "reverse": true
+        }
+      ],
+      "lockLength": false,
+      "color": "#2563EB"
+    }
+  ],
+  "simSettings": {
+    "contactEnabled": true,
+    "settleBeforeContact": false,
+    "settleSteps": 90,
+    "floorEnabled": false,
+    "pressPlateEnabled": false,
+    "pressPlateLoadN": 50.0,
+    "meshResolutionCm": 1.6,
+    "gravityEnabled": true,
+    "stabilizeBase": true,
+    "reservoirPressureKpa": 50.0,
+    "trueTimeDynamics": false
+  },
+  "snapToGrid": false,
+  "gridSizeCm": 1.0,
+  "globalLockSeamLengths": false,
+  "defaultSeamAllowanceCm": 1.5,
+  "showSeamAllowance": true
+}

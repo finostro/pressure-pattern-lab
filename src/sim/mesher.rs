@@ -2819,6 +2819,31 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
         &seam_stitches,
     );
 
+    // 4b3. Mount pitch: rotate the starting model about z through the base-piece centroid.
+    let pitch = project.sim_settings.mount_pitch_deg.to_radians();
+    if pitch != 0.0 {
+        let base_verts: Vec<usize> = piece_ranges
+            .iter()
+            .filter(|r| project.pieces[r.piece_idx].is_base == Some(true))
+            .flat_map(|r| r.vert_start..r.vert_end)
+            .collect();
+        let (mut cx, mut cy) = (0.0, 0.0);
+        if !base_verts.is_empty() {
+            for &v in &base_verts {
+                cx += global_positions[v * 3];
+                cy += global_positions[v * 3 + 1];
+            }
+            cx /= base_verts.len() as f64;
+            cy /= base_verts.len() as f64;
+        }
+        let (sn, cs) = pitch.sin_cos();
+        for p in global_positions.chunks_mut(3) {
+            let (dx, dy) = (p[0] - cx, p[1] - cy);
+            p[0] = cx + dx * cs - dy * sn;
+            p[1] = cy + dx * sn + dy * cs;
+        }
+    }
+
     // 4c. Detect sub-regions of pieces enclosed by internal sew lines (e.g. a pouch sewn onto
     // the middle of a larger piece) so triangles inside the loop feel BOTH chamber pressures
     // instead of leaking unbalanced rocket thrust!
@@ -3072,7 +3097,10 @@ pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
                 || (p_max[1] - p_min[1]) <= flat_tol
                 || (p_max[2] - p_min[2]) <= flat_tol;
             for i in r.vert_start..r.vert_end {
-                if is_planar || global_positions[i * 3 + 1] <= p_min[1] + base_tol {
+                if is_planar
+                    || project.sim_settings.base_vertical_slider
+                    || global_positions[i * 3 + 1] <= p_min[1] + base_tol
+                {
                     base_verts.push(i);
                 }
             }

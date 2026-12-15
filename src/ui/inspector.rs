@@ -2021,12 +2021,12 @@ fn render_simulate_tab(
                             ui.end_row();
 
                             ui.label("Contact Friction (μ):")
-                                .on_hover_text("Fabric-on-fabric Coulomb friction coefficient (0.18 silnylon, 0.36 TPU nylon, 0.45 denim)");
+                                .on_hover_text("Coulomb friction coefficient (0.18 silnylon, 0.36 TPU nylon, 0.45 denim, 1.1 rubber grip)");
                             let mut mu = project.material.friction_mu();
                             if ui
                                 .add(
                                     egui::DragValue::new(&mut mu)
-                                        .range(0.0..=1.2)
+                                        .range(0.0..=1.5)
                                         .speed(0.02),
                                 )
                                 .changed()
@@ -3081,6 +3081,21 @@ fn render_pattern_tab(
                                         .suffix(" N/cm"),
                                 )
                                 .changed();
+                            ui.end_row();
+                            ui.label("Floor Friction (μ):")
+                                .on_hover_text("Per-piece Coulomb friction on floor and press plate (e.g. 0.36 TPU nylon, 1.1 rubber foot patch)");
+                            let mut mu = m.friction_mu();
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut mu)
+                                        .range(0.0..=1.5)
+                                        .speed(0.02),
+                                )
+                                .changed()
+                            {
+                                m.contact_friction = Some(mu);
+                                changed = true;
+                            }
                             ui.end_row();
                             changed |= woven_extra_rows(ui, &mut m);
                         });

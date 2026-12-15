@@ -460,6 +460,138 @@ fn contact_no_backtrack_after_startup_tube_and_knee() {
     assert_no_backtrack_after_startup("knee", &create_knee_actuator_preset());
 }
 
+/// Free-floating zero-gravity pressurized knee actuator with sustained inter-chamber contact:
+/// verifies Asymmetric Cylinder OGC + Exact Argmin-Partner Reaction eliminates phantom OGC drift
+/// on both CPU and GPU while keeping zero self-intersections.
+#[test]
+fn contact_ogc_free_float_momentum_conservation_cpu_and_gpu() {
+    let mut proj = create_knee_actuator_preset();
+    proj.sim_settings.gravity_enabled = false;
+    proj.sim_settings.floor_enabled = false;
+    proj.sim_settings.stabilize_base = false;
+    proj.sim_settings.contact_enabled = true;
+    proj.sim_settings.mesh_resolution_cm = 3.5;
+    proj.chambers[0].pressure_kpa = 20.0;
+    proj.chambers[1].pressure_kpa = 0.0;
+
+    let com_cm = |solver: &InflatableSolver, pos: &[f64]| -> [f64; 3] {
+        let mut s = [0.0; 3];
+        let mut m_tot = 0.0;
+        for v in 0..solver.mesh.num_vertices {
+            let m = solver.true_mass[v];
+            m_tot += m;
+            s[0] += m * pos[3 * v];
+            s[1] += m * pos[3 * v + 1];
+            s[2] += m * pos[3 * v + 2];
+        }
+        [100.0 * s[0] / m_tot, 100.0 * s[1] / m_tot, 100.0 * s[2] / m_tot]
+    };
+
+    let mut cpu = InflatableSolver::new(&proj);
+    let mut cpu_c0 = [0.0; 3];
+    let mut cpu_max_contacts = 0usize;
+    for f in 0..100 {
+        if f == 50 {
+            proj.chambers[1].pressure_kpa = 45.0;
+            cpu.update_live_parameters(&proj);
+        }
+        cpu.step(DT, 18, 2);
+        cpu_max_contacts = cpu_max_contacts.max(cpu.get_telemetry().contact_count);
+        if f == 29 {
+            cpu_c0 = com_cm(&cpu, &cpu.positions);
+        }
+    }
+    let cpu_c1 = com_cm(&cpu, &cpu.positions);
+    let cpu_drift = ((cpu_c1[0] - cpu_c0[0]).powi(2)
+        + (cpu_c1[1] - cpu_c0[1]).powi(2)
+        + (cpu_c1[2] - cpu_c0[2]).powi(2))
+    .sqrt();
+    let tc = cpu.get_telemetry();
+    println!(
+        "[OGC Free-Float CPU] COM drift f30->f100 = {cpu_drift:.3} cm | max_contacts={cpu_max_contacts} isect={} bt={}",
+        tc.intersection_count, tc.backtrack_count
+    );
+    assert!(cpu_max_contacts > 50, "CPU must have heavy sustained contacts");
+    assert_eq!(tc.intersection_count, 0, "CPU free-float must have 0 intersections");
+    assert!(
+        cpu_drift < 0.5,
+        "CPU free-float COM drifted {cpu_drift:.3} cm (phantom OGC force!)"
+    );
+
+    if let Some(ctx) = GpuContext::new_headless() {
+        proj.chambers[1].pressure_kpa = 0.0;
+        let vis = RenderVisualParams::default();
+        let mut gpu = GpuInflatableSolver::new(ctx.clone(), &proj);
+        let mut gpu_c0 = [0.0; 3];
+        let mut gpu_max_contacts = 0usize;
+        for f in 0..100 {
+            if f == 50 {
+                proj.chambers[1].pressure_kpa = 45.0;
+                gpu.update_live_parameters(&proj);
+            }
+            gpu.step_sync(DT, 18, 2, vis);
+            gpu_max_contacts = gpu_max_contacts.max(gpu.get_telemetry().contact_count);
+            if f == 29 {
+                let p0 = gpu.readback_positions();
+                gpu_c0 = com_cm(&cpu, &p0);
+            }
+        }
+        let p1 = gpu.readback_positions();
+        let gpu_c1 = com_cm(&cpu, &p1);
+        let gpu_drift = ((gpu_c1[0] - gpu_c0[0]).powi(2)
+            + (gpu_c1[1] - gpu_c0[1]).powi(2)
+            + (gpu_c1[2] - gpu_c0[2]).powi(2))
+        .sqrt();
+        let tg = gpu.get_telemetry();
+        println!(
+            "[OGC Free-Float GPU] COM drift f30->f100 = {gpu_drift:.3} cm | max_contacts={gpu_max_contacts} isect={} bt={}",
+            tg.intersection_count, tg.backtrack_count
+        );
+        assert!(gpu_max_contacts > 50, "GPU must have heavy sustained contacts");
+        assert_eq!(tg.intersection_count, 0, "GPU free-float must have 0 intersections");
+        assert!(
+            gpu_drift < 0.5,
+            "GPU free-float COM drifted {gpu_drift:.3} cm (phantom OGC force!)"
+        );
+
+        // GPU VBD parity: verify final-iter OGC + exact 3-DOF rigid-COM subspace projection
+        proj.chambers[1].pressure_kpa = 0.0;
+        let mut vbd = GpuInflatableSolver::new(ctx, &proj);
+        vbd.set_use_vbd(true);
+        let mut vbd_c0 = [0.0; 3];
+        let mut vbd_max_contacts = 0usize;
+        for f in 0..100 {
+            if f == 50 {
+                proj.chambers[1].pressure_kpa = 45.0;
+                vbd.update_live_parameters(&proj);
+            }
+            vbd.step_sync(DT, 18, 2, vis);
+            vbd_max_contacts = vbd_max_contacts.max(vbd.get_telemetry().contact_count);
+            if f == 29 {
+                let p0 = vbd.readback_positions();
+                vbd_c0 = com_cm(&cpu, &p0);
+            }
+        }
+        let vp1 = vbd.readback_positions();
+        let vbd_c1 = com_cm(&cpu, &vp1);
+        let vbd_drift = ((vbd_c1[0] - vbd_c0[0]).powi(2)
+            + (vbd_c1[1] - vbd_c0[1]).powi(2)
+            + (vbd_c1[2] - vbd_c0[2]).powi(2))
+        .sqrt();
+        let tv = vbd.get_telemetry();
+        println!(
+            "[OGC Free-Float GPU VBD] COM drift f30->f100 = {vbd_drift:.3} cm | max_contacts={vbd_max_contacts} isect={} bt={}",
+            tv.intersection_count, tv.backtrack_count
+        );
+        assert!(vbd_max_contacts > 50, "GPU VBD must have heavy sustained contacts");
+        assert_eq!(tv.intersection_count, 0, "GPU VBD free-float must have 0 intersections");
+        assert!(
+            vbd_drift < 0.5,
+            "GPU VBD free-float COM drifted {vbd_drift:.3} cm (phantom force!)"
+        );
+    }
+}
+
 /// Frame-time benchmark against `main` (Balanced 36×2, 120 frames). Run explicitly under the GPU lock:
 /// `flock /tmp/inflatacad-gpu.lock cargo test --release bench_knee_balanced_timing -- --ignored --nocapture`
 #[test]
@@ -496,7 +628,7 @@ fn bench_knee_balanced_timing() {
 
     if let Some(ctx) = GpuContext::new_headless() {
         let vis = RenderVisualParams::default();
-        let mut gpu = GpuInflatableSolver::new(ctx, &proj);
+        let mut gpu = GpuInflatableSolver::new(ctx.clone(), &proj);
         gpu.step_sync(DT, BALANCED.0, BALANCED.1, vis);
         gpu.reset();
         let t1 = std::time::Instant::now();
@@ -520,6 +652,137 @@ fn bench_knee_balanced_timing() {
         assert!(
             gpu_ms <= 1.3 * MAIN_GPU_MS,
             "GPU {gpu_ms:.1} ms/frame > 1.3× main"
+        );
+    }
+}
+
+/// Verifies multi-iteration accumulated Coulomb floor friction and per-piece `material_override`
+/// friction across CPU XPBD, GPU XPBD, and GPU VBD: two identical tilted sheets drop onto the
+/// floor — one with low friction (μ = 0.05) and one with the `rubber-grip-patch` override (μ = 1.1).
+/// The low-friction bottom edge must slide appreciably while the rubber-patched edge plants cleanly,
+/// and CPU/GPU XPBD/GPU VBD must all honor the per-piece override (including live updates).
+#[test]
+fn floor_per_piece_rubber_friction_cpu_and_gpu() {
+    use crate::model::geometry::create_rectangle_piece;
+    use crate::model::types::{Init3DHint, SimSettings};
+
+    let mut base_mat = fabric_presets()[2].clone(); // TPU nylon
+    base_mat.contact_friction = Some(0.05); // slippery reference piece
+    let rubber_mat = fabric_presets()
+        .into_iter()
+        .find(|m| m.id == "rubber-grip-patch")
+        .expect("rubber-grip-patch preset must exist");
+    assert!(
+        (rubber_mat.friction_mu() - 1.1).abs() < 1e-6,
+        "rubber-grip-patch default μ should be 1.1"
+    );
+
+    let tilt = 42.0_f64.to_radians();
+    let make_sheet = |id: &str, name: &str, oz_cm: f64, mat_ov: Option<crate::model::types::FabricMaterial>| {
+        let mut pc = create_rectangle_piece(Some(id), name, 16.0, 12.0, 0.0, oz_cm, None, None);
+        pc.init3d = Some(Init3DHint::Plane {
+            origin_cm: [0.0, 0.0, oz_cm],
+            axis_x: [tilt.cos(), tilt.sin(), 0.0],
+            axis_y: [0.0, 0.0, 1.0],
+            flip_normal: false,
+        });
+        pc.material_override = mat_ov;
+        pc
+    };
+
+    let mut proj = base_project(
+        "Per-Piece Floor Friction Test",
+        vec![
+            make_sheet("slip_sheet", "Slippery Sheet", 0.0, None),
+            make_sheet("rubber_sheet", "Rubber Patched Sheet", 30.0, Some(rubber_mat.clone())),
+        ],
+        vec![],
+    );
+    proj.material = base_mat;
+    proj.sim_settings = SimSettings {
+        mesh_resolution_cm: 4.0,
+        gravity_enabled: true,
+        floor_enabled: true,
+        floor_offset_cm: 0.0,
+        stabilize_base: false,
+        contact_enabled: false,
+        true_time_dynamics: true,
+        ..SimSettings::default()
+    };
+
+    let bottom_edge_x_cm = |mesh: &crate::sim::mesher::SimMesh, pos: &[f64], piece_idx: usize| -> f64 {
+        let mut sx = 0.0;
+        let mut n = 0usize;
+        for v in 0..mesh.num_vertices {
+            if mesh.vert_piece_idx[v] == piece_idx && mesh.init_positions[v * 3 + 1] < 0.01 {
+                sx += pos[v * 3];
+                n += 1;
+            }
+        }
+        assert!(n > 0, "piece {piece_idx} should have bottom-edge vertices");
+        100.0 * sx / n as f64
+    };
+
+    // 1. CPU XPBD
+    let mut cpu = InflatableSolver::new(&proj);
+    let slip_x0 = bottom_edge_x_cm(&cpu.mesh, &cpu.positions, 0);
+    let rub_x0 = bottom_edge_x_cm(&cpu.mesh, &cpu.positions, 1);
+    for _ in 0..45 {
+        cpu.step(DT, 24, 4);
+    }
+    let cpu_slip_dx = (bottom_edge_x_cm(&cpu.mesh, &cpu.positions, 0) - slip_x0).abs();
+    let cpu_rub_dx = (bottom_edge_x_cm(&cpu.mesh, &cpu.positions, 1) - rub_x0).abs();
+    println!(
+        "[Floor Friction CPU] slip_dx={cpu_slip_dx:.3} cm | rubber_dx={cpu_rub_dx:.3} cm"
+    );
+    assert!(
+        cpu_slip_dx > 0.75,
+        "CPU low-friction sheet should slide > 0.75 cm, got {cpu_slip_dx:.3} cm"
+    );
+    assert!(
+        cpu_rub_dx < 0.25 && cpu_rub_dx * 5.0 < cpu_slip_dx,
+        "CPU rubber-patched sheet should grip floor (got rubber={cpu_rub_dx:.3} cm vs slip={cpu_slip_dx:.3} cm)"
+    );
+
+    // 2. GPU XPBD + GPU VBD + live material_override update
+    if let Some(ctx) = GpuContext::new_headless() {
+        let vis = RenderVisualParams::default();
+        for use_vbd in [false, true] {
+            let mut gpu = GpuInflatableSolver::new(ctx.clone(), &proj);
+            if use_vbd {
+                gpu.set_use_vbd(true);
+            }
+            for _ in 0..45 {
+                gpu.step_sync(DT, 24, 4, vis);
+            }
+            let pos = gpu.readback_positions();
+            let slip_dx = (bottom_edge_x_cm(&cpu.mesh, &pos, 0) - slip_x0).abs();
+            let rub_dx = (bottom_edge_x_cm(&cpu.mesh, &pos, 1) - rub_x0).abs();
+            let tag = if use_vbd { "GPU VBD" } else { "GPU XPBD" };
+            println!("[Floor Friction {tag}] slip_dx={slip_dx:.3} cm | rubber_dx={rub_dx:.3} cm");
+            assert!(
+                slip_dx > 0.75,
+                "{tag} low-friction sheet should slide > 0.75 cm, got {slip_dx:.3} cm"
+            );
+            assert!(
+                rub_dx < 0.25 && rub_dx * 5.0 < slip_dx,
+                "{tag} rubber-patched sheet should grip floor (got rubber={rub_dx:.3} cm vs slip={slip_dx:.3} cm)"
+            );
+        }
+
+        // Verify live `update_live_parameters` refreshes per-vertex GPU floor friction
+        let mut gpu = GpuInflatableSolver::new(ctx, &proj);
+        proj.pieces[0].material_override = Some(rubber_mat);
+        gpu.update_live_parameters(&proj);
+        for _ in 0..45 {
+            gpu.step_sync(DT, 24, 4, vis);
+        }
+        let pos = gpu.readback_positions();
+        let live_dx = (bottom_edge_x_cm(&cpu.mesh, &pos, 0) - slip_x0).abs();
+        println!("[Floor Friction GPU live update] sheet0_dx={live_dx:.3} cm");
+        assert!(
+            live_dx < 0.25,
+            "GPU live material_override update should immediately apply rubber grip, got {live_dx:.3} cm"
         );
     }
 }

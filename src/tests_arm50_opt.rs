@@ -69,7 +69,7 @@ fn lens_side_arc_len(length: f64, width: f64, segs: usize) -> f64 {
 }
 
 /// Solve by bisection for the lens chord `length` whose polyline side arc length equals `target_arc_cm`.
-fn solve_lens_chord_for_arc(target_arc_cm: f64, width_cm: f64, segs: usize) -> f64 {
+pub(crate) fn solve_lens_chord_for_arc(target_arc_cm: f64, width_cm: f64, segs: usize) -> f64 {
     let mut lo = 0.5_f64;
     let mut hi = target_arc_cm;
     for _ in 0..50 {
@@ -84,22 +84,22 @@ fn solve_lens_chord_for_arc(target_arc_cm: f64, width_cm: f64, segs: usize) -> f
 }
 
 #[derive(Clone, Debug)]
-struct Arm50Cfg {
-    radius_cm: f64,
-    miter_half_deg: f64,
-    back_hinge_deg: f64,
-    n_lenses: usize,
-    total_lens_w_cm: f64,
+pub(crate) struct Arm50Cfg {
+    pub(crate) radius_cm: f64,
+    pub(crate) miter_half_deg: f64,
+    pub(crate) back_hinge_deg: f64,
+    pub(crate) n_lenses: usize,
+    pub(crate) total_lens_w_cm: f64,
     /// Optional upward arch (cm) on the internal pocket wall hinge seam (relieves taut chord at 50/50)
-    wall_hinge_arch_cm: f64,
+    pub(crate) wall_hinge_arch_cm: f64,
     /// If true, place cylinder longitudinal seam at top center (theta=0) instead of hinge corner!
-    seam_at_top_center: bool,
+    pub(crate) seam_at_top_center: bool,
     /// Mark flat-joinable seams (collar->prox and pocket wall hinge) as JoinedFold
-    join_flat_seams: bool,
+    pub(crate) join_flat_seams: bool,
     /// Use smooth cosine-rounded miter corner blend? (0.0 = standard miter)
-    prox_len_cm: f64,
-    material_id: &'static str,
-    mesh_res_cm: f64,
+    pub(crate) prox_len_cm: f64,
+    pub(crate) material_id: &'static str,
+    pub(crate) mesh_res_cm: f64,
 }
 
 impl Default for Arm50Cfg {
@@ -120,7 +120,7 @@ impl Default for Arm50Cfg {
     }
 }
 
-fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
+pub(crate) fn build_arm50_design(cfg: &Arm50Cfg) -> InflatableProject {
     let target_len_cm = 50.0_f64;
     let radius_cm = cfg.radius_cm;
     let scale = radius_cm / 11.0_f64;

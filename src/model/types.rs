@@ -132,7 +132,7 @@ impl FabricMaterial {
     }
     pub fn friction_mu(&self) -> f64 {
         if let Some(mu) = self.contact_friction {
-            return mu.clamp(0.0, 1.2);
+            return mu.clamp(0.0, 1.5);
         }
         if self.id.contains("silnylon") {
             0.18
@@ -140,6 +140,8 @@ impl FabricMaterial {
             0.28
         } else if self.id.contains("tpu") {
             0.36
+        } else if self.id.contains("rubber") {
+            1.1
         } else {
             0.42
         }
@@ -264,6 +266,31 @@ pub fn fabric_presets() -> Vec<FabricMaterial> {
             bias_shear_ratio: Some(0.07),
             shear_lock_deg: Some(40.0),
             contact_friction: Some(0.18),
+            weft_break_strength_n_per_cm: None,
+            weft_bending_factor: None,
+            warp_crimp_pct: None,
+            weft_crimp_pct: None,
+            toe_stiffness_ratio: None,
+            seam_stiffness_n_per_cm_per_mm: None,
+            seam_slip_n_per_cm: None,
+            seam_leak_mm2_per_m: None,
+        },
+        FabricMaterial {
+            id: "rubber-grip-patch".into(),
+            name: "Rubber Grip Patch (0.55 mm)".into(),
+            description: "High-friction vulcanized rubber / neoprene-coated grip patch (~600 gsm, 0.55 mm) bonded or sewn to feet and contact surfaces; floor μ ≈ 1.1".into(),
+            tensile_stiffness_n_per_mm: 150.0,
+            areal_density_gsm: 600.0,
+            thickness_mm: 0.55,
+            seam_break_strength_n_per_cm: 120.0,
+            cloth_break_strength_n_per_cm: 190.0,
+            high_strain_pct: 4.5,
+            bending_factor: 0.38,
+            orthotropic_enabled: Some(true),
+            weft_stiffness_ratio: Some(1.0),
+            bias_shear_ratio: Some(0.32),
+            shear_lock_deg: Some(42.0),
+            contact_friction: Some(1.1),
             weft_break_strength_n_per_cm: None,
             weft_bending_factor: None,
             warp_crimp_pct: None,
@@ -845,6 +872,16 @@ pub struct SimSettings {
     /// their physical valve orifice, hose, and supply reservoir instead of an instant pressure ramp.
     #[serde(default, skip_serializing_if = "is_false")]
     pub regulated_flow_limited: bool,
+    /// Extra floor drop (cm) below the lowest initial vertex.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub floor_offset_cm: f64,
+    /// When true, all `is_base` vertices move as one rigid body that can only translate vertically
+    /// (models a body kept upright by other legs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub base_vertical_slider: bool,
+    /// Rotates the whole starting model about the z axis through the base-piece centroid (deg, + = counter-clockwise, so a model built along +x with -45 points 45° down).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub mount_pitch_deg: f64,
 }
 
 impl Default for SimSettings {
@@ -866,6 +903,9 @@ impl Default for SimSettings {
             compressor_flow_lpm: None,
             valve_response_ms: None,
             regulated_flow_limited: false,
+            floor_offset_cm: 0.0,
+            base_vertical_slider: false,
+            mount_pitch_deg: 0.0,
         }
     }
 }
