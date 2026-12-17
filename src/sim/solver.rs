@@ -381,7 +381,8 @@ pub(crate) fn build_field_snapshot(
         "—".into()
     };
 
-    let vert_isect = InflatableSolver::mesh_intersection_vertex_flags(mesh, &project.material, &positions);
+    let vert_isect =
+        InflatableSolver::mesh_intersection_vertex_flags(mesh, &project.material, &positions);
     SimFieldSnapshot {
         vert_isect,
         mesh_gen,
@@ -1265,9 +1266,7 @@ impl InflatableSolver {
         self.checkpoint_scratch
             .contact_detect_positions
             .copy_from_slice(&self.contact_detect_positions);
-        self.checkpoint_scratch
-            .ogc_state
-            .copy_from(&self.ogc_state);
+        self.checkpoint_scratch.ogc_state.copy_from(&self.ogc_state);
         self.checkpoint_scratch.contact_side_memory = self.contact_side_memory.clone();
         self.checkpoint_scratch.contact_candidates.clear();
         self.checkpoint_scratch
@@ -1381,7 +1380,11 @@ impl InflatableSolver {
     }
 
     /// Per-vertex flags: vertex belongs to an edge or triangle in a non-adjacent edge-triangle intersection.
-    pub fn mesh_intersection_vertex_flags(mesh: &SimMesh, material: &FabricMaterial, pos: &[f64]) -> Vec<bool> {
+    pub fn mesh_intersection_vertex_flags(
+        mesh: &SimMesh,
+        material: &FabricMaterial,
+        pos: &[f64],
+    ) -> Vec<bool> {
         let n_t = mesh.num_triangles;
         let mut flags = vec![false; mesh.num_vertices];
         if n_t == 0 || mesh.cloth_edges.is_empty() {
@@ -1392,10 +1395,22 @@ impl InflatableSolver {
         let cell = (avg_edge * 1.5).max(d_contact * 4.0);
         let mut sh = FlatSpatialHash::new(n_t);
         let mut tri_aabb = vec![0.0_f64; n_t * 6];
-        sh.build_tris(pos, &mesh.triangles, &mut tri_aabb, cell, d_contact * 0.5 + 1e-4);
+        sh.build_tris(
+            pos,
+            &mesh.triangles,
+            &mut tri_aabb,
+            cell,
+            d_contact * 0.5 + 1e-4,
+        );
         for (e, t) in mesh_intersection_pairs_with_hash(mesh, pos, &tri_aabb, &sh, cell) {
             let ed = &mesh.cloth_edges[e];
-            for v in [ed.v0, ed.v1, mesh.triangles[3 * t], mesh.triangles[3 * t + 1], mesh.triangles[3 * t + 2]] {
+            for v in [
+                ed.v0,
+                ed.v1,
+                mesh.triangles[3 * t],
+                mesh.triangles[3 * t + 1],
+                mesh.triangles[3 * t + 2],
+            ] {
                 flags[v] = true;
             }
         }
@@ -2547,15 +2562,27 @@ impl InflatableSolver {
 
                 // Stabilize base (remains active even when Weighted Press Plate or Floor Plane is enabled!)
                 let bs = &self.mesh.base_stabilize_vertices;
-                if self.settings.stabilize_base && self.settings.base_vertical_slider && !bs.is_empty() {
+                if self.settings.stabilize_base
+                    && self.settings.base_vertical_slider
+                    && !bs.is_empty()
+                {
                     let m = |vi: usize| 1.0 / self.inv_mass[vi].max(1e-9);
-                    let dy = bs.iter().map(|&vi| m(vi) * (self.positions[vi * 3 + 1] - self.base_target_positions[vi * 3 + 1])).sum::<f64>()
+                    let dy = bs
+                        .iter()
+                        .map(|&vi| {
+                            m(vi)
+                                * (self.positions[vi * 3 + 1]
+                                    - self.base_target_positions[vi * 3 + 1])
+                        })
+                        .sum::<f64>()
                         / bs.iter().map(|&vi| m(vi)).sum::<f64>();
                     for &vi in bs {
                         let i3 = vi * 3;
-                        self.positions[i3] += (self.base_target_positions[i3] - self.positions[i3]) * 0.75;
+                        self.positions[i3] +=
+                            (self.base_target_positions[i3] - self.positions[i3]) * 0.75;
                         self.positions[i3 + 1] = self.base_target_positions[i3 + 1] + dy;
-                        self.positions[i3 + 2] += (self.base_target_positions[i3 + 2] - self.positions[i3 + 2]) * 0.75;
+                        self.positions[i3 + 2] +=
+                            (self.base_target_positions[i3 + 2] - self.positions[i3 + 2]) * 0.75;
                     }
                 } else if self.settings.stabilize_base {
                     for &vi in &self.mesh.base_stabilize_vertices {
@@ -4108,7 +4135,7 @@ pub fn compute_chamber_overlap_liters_for_positions(mesh: &SimMesh, pos: &[f64])
                 let dy = ry - t.ay;
                 let inv_det = 1.0 / det;
                 let u = (dx * e2y - dy * e2x) * inv_det;
-                if u < 0.0 || u > 1.0 {
+                if !(0.0..=1.0).contains(&u) {
                     continue;
                 }
                 let v = (e1x * dy - e1y * dx) * inv_det;

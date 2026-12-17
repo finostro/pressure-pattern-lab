@@ -230,8 +230,7 @@ impl StatusLog {
                                         entry.severity.color(pal),
                                     );
                                     ui.label(
-                                        RichText::new(&entry.text)
-                                            .color(entry.severity.color(pal)),
+                                        RichText::new(&entry.text).color(entry.severity.color(pal)),
                                     );
                                 });
                             }

@@ -4,6 +4,24 @@ use crate::model::storage::*;
 use crate::model::types::*;
 use crate::sim::InflatableSolver;
 
+/// Headless GPU context for tests.
+///
+/// Returns `None` (and logs a visible skip notice) when no adapter is available, so
+/// GPU tests can return early on machines without Vulkan/Metal/DX12. Set
+/// `PPL_REQUIRE_GPU=1` (as CI does) to turn a missing adapter into a test failure
+/// instead of a silent pass.
+pub(crate) fn test_gpu() -> Option<crate::sim::GpuContext> {
+    let ctx = crate::sim::GpuContext::new_headless();
+    if ctx.is_none() {
+        assert!(
+            std::env::var_os("PPL_REQUIRE_GPU").is_none(),
+            "PPL_REQUIRE_GPU is set but no headless GPU adapter was found"
+        );
+        eprintln!("SKIPPED: no headless GPU adapter available");
+    }
+    ctx
+}
+
 #[test]
 fn cad_symmetry_cutout_split_curve_and_json_roundtrip() {
     // 1. Round-trip JSON for all built-in presets
@@ -362,7 +380,7 @@ fn cutout_hole_equal_symmetry_tracking() {
 
 #[test]
 fn verify_knee_v3_initial_backtracking_and_zero_step1_tunneling() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
     let raw = std::fs::read_to_string("samples/knee_v3.json").expect("read knee_v3.json");
     let proj = parse_project_json(&raw).expect("parse knee_v3.json");
 
@@ -386,7 +404,7 @@ fn verify_knee_v3_initial_backtracking_and_zero_step1_tunneling() {
     );
 
     // 2. GPU sync & async: verify step 1 is clean and async never clobbers clean checkpoint
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let vis = RenderVisualParams::default();
         let mut gpu = GpuInflatableSolver::new(ctx.clone(), &proj);
         gpu.step_sync(1.0 / 60.0, 18, 2, vis);
@@ -3406,9 +3424,9 @@ fn verify_mounted_weight_force_and_arm_deflection() {
 /// coupled rigid-body press plate, and mounted weight force/centroid reduction on `wgpu`.
 #[test]
 fn verify_gpu_vs_cpu_pillow_press_plate_and_weights() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         eprintln!("[GPU test] Skipping: no headless wgpu adapter available");
         return;
     };
@@ -3514,9 +3532,9 @@ fn verify_gpu_vs_cpu_pillow_press_plate_and_weights() {
 /// live pressure updates, and bend angle telemetry.
 #[test]
 fn verify_gpu_vs_cpu_knee_actuator_contacts_and_bend() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         eprintln!("[GPU test] Skipping: no headless wgpu adapter available");
         return;
     };
@@ -3646,7 +3664,7 @@ fn count_non_adjacent_tri_intersections(mesh: &crate::sim::mesher::SimMesh, pos:
         let f = 1.0 / det;
         let sv = [p0[0] - a[0], p0[1] - a[1], p0[2] - a[2]];
         let u = f * (sv[0] * h[0] + sv[1] * h[1] + sv[2] * h[2]);
-        if u < 1e-4 || u > 1.0 - 1e-4 {
+        if !(1e-4..=1.0 - 1e-4).contains(&u) {
             return false;
         }
         let q = [
@@ -3791,11 +3809,10 @@ fn verify_bending_tube_single_chamber_no_self_folding_cpu() {
 #[test]
 fn verify_gpu_bending_tube_single_chamber_no_self_folding() {
     use crate::sim::{
-        GpuContext, GpuInflatableSolver, RenderVisualParams,
-        compute_chamber_overlap_liters_for_positions,
+        GpuInflatableSolver, RenderVisualParams, compute_chamber_overlap_liters_for_positions,
     };
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         eprintln!("[GPU test] Skipping: no headless wgpu adapter available");
         return;
     };
@@ -4038,11 +4055,10 @@ fn verify_knee_v2_clean_init_and_stability_cpu() {
 #[test]
 fn verify_gpu_knee_v2_clean_init_and_actuation() {
     use crate::sim::{
-        GpuContext, GpuInflatableSolver, RenderVisualParams,
-        compute_chamber_overlap_liters_for_positions,
+        GpuInflatableSolver, RenderVisualParams, compute_chamber_overlap_liters_for_positions,
     };
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         eprintln!("[GPU test] Skipping: no headless wgpu adapter available");
         return;
     };
@@ -4316,9 +4332,9 @@ fn verify_sealed_ideal_gas_law_and_solenoid_valves_cpu() {
 
 #[test]
 fn verify_gpu_cantilever_sealed_ideal_gas_and_valves() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams, ValveAction};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams, ValveAction};
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         eprintln!("[GPU test] Skipping: no headless wgpu adapter available");
         return;
     };
@@ -5568,7 +5584,7 @@ fn make_tube_benchmark_projects() -> Vec<(&'static str, InflatableProject, f64)>
 
 #[test]
 fn verify_tube_crumpling_prevention_and_backtracking_cpu_and_gpu() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     let cases = make_tube_benchmark_projects();
     let find_case = |key: &str| {
@@ -5654,7 +5670,7 @@ fn verify_tube_crumpling_prevention_and_backtracking_cpu_and_gpu() {
     );
 
     // 3. GPU parity check on horizontal self-closing tube & 2-panel split tube
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         for key in ["2_horizontal_self_close", "3_two_panel_split_tube"] {
             let (_, proj, ideal_l) = find_case(key);
             let mut gpu = GpuInflatableSolver::new(ctx.clone(), &proj);
@@ -5854,7 +5870,7 @@ fn verify_seam_fold_hint_3d_initialization_angles() {
 
 #[test]
 fn verify_intersection_detection_and_backtracking_effectiveness() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     // A. Verify fast CPU & GPU intersection counters report 0 on a clean tube and >0 on a pierced tube
     let cases = make_tube_benchmark_projects();
@@ -5973,7 +5989,7 @@ fn verify_intersection_detection_and_backtracking_effectiveness() {
     );
 
     // C. GPU live intersection telemetry + backtracking sanity check
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let vis = RenderVisualParams::default();
         let mut gpu = GpuInflatableSolver::new(ctx.clone(), &clean_tube);
         for _ in 0..40 {
@@ -6018,7 +6034,7 @@ fn verify_intersection_detection_and_backtracking_effectiveness() {
 #[test]
 fn verify_all_six_realism_upgrades_cpu_and_gpu() {
     use crate::sim::pneumatics::{P_ATM_PA, T_AIR_K};
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     // =========================================================================
     // 1 & 5. Polytropic Adiabatic Gas + Thermal Relaxation + Per-Substep Coupling
@@ -6382,7 +6398,7 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
     );
 
     // GPU parity check for #1/#5 (per-substep GPU polytropic gas) and #6 (True-Time Dynamics toggle)
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let vis = RenderVisualParams::default();
 
         // GPU #1/#5: sealed pillow rapid crush -> GPU-resident adiabatic T > T_AIR_K
@@ -6460,7 +6476,7 @@ fn verify_all_six_realism_upgrades_cpu_and_gpu() {
 #[test]
 fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     use crate::sim::{
-        GpuContext, GpuInflatableSolver, RenderVisualParams, ValveAction,
+        GpuInflatableSolver, RenderVisualParams, ValveAction,
         compute_chamber_overlap_liters_for_positions,
     };
 
@@ -6544,7 +6560,7 @@ fn verify_gpu_120cm_2chamber_lifting_arm_valves() {
     assert_eq!(proj.weights.len(), 1);
     assert!((proj.weights[0].mass_kg - 2.0).abs() < 1e-6);
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         eprintln!("[GPU test] Skipping: no headless wgpu adapter available");
         return;
     };
@@ -8539,7 +8555,7 @@ mod ui_improvement_tests {
 
 #[test]
 fn verify_lifting_arm_high_res_and_true_time_mass_scaling() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     // 1. All 4 lifting-arm sample files must initialize with 0 intersections at fine 1.0 cm mesh.
     for sample in [
@@ -8594,7 +8610,7 @@ fn verify_lifting_arm_high_res_and_true_time_mass_scaling() {
 
     // 3. High-resolution (1.0 cm) 50cm lifting arm must inflate cleanly under UI async Balanced mode
     //    without Frame-1/2 lens buckling or backtrack pressure-pumping collapse.
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let raw = std::fs::read_to_string("samples/lifting_arm_50cm_modelA_22deg.json")
             .expect("read 50cm Model A");
         let mut proj = parse_project_json(&raw).expect("parse 50cm Model A");
@@ -8794,9 +8810,9 @@ fn verify_cross_seam_bending_star_tjunction_and_small_fixes() {
 
 #[test]
 fn verify_gpu_vs_cpu_peak_tension_sf_and_isotropic_parity() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         return;
     };
 
@@ -9118,8 +9134,8 @@ fn verify_per_piece_material_jcurve_directional_strength_and_bending() {
 
 #[test]
 fn verify_gpu_vs_cpu_per_piece_material_and_jcurve_parity() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
-    let Some(ctx) = GpuContext::new_headless() else {
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
+    let Some(ctx) = crate::tests::test_gpu() else {
         return;
     };
     let raw = std::fs::read_to_string("samples/tube.json").expect("read tube.json");
@@ -9184,7 +9200,7 @@ fn verify_gpu_vs_cpu_per_piece_material_and_jcurve_parity() {
 
 #[test]
 fn verify_mesh_independent_failure_metric_cpu_and_gpu() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
     let raw = std::fs::read_to_string("samples/tube.json").expect("read tube.json");
     let mut avg_cloth = Vec::new();
     let mut peak_cloth = Vec::new();
@@ -9253,7 +9269,7 @@ fn verify_mesh_independent_failure_metric_cpu_and_gpu() {
         s_avg_seam * 100.0
     );
 
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let mut proj: InflatableProject = serde_json::from_str(&raw).expect("parse tube.json");
         proj.sim_settings.mesh_resolution_cm = 1.5;
         let mut cpu = InflatableSolver::new(&proj);
@@ -9296,7 +9312,7 @@ fn verify_mesh_independent_failure_metric_cpu_and_gpu() {
 
 #[test]
 fn verify_seam_stiffness_per_unit_length_slip_and_leakage_cpu_and_gpu() {
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
     let raw = std::fs::read_to_string("samples/tube.json").expect("read tube.json");
 
     // 1. Seam stiffness per unit length (k ∝ spacing_m): compliant seam opening must be
@@ -9374,7 +9390,7 @@ fn verify_seam_stiffness_per_unit_length_slip_and_leakage_cpu_and_gpu() {
         "leaky sealed chamber must bleed pressure smoothly ({p_cpu_start:.2} -> {p_cpu_end:.2} kPa)"
     );
 
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let mut gpu = GpuInflatableSolver::new(ctx, &leak_proj);
         gpu.set_stabilization_modes(false, false);
         let vis = RenderVisualParams::default();
@@ -9407,7 +9423,7 @@ fn verify_thermodynamics_vent_ordering_and_vacuum_cpu_and_gpu() {
         coupled_hose_valve_vent_flow_kg_s, coupled_valve_hose_flow_at_temp_kg_s,
         orifice_mass_flow_at_temp_kg_s, step_chamber_gas_substeps,
     };
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     // 1. Upstream temperature in ISO 6358 orifice: mdot ∝ 1 / sqrt(T_up)
     let q_cold = orifice_mass_flow_at_temp_kg_s(250_000.0, P_ATM_PA, 0.002, T_AIR_K);
@@ -9567,7 +9583,7 @@ fn verify_thermodynamics_vent_ordering_and_vacuum_cpu_and_gpu() {
         "sealed vacuum reservoir must evacuate air mass, collapse volume, and pull negative gauge pressure (m={m_before_vac:.2}->{m_after_vac:.2}g, V={v_pos:.2}->{v_vac_cpu:.2}L, P={p_vac_cpu:.2} kPa)"
     );
 
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let mut gpu = GpuInflatableSolver::new(ctx.clone(), &vac_proj);
         gpu.set_stabilization_modes(false, false);
         let vis = RenderVisualParams::default();
@@ -9620,7 +9636,7 @@ fn verify_pneumatic_system_reservoir_valve_lag_and_regulator_cpu_and_gpu() {
     use crate::sim::pneumatics::{
         ChamberGasState, ReservoirState, ValveAction, air_mass_from_pv, step_chamber_gas_substeps,
     };
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     // 1. Unit check: solenoid valve spool response lag (120 ms vs instant 0 ms)
     let vol = 0.005;
@@ -9702,7 +9718,7 @@ fn verify_pneumatic_system_reservoir_valve_lag_and_regulator_cpu_and_gpu() {
         "finite 2 L tank must draw down during inflation then recharge via compressor (drawn={tank_cpu_drawn:.1}, recharged={tank_cpu_recharged:.1} kPa)"
     );
 
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let mut gpu = GpuInflatableSolver::new(ctx, &proj);
         gpu.set_stabilization_modes(false, false);
         let vis = RenderVisualParams::default();
@@ -9739,7 +9755,7 @@ fn verify_pneumatic_system_reservoir_valve_lag_and_regulator_cpu_and_gpu() {
 #[test]
 fn verify_contact_thickness_substep_friction_and_air_buoyancy_cpu_and_gpu() {
     use crate::sim::materials::contact_thickness_m;
-    use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
     // 1. Contact thickness derived from material.thickness_mm (independent of mesh edge length)
     let presets = fabric_presets();
@@ -9883,7 +9899,7 @@ fn verify_contact_thickness_substep_friction_and_air_buoyancy_cpu_and_gpu() {
     );
 
     // (b) GPU parity check: 20 kPa compressed air falls farther than 1 kPa air at identical inv_mass_scale = 1.0
-    if let Some(ctx) = GpuContext::new_headless() {
+    if let Some(ctx) = crate::tests::test_gpu() {
         let vis = RenderVisualParams::default();
         let mut heavy_gpu = GpuInflatableSolver::new(ctx.clone(), &heavy_proj);
         heavy_gpu.set_stabilization_modes(false, false);
@@ -10479,10 +10495,7 @@ fn prefs_last_directory_memory_and_fallbacks() {
     use crate::ui::prefs::UiPrefs;
     use std::path::PathBuf;
 
-    let tmp_root = std::env::temp_dir().join(format!(
-        "ppl_dir_prefs_test_{}",
-        std::process::id()
-    ));
+    let tmp_root = std::env::temp_dir().join(format!("ppl_dir_prefs_test_{}", std::process::id()));
     let proj_dir = tmp_root.join("projects");
     let export_dir = tmp_root.join("exports");
     let _ = std::fs::create_dir_all(&proj_dir);
@@ -10771,7 +10784,11 @@ fn vertex_mode_group_selection_transform_bulk_delete_and_symmetry() {
     assert_eq!(chg, 2);
     assert_eq!(skip, 2);
     assert_eq!(
-        proj.pieces[1].vertices.iter().filter(|v| v.is_anchor).count(),
+        proj.pieces[1]
+            .vertices
+            .iter()
+            .filter(|v| v.is_anchor)
+            .count(),
         2
     );
 

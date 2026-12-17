@@ -236,7 +236,7 @@ fn analyze_cap_loop(verts: &[usize], pos: &[f64], rest_uv: &[f64]) -> Option<Loo
         z_max = z_max.max(z.abs());
 
         let deg = uv_ang.to_degrees().rem_euclid(90.0);
-        if deg < 15.0 || deg > 75.0 {
+        if !(15.0..=75.0).contains(&deg) {
             r_090.push(r);
         } else if (deg - 45.0).abs() < 15.0 {
             r_45.push(r);

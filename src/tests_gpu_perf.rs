@@ -118,7 +118,11 @@ fn gpu_perf_profile_baseline() {
     let scenes: Vec<(&str, InflatableProject, usize)> = vec![
         ("knee_preset", create_knee_actuator_preset(), 120),
         ("knee_v2", load_sample("samples/knee_v2.json"), 120),
-        ("lifting_arm_120cm", load_sample("samples/lifting_arm_120cm.json"), 30),
+        (
+            "lifting_arm_120cm",
+            load_sample("samples/lifting_arm_120cm.json"),
+            30,
+        ),
         ("knee_hires_1cm", knee_hi, 30),
     ];
 
@@ -163,14 +167,20 @@ fn gpu_perf_profile_baseline() {
 #[test]
 #[ignore]
 fn gpu_perf_diagnostics() {
-    use crate::sim::contact::{capture_radius_m, contact_cell_size_m, enforcement_thickness_m, hash_cell};
+    use crate::sim::contact::{
+        capture_radius_m, contact_cell_size_m, enforcement_thickness_m, hash_cell,
+    };
 
     let mut knee_hi = create_knee_actuator_preset();
     knee_hi.sim_settings.mesh_resolution_cm = 1.0;
     let scenes: Vec<(&str, InflatableProject, usize)> = vec![
         ("knee_preset", create_knee_actuator_preset(), 120),
         ("knee_v2", load_sample("samples/knee_v2.json"), 120),
-        ("lifting_arm_120cm", load_sample("samples/lifting_arm_120cm.json"), 30),
+        (
+            "lifting_arm_120cm",
+            load_sample("samples/lifting_arm_120cm.json"),
+            30,
+        ),
         ("knee_hires_1cm", knee_hi, 30),
     ];
 
@@ -219,7 +229,11 @@ fn gpu_perf_diagnostics() {
         let mut buckets_t = vec![0usize; 16384];
         let mut total_t_entries = 0usize;
         for t in 0..mesh.num_triangles {
-            let (i0, i1, i2) = (mesh.triangles[t * 3], mesh.triangles[t * 3 + 1], mesh.triangles[t * 3 + 2]);
+            let (i0, i1, i2) = (
+                mesh.triangles[t * 3],
+                mesh.triangles[t * 3 + 1],
+                mesh.triangles[t * 3 + 2],
+            );
             let mut tmn = [f64::INFINITY; 3];
             let mut tmx = [f64::NEG_INFINITY; 3];
             for vi in [i0, i1, i2] {
@@ -319,8 +333,17 @@ fn gpu_perf_diagnostics() {
 
         println!(
             "[{name}] avg_edge={:.2}mm d={:.2}mm rq={:.2}mm cell={:.2}mm | ext=({:.2},{:.2},{:.2})m grid={}x{}x{}={}",
-            avg_edge * 1e3, d_c * 1e3, r_q * 1e3, cell * 1e3,
-            ext[0], ext[1], ext[2], gdims[0], gdims[1], gdims[2], gdims[0] * gdims[1] * gdims[2]
+            avg_edge * 1e3,
+            d_c * 1e3,
+            r_q * 1e3,
+            cell * 1e3,
+            ext[0],
+            ext[1],
+            ext[2],
+            gdims[0],
+            gdims[1],
+            gdims[2],
+            gdims[0] * gdims[1] * gdims[2]
         );
         println!(
             "  TriHash: entries={total_t_entries} ({:.1}/tri) non_empty={non_empty_t} max_bucket={max_bt} | VT visits={vt_bucket_visits} ({:.1}/vert)",
