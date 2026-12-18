@@ -369,10 +369,8 @@ pub fn get_internal_line_segments(line: &InternalSewLine) -> Vec<InternalSegment
             idxs.push(end_idx);
             pts.push(line.points[end_idx]);
         } else {
-            for i in start_idx..=end_idx {
-                idxs.push(i);
-                pts.push(line.points[i]);
-            }
+            idxs.extend(start_idx..=end_idx);
+            pts.extend(idxs.iter().map(|&i| line.points[i]));
         }
         let length_cm = polyline_length(&pts);
         let half = length_cm * 0.5;

@@ -1335,10 +1335,9 @@ fn inspect_hotspot_cpu(base: &InflatableProject, p1: f64, p2: f64, frames: usize
 
     let mut piece_cloth: Vec<(String, f64)> = Vec::new();
     for r in &s.mesh.piece_ranges {
-        let mut pk = 0.0_f64;
-        for ti in r.tri_start..r.tri_end {
-            pk = pk.max(s.tri_tension_n_per_cm[ti]);
-        }
+        let pk = s.tri_tension_n_per_cm[r.tri_start..r.tri_end]
+            .iter()
+            .fold(0.0_f64, |pk, &t| pk.max(t));
         piece_cloth.push((r.piece_id.clone(), pk));
     }
     piece_cloth.sort_by(|a, b| b.1.total_cmp(&a.1));

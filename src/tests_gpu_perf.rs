@@ -85,8 +85,10 @@ fn check_or_save_golden(name: &str, frames: usize, pos: &[f64]) {
     } else {
         let raw = std::fs::read(&golden_path).expect("read golden");
         let golden: Vec<f64> = raw
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
             .collect();
         assert_eq!(golden.len(), pos.len(), "{name}: length mismatch");
         let mut bit_diffs = 0usize;
@@ -192,8 +194,10 @@ fn gpu_perf_diagnostics() {
         let golden_path = golden_dir().join(format!("golden_{name}_{frames}f.bin"));
         let mut gpu = GpuInflatableSolver::new(ctx.clone(), proj);
         let pos: Vec<f64> = if let Ok(raw) = std::fs::read(&golden_path) {
-            raw.chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            raw.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| f64::from_le_bytes(*c))
                 .collect()
         } else {
             let visual = RenderVisualParams::default();

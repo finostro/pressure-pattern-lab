@@ -1545,8 +1545,10 @@ fn gpu_bench_spatial_containers() {
         let mesh = build_sim_mesh(proj);
         let golden_path = golden_dir().join(format!("golden_{name}_{frames}f.bin"));
         let pos64: Vec<f64> = if let Ok(raw) = std::fs::read(&golden_path) {
-            raw.chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            raw.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| f64::from_le_bytes(*c))
                 .collect()
         } else {
             let ctx = crate::tests::test_gpu().expect("headless GPU");
