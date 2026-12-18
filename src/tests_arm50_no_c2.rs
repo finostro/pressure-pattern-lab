@@ -74,7 +74,12 @@ fn run(ctx: &GpuContext, label: &str, proj: &InflatableProject, frames: usize) {
     let issues = validate_project(proj);
     let cpu = InflatableSolver::new(proj);
     let range = |id: &str| {
-        let r = cpu.mesh.piece_ranges.iter().find(|r| r.piece_id == id).unwrap();
+        let r = cpu
+            .mesh
+            .piece_ranges
+            .iter()
+            .find(|r| r.piece_id == id)
+            .unwrap();
         (r.vert_start, r.vert_end)
     };
     let (ta, tb) = range("arm_tip_cap");
@@ -97,7 +102,12 @@ fn run(ctx: &GpuContext, label: &str, proj: &InflatableProject, frames: usize) {
             let pr: Vec<String> = tel
                 .volumes
                 .iter()
-                .map(|c| format!("C{}={:.1}kPa {:.2}L", c.chamber_id, c.pressure_kpa, c.volume_liters))
+                .map(|c| {
+                    format!(
+                        "C{}={:.1}kPa {:.2}L",
+                        c.chamber_id, c.pressure_kpa, c.volume_liters
+                    )
+                })
                 .collect();
             line += &format!(
                 "\n    f{f:4}: tip dy={:+6.2}cm angle={:+6.2}° contacts={} F={:.1}N isect={} [{}]",
@@ -116,22 +126,40 @@ fn run(ctx: &GpuContext, label: &str, proj: &InflatableProject, frames: usize) {
 #[test]
 #[ignore]
 fn arm50_no_c2_fold_direction() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
-    let frames: usize = std::env::var("FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
+    let frames: usize = std::env::var("FRAMES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(600);
     for path in SAMPLES {
         let base = load(path);
         println!("\n=== {path}");
         let only_removed = std::env::var("ONLY_REMOVED").is_ok();
         for p1 in [20.0, 50.0] {
             if !only_removed {
-                run(&ctx, &format!("C1={p1} C2=0 vented     "), &prep(&base, p1, 0.0, false), frames);
-                run(&ctx, &format!("C1={p1} C2=0 sealed(UI) "), &prep(&base, p1, 0.0, true), frames);
+                run(
+                    &ctx,
+                    &format!("C1={p1} C2=0 vented     "),
+                    &prep(&base, p1, 0.0, false),
+                    frames,
+                );
+                run(
+                    &ctx,
+                    &format!("C1={p1} C2=0 sealed(UI) "),
+                    &prep(&base, p1, 0.0, true),
+                    frames,
+                );
             }
             let rm = prep(&remove_c2(&base), p1, 0.0, false);
             run(&ctx, &format!("C1={p1} C2 removed      "), &rm, frames);
             let mut nc = rm.clone();
             nc.sim_settings.contact_enabled = false;
-            run(&ctx, &format!("C1={p1} C2 removed, no contact"), &nc, frames);
+            run(
+                &ctx,
+                &format!("C1={p1} C2 removed, no contact"),
+                &nc,
+                frames,
+            );
         }
     }
 }
@@ -142,7 +170,11 @@ fn contact_breakdown(ctx: &GpuContext, label: &str, proj: &InflatableProject, fr
     let mut gpu = GpuInflatableSolver::new(ctx.clone(), proj);
     let vis = RenderVisualParams::default();
     let (ta, tb) = {
-        let r = mesh.piece_ranges.iter().find(|r| r.piece_id == "arm_tip_cap").unwrap();
+        let r = mesh
+            .piece_ranges
+            .iter()
+            .find(|r| r.piece_id == "arm_tip_cap")
+            .unwrap();
         (r.vert_start, r.vert_end)
     };
     let p0 = gpu.readback_positions();
@@ -174,12 +206,22 @@ fn contact_breakdown(ctx: &GpuContext, label: &str, proj: &InflatableProject, fr
                 if mag > 0.5 {
                     s += &format!(
                         "\n        {:<20} n={:3} |F|={:6.1}N  F=({:+6.1},{:+6.1},{:+6.1}) at=({:5.1},{:5.1},{:5.1})cm",
-                        r.piece_id, cnt, mag, fx[0], fx[1], fx[2],
-                        cen[0] / mag * 100.0, cen[1] / mag * 100.0, cen[2] / mag * 100.0
+                        r.piece_id,
+                        cnt,
+                        mag,
+                        fx[0],
+                        fx[1],
+                        fx[2],
+                        cen[0] / mag * 100.0,
+                        cen[1] / mag * 100.0,
+                        cen[2] / mag * 100.0
                     );
                 }
             }
-            println!("    f{f:4}: tip dy={:+6.2}cm{s}", (tip[1] - tip0[1]) * 100.0);
+            println!(
+                "    f{f:4}: tip dy={:+6.2}cm{s}",
+                (tip[1] - tip0[1]) * 100.0
+            );
         }
     }
 }
@@ -187,17 +229,33 @@ fn contact_breakdown(ctx: &GpuContext, label: &str, proj: &InflatableProject, fr
 #[test]
 #[ignore]
 fn arm50_contact_breakdown() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[1]);
-    contact_breakdown(&ctx, "B C1=20 C2 removed", &prep(&remove_c2(&base), 20.0, 0.0, false), 300);
-    contact_breakdown(&ctx, "B C1=20 C2=0 vented", &prep(&base, 20.0, 0.0, false), 300);
+    contact_breakdown(
+        &ctx,
+        "B C1=20 C2 removed",
+        &prep(&remove_c2(&base), 20.0, 0.0, false),
+        300,
+    );
+    contact_breakdown(
+        &ctx,
+        "B C1=20 C2=0 vented",
+        &prep(&base, 20.0, 0.0, false),
+        300,
+    );
 }
 
 fn remove_patches(base: &InflatableProject) -> InflatableProject {
     let mut p = base.clone();
-    let ids: Vec<String> = p.pieces.iter().filter(|pc| pc.id.starts_with("patch_")).map(|pc| pc.id.clone()).collect();
+    let ids: Vec<String> = p
+        .pieces
+        .iter()
+        .filter(|pc| pc.id.starts_with("patch_"))
+        .map(|pc| pc.id.clone())
+        .collect();
     p.pieces.retain(|pc| !ids.contains(&pc.id));
-    p.seams.retain(|s| !s.members.iter().any(|m| ids.contains(&m.piece_id)));
+    p.seams
+        .retain(|s| !s.members.iter().any(|m| ids.contains(&m.piece_id)));
     for pc in &mut p.pieces {
         pc.internal_lines.clear();
     }
@@ -207,7 +265,7 @@ fn remove_patches(base: &InflatableProject) -> InflatableProject {
 #[test]
 #[ignore]
 fn arm50_no_c2_no_patches() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     for path in SAMPLES {
         let base = load(path);
         println!("\n=== {path}");
@@ -216,7 +274,12 @@ fn arm50_no_c2_no_patches() {
         let full_np = prep(&remove_patches(&base), 20.0, 0.0, false);
         run(&ctx, "C1=20 C2=0 vented, patches removed", &full_np, 600);
     }
-    let b = prep(&remove_patches(&remove_c2(&load(SAMPLES[1]))), 20.0, 0.0, false);
+    let b = prep(
+        &remove_patches(&remove_c2(&load(SAMPLES[1]))),
+        20.0,
+        0.0,
+        false,
+    );
     contact_breakdown(&ctx, "B C1=20 C2 removed, patches removed", &b, 300);
 }
 
@@ -265,17 +328,19 @@ fn add_hinge_gusset(base: &InflatableProject, w_cm: f64) -> InflatableProject {
         Some(1),
     );
     g.init3d = Some(Init3DHint::Plane {
-        origin_cm: [
-            0.5 * (wall_pos[0][0] + wall_pos[1][0]),
-            wall_pos[0][1],
-            0.0,
-        ],
+        origin_cm: [0.5 * (wall_pos[0][0] + wall_pos[1][0]), wall_pos[0][1], 0.0],
         axis_x: [0.0, 0.0, 1.0],
         axis_y: [1.0, 0.0, 0.0],
         flip_normal: false,
     });
     p.pieces.push(g);
-    let color = p.seams.iter().find(|s| s.id == "s_pocket_hinge").unwrap().color.clone();
+    let color = p
+        .seams
+        .iter()
+        .find(|s| s.id == "s_pocket_hinge")
+        .unwrap()
+        .color
+        .clone();
     p.seams.retain(|s| s.id != "s_pocket_hinge");
     let mem = |pid: &str, side: usize, reverse: bool| SeamMember {
         piece_id: pid.into(),
@@ -287,7 +352,10 @@ fn add_hinge_gusset(base: &InflatableProject, w_cm: f64) -> InflatableProject {
     p.seams.push(Seam {
         id: "s_gusset_prox".into(),
         name: "Hinge Gusset - Proximal Wall Seam".into(),
-        members: vec![mem("arm_hinge_gusset", 0, false), mem("arm_prox_wall", 0, true)],
+        members: vec![
+            mem("arm_hinge_gusset", 0, false),
+            mem("arm_prox_wall", 0, true),
+        ],
         lock_length: false,
         color: color.clone(),
         fold_hint: SeamFoldHint::Auto,
@@ -297,7 +365,10 @@ fn add_hinge_gusset(base: &InflatableProject, w_cm: f64) -> InflatableProject {
     p.seams.push(Seam {
         id: "s_gusset_dist".into(),
         name: "Hinge Gusset - Distal Wall Seam".into(),
-        members: vec![mem("arm_dist_wall", 0, false), mem("arm_hinge_gusset", 1, true)],
+        members: vec![
+            mem("arm_dist_wall", 0, false),
+            mem("arm_hinge_gusset", 1, true),
+        ],
         lock_length: false,
         color,
         fold_hint: SeamFoldHint::Auto,
@@ -314,7 +385,12 @@ fn seam_mismatch_pct(p: &InflatableProject) -> f64 {
         let ls: Vec<f64> = s
             .members
             .iter()
-            .filter_map(|m| p.pieces.iter().find(|pc| pc.id == m.piece_id).map(|pc| get_seam_member_length(pc, m)))
+            .filter_map(|m| {
+                p.pieces
+                    .iter()
+                    .find(|pc| pc.id == m.piece_id)
+                    .map(|pc| get_seam_member_length(pc, m))
+            })
             .collect();
         let mn = ls.iter().cloned().fold(f64::INFINITY, f64::min);
         let mx = ls.iter().cloned().fold(0.0, f64::max);
@@ -349,13 +425,17 @@ fn loaded_point(ctx: &GpuContext, base: &InflatableProject, p1: f64, p2: f64) ->
 #[test]
 #[ignore]
 fn arm50_a_hinge_gusset_sweep() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[0]);
     let widths: Vec<f64> = std::env::var("GUSSET_W")
         .map(|s| s.split(',').map(|x| x.parse().unwrap()).collect())
         .unwrap_or(vec![0.0, 1.0, 1.5, 2.0]);
     for w in widths {
-        let proj = if w > 0.0 { add_hinge_gusset(&base, w) } else { base.clone() };
+        let proj = if w > 0.0 {
+            add_hinge_gusset(&base, w)
+        } else {
+            base.clone()
+        };
         let issues = validate_project(&proj);
         println!(
             "\n=== gusset w={w} cm | val_issues={} {:?} | mismatch={:.2}%",
@@ -364,13 +444,29 @@ fn arm50_a_hinge_gusset_sweep() {
             seam_mismatch_pct(&proj)
         );
         for p1 in [20.0, 50.0] {
-            run(&ctx, &format!("C1={p1} C2=0 vented, no weight"), &prep(&proj, p1, 0.0, false), 600);
-            run(&ctx, &format!("C1={p1} C2=0 sealed, no weight"), &prep(&proj, p1, 0.0, true), 600);
+            run(
+                &ctx,
+                &format!("C1={p1} C2=0 vented, no weight"),
+                &prep(&proj, p1, 0.0, false),
+                600,
+            );
+            run(
+                &ctx,
+                &format!("C1={p1} C2=0 sealed, no weight"),
+                &prep(&proj, p1, 0.0, true),
+                600,
+            );
         }
-        let pts: Vec<String> = [(20.0, 0.0), (50.0, 0.0), (0.0, 50.0), (20.0, 50.0), (50.0, 50.0)]
-            .iter()
-            .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
-            .collect();
+        let pts: Vec<String> = [
+            (20.0, 0.0),
+            (50.0, 0.0),
+            (0.0, 50.0),
+            (20.0, 50.0),
+            (50.0, 50.0),
+        ]
+        .iter()
+        .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
+        .collect();
         println!("  2 kg payload: {}", pts.join(" | "));
         if let Ok(dir) = std::env::var("SAVE_DIR") {
             let mut out = proj.clone();
@@ -384,10 +480,20 @@ fn arm50_a_hinge_gusset_sweep() {
 #[test]
 #[ignore]
 fn arm50_a_gusset_contact_breakdown() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[0]);
-    contact_breakdown(&ctx, "A base C1=20 C2=0 vented", &prep(&base, 20.0, 0.0, false), 300);
-    contact_breakdown(&ctx, "A gusset 2cm C1=20 C2=0 vented", &prep(&add_hinge_gusset(&base, 2.0), 20.0, 0.0, false), 300);
+    contact_breakdown(
+        &ctx,
+        "A base C1=20 C2=0 vented",
+        &prep(&base, 20.0, 0.0, false),
+        300,
+    );
+    contact_breakdown(
+        &ctx,
+        "A gusset 2cm C1=20 C2=0 vented",
+        &prep(&add_hinge_gusset(&base, 2.0), 20.0, 0.0, false),
+        300,
+    );
 }
 
 fn wall_section(ctx: &GpuContext, label: &str, proj: &InflatableProject, frames: usize) {
@@ -402,10 +508,19 @@ fn wall_section(ctx: &GpuContext, label: &str, proj: &InflatableProject, frames:
     let p1 = gpu.readback_positions();
     println!("\n  {label}: z≈0 section, (y, x) cm  initial -> final");
     for id in ["arm_prox_wall", "arm_hinge_gusset", "arm_dist_wall"] {
-        let Some(r) = mesh.piece_ranges.iter().find(|r| r.piece_id == id) else { continue };
+        let Some(r) = mesh.piece_ranges.iter().find(|r| r.piece_id == id) else {
+            continue;
+        };
         let mut pts: Vec<(f64, f64, f64, f64)> = (r.vert_start..r.vert_end)
             .filter(|&v| p0[v * 3 + 2].abs() < 0.008)
-            .map(|v| (p0[v * 3 + 1] * 100.0, p0[v * 3] * 100.0, p1[v * 3 + 1] * 100.0, p1[v * 3] * 100.0))
+            .map(|v| {
+                (
+                    p0[v * 3 + 1] * 100.0,
+                    p0[v * 3] * 100.0,
+                    p1[v * 3 + 1] * 100.0,
+                    p1[v * 3] * 100.0,
+                )
+            })
             .collect();
         pts.sort_by(|a, b| b.0.total_cmp(&a.0));
         let s: Vec<String> = pts
@@ -419,10 +534,15 @@ fn wall_section(ctx: &GpuContext, label: &str, proj: &InflatableProject, frames:
 #[test]
 #[ignore]
 fn arm50_a_wall_section() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[0]);
     wall_section(&ctx, "A base", &prep(&base, 20.0, 0.0, false), 300);
-    wall_section(&ctx, "A gusset 2cm", &prep(&add_hinge_gusset(&base, 2.0), 20.0, 0.0, false), 300);
+    wall_section(
+        &ctx,
+        "A gusset 2cm",
+        &prep(&add_hinge_gusset(&base, 2.0), 20.0, 0.0, false),
+        300,
+    );
 }
 
 fn dump_section(ctx: &GpuContext, proj: &InflatableProject, frames: usize, out: &str) {
@@ -443,8 +563,13 @@ fn dump_section(ctx: &GpuContext, proj: &InflatableProject, frames: usize, out: 
             writeln!(
                 f,
                 "{},{},{},{},{},{},{}",
-                r.piece_id, p0[v * 3] * 100.0, p0[v * 3 + 1] * 100.0, p0[v * 3 + 2] * 100.0,
-                p1[v * 3] * 100.0, p1[v * 3 + 1] * 100.0, p1[v * 3 + 2] * 100.0
+                r.piece_id,
+                p0[v * 3] * 100.0,
+                p0[v * 3 + 1] * 100.0,
+                p0[v * 3 + 2] * 100.0,
+                p1[v * 3] * 100.0,
+                p1[v * 3 + 1] * 100.0,
+                p1[v * 3 + 2] * 100.0
             )
             .unwrap();
         }
@@ -454,20 +579,35 @@ fn dump_section(ctx: &GpuContext, proj: &InflatableProject, frames: usize, out: 
 #[test]
 #[ignore]
 fn arm50_a_dump_sections() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let dir = std::env::var("SAVE_DIR").unwrap();
     let base = load(SAMPLES[0]);
-    dump_section(&ctx, &prep(&base, 20.0, 0.0, false), 300, &format!("{dir}/a_base.csv"));
-    dump_section(&ctx, &prep(&remove_c2(&base), 20.0, 0.0, false), 300, &format!("{dir}/a_noc2.csv"));
-    dump_section(&ctx, &prep(&add_hinge_gusset(&base, 2.0), 20.0, 0.0, false), 300, &format!("{dir}/a_gusset2.csv"));
+    dump_section(
+        &ctx,
+        &prep(&base, 20.0, 0.0, false),
+        300,
+        &format!("{dir}/a_base.csv"),
+    );
+    dump_section(
+        &ctx,
+        &prep(&remove_c2(&base), 20.0, 0.0, false),
+        300,
+        &format!("{dir}/a_noc2.csv"),
+    );
+    dump_section(
+        &ctx,
+        &prep(&add_hinge_gusset(&base, 2.0), 20.0, 0.0, false),
+        300,
+        &format!("{dir}/a_gusset2.csv"),
+    );
 }
 
 /// Lengthens the joint by `w`: extends both tubes' top-hinge edges by `w/2`, shifts the distal
 /// assembly by `w`, and sews a straight `w` x chord strip between the pocket walls and tube steps.
 fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
     use crate::model::types::{
-        Init3DHint, ParametricMeta, PatternVertex, Seam, SeamConstruction, SeamFoldHint, SeamMember,
-        SeamMemberKind,
+        Init3DHint, ParametricMeta, PatternVertex, Seam, SeamConstruction, SeamFoldHint,
+        SeamMember, SeamMemberKind,
     };
     let mut p = remove_patches(base);
     let h = 0.5 * w_cm;
@@ -478,7 +618,11 @@ fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
         is_anchor: v.is_anchor,
     };
 
-    let prox = p.pieces.iter_mut().find(|pc| pc.id == "arm_prox_tube").unwrap();
+    let prox = p
+        .pieces
+        .iter_mut()
+        .find(|pc| pc.id == "arm_prox_tube")
+        .unwrap();
     let i3 = prox.vertices.iter().position(|v| v.id == "pt_3").unwrap();
     let i4 = prox.vertices.iter().position(|v| v.id == "pt_4").unwrap();
     let mut nv = Vec::new();
@@ -497,7 +641,11 @@ fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
     }
     prox.vertices = nv;
 
-    let dist = p.pieces.iter_mut().find(|pc| pc.id == "arm_dist_tube").unwrap();
+    let dist = p
+        .pieces
+        .iter_mut()
+        .find(|pc| pc.id == "arm_dist_tube")
+        .unwrap();
     let i1 = dist.vertices.iter().position(|v| v.id == "dt_1").unwrap();
     let i2 = dist.vertices.iter().position(|v| v.id == "dt_2").unwrap();
     let i3d = dist.vertices.iter().position(|v| v.id == "dt_3").unwrap();
@@ -547,13 +695,23 @@ fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
         }
     }
 
-    let pw = p.pieces.iter().find(|pc| pc.id == "arm_prox_wall").unwrap().clone();
+    let pw = p
+        .pieces
+        .iter()
+        .find(|pc| pc.id == "arm_prox_wall")
+        .unwrap()
+        .clone();
     let zh = pw.vertices[1].x;
     let wall_origin = match &pw.init3d {
         Some(Init3DHint::Plane { origin_cm, .. }) => *origin_cm,
         _ => unreachable!(),
     };
-    let vtx = |id: &str, x: f64, y: f64| PatternVertex { id: id.into(), x, y, is_anchor: true };
+    let vtx = |id: &str, x: f64, y: f64| PatternVertex {
+        id: id.into(),
+        x,
+        y,
+        is_anchor: true,
+    };
     let mut strip = pw.clone();
     strip.id = "arm_hinge_strip".into();
     strip.name = "Pocket Hinge Lengthening Strip (C2/C1)".into();
@@ -576,7 +734,13 @@ fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
     });
     p.pieces.push(strip);
 
-    let color = p.seams.iter().find(|s| s.id == "s_pocket_hinge").unwrap().color.clone();
+    let color = p
+        .seams
+        .iter()
+        .find(|s| s.id == "s_pocket_hinge")
+        .unwrap()
+        .color
+        .clone();
     p.seams.retain(|s| s.id != "s_pocket_hinge");
     let mem = |pid: &str, side: usize, reverse: bool| SeamMember {
         piece_id: pid.into(),
@@ -597,27 +761,75 @@ fn add_hinge_strip(base: &InflatableProject, w_cm: f64) -> InflatableProject {
             symmetry: crate::model::types::SeamSymmetryMode::Off,
         })
     };
-    add("s_strip_prox_wall", "Strip - Proximal Wall Seam", vec![mem("arm_hinge_strip", 0, false), mem("arm_prox_wall", 0, true)]);
-    add("s_strip_dist_wall", "Strip - Distal Wall Seam", vec![mem("arm_dist_wall", 0, false), mem("arm_hinge_strip", 3, true)]);
-    add("s_strip_prox_l", "Strip - Proximal Tube Step Left", vec![mem("arm_prox_tube", 5, false), mem("arm_hinge_strip", 1, false)]);
-    add("s_strip_prox_r", "Strip - Proximal Tube Step Right", vec![mem("arm_prox_tube", 3, false), mem("arm_hinge_strip", 5, false)]);
-    add("s_strip_dist_l", "Strip - Distal Tube Step Left", vec![mem("arm_dist_tube", 1, false), mem("arm_hinge_strip", 2, false)]);
-    add("s_strip_dist_r", "Strip - Distal Tube Step Right", vec![mem("arm_dist_tube", 3, false), mem("arm_hinge_strip", 4, false)]);
+    add(
+        "s_strip_prox_wall",
+        "Strip - Proximal Wall Seam",
+        vec![
+            mem("arm_hinge_strip", 0, false),
+            mem("arm_prox_wall", 0, true),
+        ],
+    );
+    add(
+        "s_strip_dist_wall",
+        "Strip - Distal Wall Seam",
+        vec![
+            mem("arm_dist_wall", 0, false),
+            mem("arm_hinge_strip", 3, true),
+        ],
+    );
+    add(
+        "s_strip_prox_l",
+        "Strip - Proximal Tube Step Left",
+        vec![
+            mem("arm_prox_tube", 5, false),
+            mem("arm_hinge_strip", 1, false),
+        ],
+    );
+    add(
+        "s_strip_prox_r",
+        "Strip - Proximal Tube Step Right",
+        vec![
+            mem("arm_prox_tube", 3, false),
+            mem("arm_hinge_strip", 5, false),
+        ],
+    );
+    add(
+        "s_strip_dist_l",
+        "Strip - Distal Tube Step Left",
+        vec![
+            mem("arm_dist_tube", 1, false),
+            mem("arm_hinge_strip", 2, false),
+        ],
+    );
+    add(
+        "s_strip_dist_r",
+        "Strip - Distal Tube Step Right",
+        vec![
+            mem("arm_dist_tube", 3, false),
+            mem("arm_hinge_strip", 4, false),
+        ],
+    );
     p
 }
 
 #[test]
 #[ignore]
 fn arm50_a_hinge_strip_sweep() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[0]);
     let widths: Vec<f64> = std::env::var("STRIP_W")
         .map(|s| s.split(',').map(|x| x.parse().unwrap()).collect())
         .unwrap_or(vec![0.0, 1.0, 2.0, 3.0]);
     for w in widths {
-        let proj = if w > 0.0 { add_hinge_strip(&base, w) } else { remove_patches(&base) };
+        let proj = if w > 0.0 {
+            add_hinge_strip(&base, w)
+        } else {
+            remove_patches(&base)
+        };
         let issues = validate_project(&proj);
-        let init_x = InflatableSolver::new(&proj).get_telemetry().intersection_count;
+        let init_x = InflatableSolver::new(&proj)
+            .get_telemetry()
+            .intersection_count;
         println!(
             "\n=== strip w={w} cm (no patches) | val_issues={} {:?} | mismatch={:.2}% | init_isect={init_x}",
             issues.len(),
@@ -625,13 +837,29 @@ fn arm50_a_hinge_strip_sweep() {
             seam_mismatch_pct(&proj)
         );
         for p1 in [20.0, 50.0] {
-            run(&ctx, &format!("C1={p1} C2=0 vented, no weight"), &prep(&proj, p1, 0.0, false), 600);
-            run(&ctx, &format!("C1={p1} C2=0 sealed, no weight"), &prep(&proj, p1, 0.0, true), 600);
+            run(
+                &ctx,
+                &format!("C1={p1} C2=0 vented, no weight"),
+                &prep(&proj, p1, 0.0, false),
+                600,
+            );
+            run(
+                &ctx,
+                &format!("C1={p1} C2=0 sealed, no weight"),
+                &prep(&proj, p1, 0.0, true),
+                600,
+            );
         }
-        let pts: Vec<String> = [(20.0, 0.0), (50.0, 0.0), (0.0, 50.0), (20.0, 50.0), (50.0, 50.0)]
-            .iter()
-            .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
-            .collect();
+        let pts: Vec<String> = [
+            (20.0, 0.0),
+            (50.0, 0.0),
+            (0.0, 50.0),
+            (20.0, 50.0),
+            (50.0, 50.0),
+        ]
+        .iter()
+        .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
+        .collect();
         println!("  2 kg payload: {}", pts.join(" | "));
         if let Ok(dir) = std::env::var("SAVE_DIR") {
             let mut out = proj.clone();
@@ -645,26 +873,59 @@ fn arm50_a_hinge_strip_sweep() {
 #[test]
 #[ignore]
 fn arm50_a_strip_section() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let dir = std::env::var("SAVE_DIR").unwrap();
     let proj = add_hinge_strip(&load(SAMPLES[0]), 2.0);
-    println!("val={:?} mismatch={:.2}% init_isect={}", validate_project(&proj).iter().map(|i| &i.message).collect::<Vec<_>>(), seam_mismatch_pct(&proj), InflatableSolver::new(&proj).get_telemetry().intersection_count);
-    run(&ctx, "strip2 C1=20 vented", &prep(&proj, 20.0, 0.0, false), 300);
-    dump_section(&ctx, &prep(&proj, 20.0, 0.0, false), 300, &format!("{dir}/a_strip2.csv"));
-    dump_section(&ctx, &prep(&remove_patches(&load(SAMPLES[0])), 20.0, 0.0, false), 300, &format!("{dir}/a_nopatch.csv"));
+    println!(
+        "val={:?} mismatch={:.2}% init_isect={}",
+        validate_project(&proj)
+            .iter()
+            .map(|i| &i.message)
+            .collect::<Vec<_>>(),
+        seam_mismatch_pct(&proj),
+        InflatableSolver::new(&proj)
+            .get_telemetry()
+            .intersection_count
+    );
+    run(
+        &ctx,
+        "strip2 C1=20 vented",
+        &prep(&proj, 20.0, 0.0, false),
+        300,
+    );
+    dump_section(
+        &ctx,
+        &prep(&proj, 20.0, 0.0, false),
+        300,
+        &format!("{dir}/a_strip2.csv"),
+    );
+    dump_section(
+        &ctx,
+        &prep(&remove_patches(&load(SAMPLES[0])), 20.0, 0.0, false),
+        300,
+        &format!("{dir}/a_nopatch.csv"),
+    );
 }
 
 #[test]
 #[ignore]
 fn arm50_a_save_strip_json() {
     let base = load(SAMPLES[0]);
-    let w: f64 = std::env::var("STRIP_W").ok().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    let w: f64 = std::env::var("STRIP_W")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2.0);
     let mut out = add_hinge_strip(&base, w);
     out.name = format!("{} + {w} cm Hinge Strip", base.name);
     let path = format!("samples/lifting_arm_50cm_modelA_hinge_strip_{w}cm.json");
     crate::model::storage::save_project_file(std::path::Path::new(&path), &out).unwrap();
     let back = load(&path);
-    println!("saved {path}: pieces={} seams={} val_issues={}", back.pieces.len(), back.seams.len(), validate_project(&back).len());
+    println!(
+        "saved {path}: pieces={} seams={} val_issues={}",
+        back.pieces.len(),
+        back.seams.len(),
+        validate_project(&back).len()
+    );
 }
 
 /// `add_hinge_strip` plus a straight `w`-wide bellows gore between the middle two lenses whose
@@ -672,12 +933,16 @@ fn arm50_a_save_strip_json() {
 pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> InflatableProject {
     use crate::model::geometry::get_boundary_sides;
     use crate::model::types::{
-        Init3DHint, ParametricMeta, PatternVertex, Seam, SeamConstruction, SeamFoldHint, SeamMember,
-        SeamMemberKind,
+        Init3DHint, ParametricMeta, PatternVertex, Seam, SeamConstruction, SeamFoldHint,
+        SeamMember, SeamMemberKind,
     };
     let mut p = add_hinge_strip(base, w_cm);
     let h = 0.5 * w_cm;
-    let n_lens = p.pieces.iter().filter(|pc| pc.id.starts_with("arm_bottom_lens_")).count();
+    let n_lens = p
+        .pieces
+        .iter()
+        .filter(|pc| pc.id.starts_with("arm_bottom_lens_"))
+        .count();
     let k = n_lens / 2;
     let lens_a = format!("arm_bottom_lens_{k}");
     let lens_b = format!("arm_bottom_lens_{}", k + 1);
@@ -686,10 +951,20 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
     let mut span = 0.0;
     let mut center_angle = std::f64::consts::PI;
     for pc in &mut p.pieces {
-        let Some(idx) = pc.id.strip_prefix("arm_bottom_lens_").and_then(|s| s.parse::<usize>().ok()) else {
+        let Some(idx) = pc
+            .id
+            .strip_prefix("arm_bottom_lens_")
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
             continue;
         };
-        if let Some(Init3DHint::LensCurved { origin_cm, angular_span_rad, center_angle_rad, .. }) = &mut pc.init3d {
+        if let Some(Init3DHint::LensCurved {
+            origin_cm,
+            angular_span_rad,
+            center_angle_rad,
+            ..
+        }) = &mut pc.init3d
+        {
             origin_cm[0] += if idx <= k { -h } else { h };
             span = *angular_span_rad;
             center_angle = *center_angle_rad;
@@ -707,7 +982,12 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
     gore.name = "Bellows Widening Strip (C2)".into();
     gore.offset_x += 30.0;
     gore.parametric = ParametricMeta::Polygon;
-    let vtx = |id: &str, x: f64, y: f64| PatternVertex { id: id.into(), x, y, is_anchor: true };
+    let vtx = |id: &str, x: f64, y: f64| PatternVertex {
+        id: id.into(),
+        x,
+        y,
+        is_anchor: true,
+    };
     gore.vertices = vec![
         vtx("bs_0", 0.0, 0.0),
         vtx("bs_1", s_len, 0.0),
@@ -716,7 +996,13 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
         vtx("bs_3", 0.0, w_cm),
         vtx("bs_3m", 0.0, h),
     ];
-    let cy = match &p.pieces.iter().find(|pc| pc.id == "arm_prox_tube").unwrap().init3d {
+    let cy = match &p
+        .pieces
+        .iter()
+        .find(|pc| pc.id == "arm_prox_tube")
+        .unwrap()
+        .init3d
+    {
         Some(Init3DHint::CylinderX { origin_cm, .. }) => origin_cm[1],
         _ => unreachable!(),
     };
@@ -740,12 +1026,23 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
     let old = p
         .seams
         .iter()
-        .position(|s| s.members.iter().any(|m| m.piece_id == lens_a) && s.members.iter().any(|m| m.piece_id == lens_b))
+        .position(|s| {
+            s.members.iter().any(|m| m.piece_id == lens_a)
+                && s.members.iter().any(|m| m.piece_id == lens_b)
+        })
         .unwrap();
     let old = p.seams.remove(old);
     for (id, name, members) in [
-        ("s_bellows_strip_a", format!("Bellows Strip - Lens {k} Seam"), vec![mem(&lens_a, 1, false), mem("arm_bellows_strip", 0, true)]),
-        ("s_bellows_strip_b", format!("Bellows Strip - Lens {} Seam", k + 1), vec![mem("arm_bellows_strip", 3, false), mem(&lens_b, 0, true)]),
+        (
+            "s_bellows_strip_a",
+            format!("Bellows Strip - Lens {k} Seam"),
+            vec![mem(&lens_a, 1, false), mem("arm_bellows_strip", 0, true)],
+        ),
+        (
+            "s_bellows_strip_b",
+            format!("Bellows Strip - Lens {} Seam", k + 1),
+            vec![mem("arm_bellows_strip", 3, false), mem(&lens_b, 0, true)],
+        ),
     ] {
         p.seams.push(Seam {
             id: id.into(),
@@ -758,7 +1055,12 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
             symmetry: crate::model::types::SeamSymmetryMode::Off,
         });
     }
-    for (sid, side) in [("s_strip_prox_l", 5), ("s_strip_dist_l", 4), ("s_strip_prox_r", 1), ("s_strip_dist_r", 2)] {
+    for (sid, side) in [
+        ("s_strip_prox_l", 5),
+        ("s_strip_dist_l", 4),
+        ("s_strip_prox_r", 1),
+        ("s_strip_dist_r", 2),
+    ] {
         let s = p.seams.iter_mut().find(|s| s.id == sid).unwrap();
         s.members.push(mem("arm_bellows_strip", side, true));
     }
@@ -768,7 +1070,7 @@ pub(crate) fn add_hinge_strip_with_gore(base: &InflatableProject, w_cm: f64) -> 
 #[test]
 #[ignore]
 fn arm50_a_strip_gore() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[0]);
     let widths: Vec<f64> = std::env::var("STRIP_W")
         .map(|s| s.split(',').map(|x| x.parse().unwrap()).collect())
@@ -782,23 +1084,59 @@ fn arm50_a_strip_gore() {
         crate::model::storage::save_project_file(std::path::Path::new(&path), &out).unwrap();
         println!(
             "\n=== strip+gore w={w} -> {path} | val={:?} mismatch={:.2}% init_isect={}",
-            validate_project(&proj).iter().map(|i| &i.message).collect::<Vec<_>>(),
-            seam_mismatch_pct(&proj),
-            InflatableSolver::new(&proj).get_telemetry().intersection_count
-        );
-        run(&ctx, "C1=20 C2=0 vented, no weight", &prep(&proj, 20.0, 0.0, false), 600);
-        if full {
-            run(&ctx, "C1=20 C2=0 sealed, no weight", &prep(&proj, 20.0, 0.0, true), 600);
-            run(&ctx, "C1=50 C2=0 vented, no weight", &prep(&proj, 50.0, 0.0, false), 600);
-            run(&ctx, "C1=50 C2=0 sealed, no weight", &prep(&proj, 50.0, 0.0, true), 600);
-            let pts: Vec<String> = [(20.0, 0.0), (50.0, 0.0), (0.0, 50.0), (20.0, 50.0), (50.0, 50.0)]
+            validate_project(&proj)
                 .iter()
-                .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
-                .collect();
+                .map(|i| &i.message)
+                .collect::<Vec<_>>(),
+            seam_mismatch_pct(&proj),
+            InflatableSolver::new(&proj)
+                .get_telemetry()
+                .intersection_count
+        );
+        run(
+            &ctx,
+            "C1=20 C2=0 vented, no weight",
+            &prep(&proj, 20.0, 0.0, false),
+            600,
+        );
+        if full {
+            run(
+                &ctx,
+                "C1=20 C2=0 sealed, no weight",
+                &prep(&proj, 20.0, 0.0, true),
+                600,
+            );
+            run(
+                &ctx,
+                "C1=50 C2=0 vented, no weight",
+                &prep(&proj, 50.0, 0.0, false),
+                600,
+            );
+            run(
+                &ctx,
+                "C1=50 C2=0 sealed, no weight",
+                &prep(&proj, 50.0, 0.0, true),
+                600,
+            );
+            let pts: Vec<String> = [
+                (20.0, 0.0),
+                (50.0, 0.0),
+                (0.0, 50.0),
+                (20.0, 50.0),
+                (50.0, 50.0),
+            ]
+            .iter()
+            .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
+            .collect();
             println!("  2 kg payload: {}", pts.join(" | "));
         }
         if let Ok(dir) = std::env::var("SAVE_DIR") {
-            dump_section(&ctx, &prep(&proj, 20.0, 0.0, false), 300, &format!("{dir}/a_strip_gore_{w}.csv"));
+            dump_section(
+                &ctx,
+                &prep(&proj, 20.0, 0.0, false),
+                300,
+                &format!("{dir}/a_strip_gore_{w}.csv"),
+            );
         }
     }
 }
@@ -837,16 +1175,24 @@ fn stress_map(ctx: &GpuContext, label: &str, base: &InflatableProject, p1: f64, 
     let mut sl = snap.seam_loads.clone();
     sl.sort_by(|a, b| b.max_util.total_cmp(&a.max_util));
     for s in sl.iter().take(6) {
-        println!("  seam {} util={:.3} peak={:.2}N/cm", p.seams[s.seam_idx].id, s.max_util, s.peak_n_per_cm);
+        println!(
+            "  seam {} util={:.3} peak={:.2}N/cm",
+            p.seams[s.seam_idx].id, s.max_util, s.peak_n_per_cm
+        );
     }
 }
 
 #[test]
 #[ignore]
 fn arm50_a_stress_map() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
-    let w: f64 = std::env::var("STRIP_W").ok().and_then(|s| s.parse().ok()).unwrap_or(2.0);
-    let path = std::env::var("MODEL").unwrap_or(format!("samples/lifting_arm_50cm_modelA_hinge_strip_{w}cm.json"));
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
+    let w: f64 = std::env::var("STRIP_W")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2.0);
+    let path = std::env::var("MODEL").unwrap_or(format!(
+        "samples/lifting_arm_50cm_modelA_hinge_strip_{w}cm.json"
+    ));
     let proj = load(&path);
     stress_map(&ctx, &path, &proj, 50.0, 50.0);
 }
@@ -857,7 +1203,15 @@ fn add_hinge_strip_rounded(base: &InflatableProject, w_cm: f64, d_cm: f64) -> In
     use crate::model::types::{Init3DHint, PatternVertex};
     let mut p = add_hinge_strip_with_gore(base, w_cm);
     let get = |p: &InflatableProject, pid: &str, vid: &str| {
-        let v = p.pieces.iter().find(|pc| pc.id == pid).unwrap().vertices.iter().find(|v| v.id == vid).unwrap();
+        let v = p
+            .pieces
+            .iter()
+            .find(|pc| pc.id == pid)
+            .unwrap()
+            .vertices
+            .iter()
+            .find(|v| v.id == vid)
+            .unwrap();
         [v.x, v.y]
     };
     let prox = p.pieces.iter().find(|pc| pc.id == "arm_prox_tube").unwrap();
@@ -905,18 +1259,36 @@ fn add_hinge_strip_rounded(base: &InflatableProject, w_cm: f64, d_cm: f64) -> In
         })
         .collect();
     let inner = &curve[1..n];
-    let pv = |id: String, q: [f64; 2], anchor: bool| PatternVertex { id, x: q[0], y: q[1], is_anchor: anchor };
+    let pv = |id: String, q: [f64; 2], anchor: bool| PatternVertex {
+        id,
+        x: q[0],
+        y: q[1],
+        is_anchor: anchor,
+    };
 
     for (pid, pre, tr, tl, ids) in [
-        ("arm_prox_tube", "pt", "pt_tr_", "pt_tl_", ["pt_3a", "pt_4", "pt_4a"]),
-        ("arm_dist_tube", "dt", "dt_tr_", "dt_tl_", ["dt_2a", "dt_1", "dt_1a"]),
+        (
+            "arm_prox_tube",
+            "pt",
+            "pt_tr_",
+            "pt_tl_",
+            ["pt_3a", "pt_4", "pt_4a"],
+        ),
+        (
+            "arm_dist_tube",
+            "dt",
+            "dt_tr_",
+            "dt_tl_",
+            ["dt_2a", "dt_1", "dt_1a"],
+        ),
     ] {
         let is_dist = pid == "arm_dist_tube";
         let my = |q: [f64; 2]| if is_dist { mir_y(q) } else { q };
         let pc = p.pieces.iter_mut().find(|pc| pc.id == pid).unwrap();
         let mut nv = Vec::new();
         for v in &pc.vertices {
-            if (v.id.starts_with(tr) && v.x < x_new) || (v.id.starts_with(tl) && v.x > circ - x_new) {
+            if (v.id.starts_with(tr) && v.x < x_new) || (v.id.starts_with(tl) && v.x > circ - x_new)
+            {
                 continue;
             }
             let (ra, lb, la) = (v.id == ids[0], v.id == ids[1], v.id == ids[2]);
@@ -960,25 +1332,51 @@ fn add_hinge_strip_rounded(base: &InflatableProject, w_cm: f64, d_cm: f64) -> In
     }
 
     let hh = a[1] - b[1];
-    let bs = p.pieces.iter_mut().find(|pc| pc.id == "arm_bellows_strip").unwrap();
+    let bs = p
+        .pieces
+        .iter_mut()
+        .find(|pc| pc.id == "arm_bellows_strip")
+        .unwrap();
     let s_len = bs.vertices[1].x;
     let rel: Vec<[f64; 2]> = curve.iter().map(|q| [q[0] - b[0], q[1] - b[1]]).collect();
-    let vtx = |id: &str, x: f64, y: f64| PatternVertex { id: id.into(), x, y, is_anchor: true };
+    let vtx = |id: &str, x: f64, y: f64| PatternVertex {
+        id: id.into(),
+        x,
+        y,
+        is_anchor: true,
+    };
     let side = |pre: &str, xs: f64, sgn: f64, rev: bool, mid_id: &str| -> Vec<PatternVertex> {
         let mut out = Vec::new();
         let up: Vec<[f64; 2]> = rel[1..n].to_vec();
-        let down: Vec<[f64; 2]> = rel[1..n].iter().rev().map(|q| [q[0], 2.0 * hh - q[1]]).collect();
+        let down: Vec<[f64; 2]> = rel[1..n]
+            .iter()
+            .rev()
+            .map(|q| [q[0], 2.0 * hh - q[1]])
+            .collect();
         let (a_pts, b_pts): (Vec<[f64; 2]>, Vec<[f64; 2]>) = if rev {
-            (rel[1..n].iter().map(|q| [q[0], 2.0 * hh - q[1]]).collect(), rel[1..n].iter().rev().copied().collect())
+            (
+                rel[1..n].iter().map(|q| [q[0], 2.0 * hh - q[1]]).collect(),
+                rel[1..n].iter().rev().copied().collect(),
+            )
         } else {
             (up, down)
         };
         for (i, q) in a_pts.iter().enumerate() {
-            out.push(PatternVertex { id: format!("{pre}a{i}"), x: xs + sgn * q[0], y: q[1], is_anchor: false });
+            out.push(PatternVertex {
+                id: format!("{pre}a{i}"),
+                x: xs + sgn * q[0],
+                y: q[1],
+                is_anchor: false,
+            });
         }
         out.push(vtx(mid_id, xs + sgn * d_cm, hh));
         for (i, q) in b_pts.iter().enumerate() {
-            out.push(PatternVertex { id: format!("{pre}b{i}"), x: xs + sgn * q[0], y: q[1], is_anchor: false });
+            out.push(PatternVertex {
+                id: format!("{pre}b{i}"),
+                x: xs + sgn * q[0],
+                y: q[1],
+                is_anchor: false,
+            });
         }
         out
     };
@@ -998,23 +1396,47 @@ fn add_hinge_strip_rounded(base: &InflatableProject, w_cm: f64, d_cm: f64) -> In
         dev.push([r * (q1[0] / r).sin().abs(), last + dv]);
     }
     let vm = dev[n][1];
-    let st = p.pieces.iter_mut().find(|pc| pc.id == "arm_hinge_strip").unwrap();
+    let st = p
+        .pieces
+        .iter_mut()
+        .find(|pc| pc.id == "arm_hinge_strip")
+        .unwrap();
     let mut v = vec![vtx("hs_0", -dev[0][0], 0.0), vtx("hs_1", dev[0][0], 0.0)];
     for (i, q) in dev[1..n].iter().enumerate() {
-        v.push(PatternVertex { id: format!("hs_ra{i}"), x: q[0], y: q[1], is_anchor: false });
+        v.push(PatternVertex {
+            id: format!("hs_ra{i}"),
+            x: q[0],
+            y: q[1],
+            is_anchor: false,
+        });
     }
     v.push(vtx("hs_1m", dev[n][0], vm));
     for (i, q) in dev[1..n].iter().rev().enumerate() {
-        v.push(PatternVertex { id: format!("hs_rb{i}"), x: q[0], y: 2.0 * vm - q[1], is_anchor: false });
+        v.push(PatternVertex {
+            id: format!("hs_rb{i}"),
+            x: q[0],
+            y: 2.0 * vm - q[1],
+            is_anchor: false,
+        });
     }
     v.push(vtx("hs_2", dev[0][0], 2.0 * vm));
     v.push(vtx("hs_3", -dev[0][0], 2.0 * vm));
     for (i, q) in dev[1..n].iter().enumerate() {
-        v.push(PatternVertex { id: format!("hs_la{i}"), x: -q[0], y: 2.0 * vm - q[1], is_anchor: false });
+        v.push(PatternVertex {
+            id: format!("hs_la{i}"),
+            x: -q[0],
+            y: 2.0 * vm - q[1],
+            is_anchor: false,
+        });
     }
     v.push(vtx("hs_3m", -dev[n][0], vm));
     for (i, q) in dev[1..n].iter().rev().enumerate() {
-        v.push(PatternVertex { id: format!("hs_lb{i}"), x: -q[0], y: q[1], is_anchor: false });
+        v.push(PatternVertex {
+            id: format!("hs_lb{i}"),
+            x: -q[0],
+            y: q[1],
+            is_anchor: false,
+        });
     }
     st.vertices = v;
     p
@@ -1023,9 +1445,12 @@ fn add_hinge_strip_rounded(base: &InflatableProject, w_cm: f64, d_cm: f64) -> In
 #[test]
 #[ignore]
 fn arm50_a_strip_rounded() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load(SAMPLES[0]);
-    let w: f64 = std::env::var("STRIP_W").ok().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    let w: f64 = std::env::var("STRIP_W")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2.0);
     let ds: Vec<f64> = std::env::var("ROUND_D")
         .map(|s| s.split(',').map(|x| x.parse().unwrap()).collect())
         .unwrap_or(vec![1.0]);
@@ -1033,25 +1458,59 @@ fn arm50_a_strip_rounded() {
     for d in ds {
         let proj = add_hinge_strip_rounded(&base, w, d);
         let mut out = proj.clone();
-        out.name = format!("{} + {w} cm Hinge Strip + Bellows Strip, {d} cm Rounded Steps", base.name);
+        out.name = format!(
+            "{} + {w} cm Hinge Strip + Bellows Strip, {d} cm Rounded Steps",
+            base.name
+        );
         let path = format!("samples/lifting_arm_50cm_modelA_hinge_strip_{w}cm_rounded_{d}cm.json");
         crate::model::storage::save_project_file(std::path::Path::new(&path), &out).unwrap();
         println!(
             "\n=== rounded w={w} d={d} -> {path} | val={:?} mismatch={:.2}% init_isect={}",
-            validate_project(&proj).iter().map(|i| &i.message).collect::<Vec<_>>(),
+            validate_project(&proj)
+                .iter()
+                .map(|i| &i.message)
+                .collect::<Vec<_>>(),
             seam_mismatch_pct(&proj),
-            InflatableSolver::new(&proj).get_telemetry().intersection_count
+            InflatableSolver::new(&proj)
+                .get_telemetry()
+                .intersection_count
         );
         stress_map(&ctx, "rounded", &proj, 50.0, 50.0);
-        run(&ctx, "C1=20 C2=0 vented, no weight", &prep(&proj, 20.0, 0.0, false), 600);
+        run(
+            &ctx,
+            "C1=20 C2=0 vented, no weight",
+            &prep(&proj, 20.0, 0.0, false),
+            600,
+        );
         if full {
-            run(&ctx, "C1=20 C2=0 sealed, no weight", &prep(&proj, 20.0, 0.0, true), 600);
-            run(&ctx, "C1=50 C2=0 vented, no weight", &prep(&proj, 50.0, 0.0, false), 600);
-            run(&ctx, "C1=50 C2=0 sealed, no weight", &prep(&proj, 50.0, 0.0, true), 600);
-            let pts: Vec<String> = [(20.0, 0.0), (50.0, 0.0), (0.0, 50.0), (20.0, 50.0), (50.0, 50.0)]
-                .iter()
-                .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
-                .collect();
+            run(
+                &ctx,
+                "C1=20 C2=0 sealed, no weight",
+                &prep(&proj, 20.0, 0.0, true),
+                600,
+            );
+            run(
+                &ctx,
+                "C1=50 C2=0 vented, no weight",
+                &prep(&proj, 50.0, 0.0, false),
+                600,
+            );
+            run(
+                &ctx,
+                "C1=50 C2=0 sealed, no weight",
+                &prep(&proj, 50.0, 0.0, true),
+                600,
+            );
+            let pts: Vec<String> = [
+                (20.0, 0.0),
+                (50.0, 0.0),
+                (0.0, 50.0),
+                (20.0, 50.0),
+                (50.0, 50.0),
+            ]
+            .iter()
+            .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
+            .collect();
             println!("  2 kg payload: {}", pts.join(" | "));
         }
     }
@@ -1060,13 +1519,25 @@ fn arm50_a_strip_rounded() {
 #[test]
 #[ignore]
 fn arm50_a_snapshot_dump() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let dir = std::env::var("SAVE_DIR").unwrap();
     for (tag, path) in [
-        ("square", "samples/lifting_arm_50cm_modelA_hinge_strip_2cm.json"),
-        ("round0.5", "samples/lifting_arm_50cm_modelA_hinge_strip_2cm_rounded_0.5cm.json"),
-        ("round1", "samples/lifting_arm_50cm_modelA_hinge_strip_2cm_rounded_1cm.json"),
-        ("round1.5", "samples/lifting_arm_50cm_modelA_hinge_strip_2cm_rounded_1.5cm.json"),
+        (
+            "square",
+            "samples/lifting_arm_50cm_modelA_hinge_strip_2cm.json",
+        ),
+        (
+            "round0.5",
+            "samples/lifting_arm_50cm_modelA_hinge_strip_2cm_rounded_0.5cm.json",
+        ),
+        (
+            "round1",
+            "samples/lifting_arm_50cm_modelA_hinge_strip_2cm_rounded_1cm.json",
+        ),
+        (
+            "round1.5",
+            "samples/lifting_arm_50cm_modelA_hinge_strip_2cm_rounded_1.5cm.json",
+        ),
     ] {
         let mut p = load(path);
         for ch in &mut p.chambers {
@@ -1114,24 +1585,50 @@ fn arm50_a_snapshot_dump() {
 /// Seam-bridge patches: top-hinge corner patches like the original (4.79 x 9.46 cm, at the step end)
 /// plus one patch across each tube/bellows step seam (`step_h` cm tall across the seam).
 fn add_hinge_patches(base: &InflatableProject, step_h: f64) -> InflatableProject {
-    use crate::model::patch::{apply_patch_preview, compute_seam_bridge_preview, PatchSpec};
+    use crate::model::patch::{PatchSpec, apply_patch_preview, compute_seam_bridge_preview};
     let mut p = base.clone();
     let corner = |p: &InflatableProject, vid: &str| {
-        let v = p.pieces.iter().find(|pc| pc.id == "arm_prox_tube").unwrap().vertices.iter().find(|v| v.id == vid).unwrap();
+        let v = p
+            .pieces
+            .iter()
+            .find(|pc| pc.id == "arm_prox_tube")
+            .unwrap()
+            .vertices
+            .iter()
+            .find(|v| v.id == vid)
+            .unwrap();
         (v.x, v.y)
     };
     let top = std::env::var("TOP").map(|v| v != "0").unwrap_or(true);
     let step = step_h > 0.0;
-    for (side, vid, name) in [(2, "pt_3a", "Hinge Corner Patch Right"), (6, "pt_4a", "Hinge Corner Patch Left")].into_iter().filter(|_| top) {
-        let spec = PatchSpec { width_cm: 4.79, height_cm: 9.46, name: Some(name.into()), ..Default::default() };
+    for (side, vid, name) in [
+        (2, "pt_3a", "Hinge Corner Patch Right"),
+        (6, "pt_4a", "Hinge Corner Patch Left"),
+    ]
+    .into_iter()
+    .filter(|_| top)
+    {
+        let spec = PatchSpec {
+            width_cm: 4.79,
+            height_cm: 9.46,
+            name: Some(name.into()),
+            ..Default::default()
+        };
         let c = corner(&p, vid);
         let best = [0.0, 1.0]
             .iter()
             .filter_map(|&f| compute_seam_bridge_preview(&p, "arm_prox_tube", side, f, &spec))
             .min_by(|a, b| {
                 let d = |pv: &crate::model::patch::PatchPlacementPreview| {
-                    let fp = pv.footprints.iter().find(|fp| fp.piece_id == "arm_prox_tube").unwrap();
-                    fp.outline.iter().map(|q| (q.x - c.0).hypot(q.y - c.1)).fold(f64::INFINITY, f64::min)
+                    let fp = pv
+                        .footprints
+                        .iter()
+                        .find(|fp| fp.piece_id == "arm_prox_tube")
+                        .unwrap();
+                    fp.outline
+                        .iter()
+                        .map(|q| (q.x - c.0).hypot(q.y - c.1))
+                        .fold(f64::INFINITY, f64::min)
                 };
                 d(a).total_cmp(&d(b))
             })
@@ -1148,14 +1645,25 @@ fn add_hinge_patches(base: &InflatableProject, step_h: f64) -> InflatableProject
     .into_iter()
     .filter(|_| step)
     {
-        let spec = PatchSpec { width_cm: 5.0, height_cm: step_h, name: Some(name.into()), ..Default::default() };
+        let spec = PatchSpec {
+            width_cm: 5.0,
+            height_cm: step_h,
+            name: Some(name.into()),
+            ..Default::default()
+        };
         let pv = compute_seam_bridge_preview(&p, pid, side, 0.5, &spec).expect("step bridge");
         println!(
             "  {name}: hosts={:?} w={:.2} h={:.2} fits={:?}",
-            pv.footprints.iter().map(|f| f.piece_id.as_str()).collect::<Vec<_>>(),
+            pv.footprints
+                .iter()
+                .map(|f| f.piece_id.as_str())
+                .collect::<Vec<_>>(),
             pv.effective_width_cm,
             pv.effective_height_cm,
-            pv.footprints.iter().map(|f| f.fits_inside).collect::<Vec<_>>()
+            pv.footprints
+                .iter()
+                .map(|f| f.fits_inside)
+                .collect::<Vec<_>>()
         );
         apply_patch_preview(&mut p, &pv, &spec).unwrap();
     }
@@ -1165,7 +1673,7 @@ fn add_hinge_patches(base: &InflatableProject, step_h: f64) -> InflatableProject
 #[test]
 #[ignore]
 fn arm50_a_strip_patched() {
-    let ctx = GpuContext::new_headless().expect("headless GPU");
+    let ctx = crate::tests::test_gpu().expect("headless GPU");
     let base = load("samples/lifting_arm_50cm_modelA_hinge_strip_2cm.json");
     let hs: Vec<f64> = std::env::var("STEP_H")
         .map(|s| s.split(',').map(|x| x.parse().unwrap()).collect())
@@ -1180,9 +1688,14 @@ fn arm50_a_strip_patched() {
         println!("meshed");
         println!(
             "\n=== patched step_h={h} | val={:?} mismatch={:.2}% init_isect={}",
-            validate_project(&proj).iter().map(|i| &i.message).collect::<Vec<_>>(),
+            validate_project(&proj)
+                .iter()
+                .map(|i| &i.message)
+                .collect::<Vec<_>>(),
             seam_mismatch_pct(&proj),
-            InflatableSolver::new(&proj).get_telemetry().intersection_count
+            InflatableSolver::new(&proj)
+                .get_telemetry()
+                .intersection_count
         );
         if let Ok(path) = std::env::var("SAVE") {
             let mut out = proj.clone();
@@ -1192,12 +1705,26 @@ fn arm50_a_strip_patched() {
         stress_map(&ctx, "patched", &proj, 50.0, 50.0);
         if full {
             for (p1, sealed) in [(20.0, false), (20.0, true), (50.0, false), (50.0, true)] {
-                run(&ctx, &format!("C1={p1} C2=0 {}, no weight", if sealed { "sealed" } else { "vented" }), &prep(&proj, p1, 0.0, sealed), 600);
+                run(
+                    &ctx,
+                    &format!(
+                        "C1={p1} C2=0 {}, no weight",
+                        if sealed { "sealed" } else { "vented" }
+                    ),
+                    &prep(&proj, p1, 0.0, sealed),
+                    600,
+                );
             }
-            let pts: Vec<String> = [(20.0, 0.0), (50.0, 0.0), (0.0, 50.0), (20.0, 50.0), (50.0, 50.0)]
-                .iter()
-                .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
-                .collect();
+            let pts: Vec<String> = [
+                (20.0, 0.0),
+                (50.0, 0.0),
+                (0.0, 50.0),
+                (20.0, 50.0),
+                (50.0, 50.0),
+            ]
+            .iter()
+            .map(|&(a, b)| loaded_point(&ctx, &proj, a, b))
+            .collect();
             println!("  2 kg payload: {}", pts.join(" | "));
         }
     }

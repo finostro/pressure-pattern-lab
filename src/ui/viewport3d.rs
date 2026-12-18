@@ -1828,7 +1828,11 @@ fn build_cpu_geometry(
     }
 
     let isect = (color_mode == ColorMode3D::Intersections).then(|| {
-        InflatableSolver::mesh_intersection_vertex_flags(&solver.mesh, &project.material, &solver.positions)
+        InflatableSolver::mesh_intersection_vertex_flags(
+            &solver.mesh,
+            &project.material,
+            &solver.positions,
+        )
     });
     for i in 0..n_v {
         let i3 = i * 3;
@@ -3669,7 +3673,10 @@ fn render_legend(
     if color_mode == ColorMode3D::Intersections {
         let mut leg_rect = Rect::NOTHING;
         let area_rect = Rect::from_min_max(
-            Pos2::new(rect.min.x + 12.0, (rect.max.y - 120.0).max(rect.min.y + 48.0)),
+            Pos2::new(
+                rect.min.x + 12.0,
+                (rect.max.y - 120.0).max(rect.min.y + 48.0),
+            ),
             Pos2::new(rect.min.x + 12.0 + max_w, rect.max.y - 12.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(area_rect), |ui| {
@@ -3681,17 +3688,37 @@ fn render_legend(
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                            ui.label(egui::RichText::new("Self-Intersections").small().strong().color(pal.text_primary));
+                            ui.label(
+                                egui::RichText::new("Self-Intersections")
+                                    .small()
+                                    .strong()
+                                    .color(pal.text_primary),
+                            );
                             for (rgb, text) in [
-                                (ISECT_HIT_RGB, format!("Intersecting ({} edge-triangle hits)", telemetry.intersection_count)),
+                                (
+                                    ISECT_HIT_RGB,
+                                    format!(
+                                        "Intersecting ({} edge-triangle hits)",
+                                        telemetry.intersection_count
+                                    ),
+                                ),
                                 (ISECT_BASE_RGB, "Clear".to_string()),
                             ] {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    let (sr, _) = ui.allocate_exact_size(EguiVec2::splat(10.0), egui::Sense::hover());
-                                    let c = Color32::from_rgb((rgb[0] * 255.0) as u8, (rgb[1] * 255.0) as u8, (rgb[2] * 255.0) as u8);
+                                    let (sr, _) = ui.allocate_exact_size(
+                                        EguiVec2::splat(10.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let c = Color32::from_rgb(
+                                        (rgb[0] * 255.0) as u8,
+                                        (rgb[1] * 255.0) as u8,
+                                        (rgb[2] * 255.0) as u8,
+                                    );
                                     ui.painter().rect_filled(sr, 2.0, c);
-                                    ui.label(egui::RichText::new(text).small().color(pal.text_primary));
+                                    ui.label(
+                                        egui::RichText::new(text).small().color(pal.text_primary),
+                                    );
                                 });
                             }
                         });
@@ -3948,7 +3975,9 @@ fn render_legend(
             telemetry.max_cloth_tension_n_per_cm as f32,
             project.material.seam_break_strength_n_per_cm.max(1.0) as f32,
         ),
-        ColorMode3D::Chamber | ColorMode3D::SafetyFactor | ColorMode3D::Intersections => unreachable!(),
+        ColorMode3D::Chamber | ColorMode3D::SafetyFactor | ColorMode3D::Intersections => {
+            unreachable!()
+        }
     };
 
     let mut leg_rect = Rect::NOTHING;

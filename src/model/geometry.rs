@@ -369,10 +369,8 @@ pub fn get_internal_line_segments(line: &InternalSewLine) -> Vec<InternalSegment
             idxs.push(end_idx);
             pts.push(line.points[end_idx]);
         } else {
-            for i in start_idx..=end_idx {
-                idxs.push(i);
-                pts.push(line.points[i]);
-            }
+            idxs.extend(start_idx..=end_idx);
+            pts.extend(idxs.iter().map(|&i| line.points[i]));
         }
         let length_cm = polyline_length(&pts);
         let half = length_cm * 0.5;
@@ -2243,11 +2241,7 @@ fn extract_seam_member_frame(piece: &PatternPiece, member: &SeamMember) -> Optio
                     })
                     .unwrap_or(1.0)
             } else {
-                let pts: Vec<Vec2> = piece
-                    .vertices
-                    .iter()
-                    .map(|v| Vec2::new(v.x, v.y))
-                    .collect();
+                let pts: Vec<Vec2> = piece.vertices.iter().map(|v| Vec2::new(v.x, v.y)).collect();
                 polygon_signed_area(&pts)
             };
             // For CCW outer boundary (area >= 0), right-hand of raw edge (dy, -dx) is outward.
@@ -2344,10 +2338,7 @@ fn splice_loop_side_vertices(
         .iter()
         .enumerate()
         .map(|(k, pt)| PatternVertex {
-            id: old_ids
-                .get(k)
-                .cloned()
-                .unwrap_or_else(|| gen_id(id_prefix)),
+            id: old_ids.get(k).cloned().unwrap_or_else(|| gen_id(id_prefix)),
             x: pt.x,
             y: pt.y,
             is_anchor: false,
@@ -2527,7 +2518,11 @@ pub fn sync_seam_member_shape(
         if ti == source_member_idx {
             continue;
         }
-        let Some(p_idx) = project.pieces.iter().position(|p| p.id == tgt_member.piece_id) else {
+        let Some(p_idx) = project
+            .pieces
+            .iter()
+            .position(|p| p.id == tgt_member.piece_id)
+        else {
             continue;
         };
         let Some(tgt_frame) = extract_seam_member_frame(&project.pieces[p_idx], tgt_member) else {
