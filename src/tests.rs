@@ -633,10 +633,26 @@ fn knee_actuator_t1_bending_and_native_speed_benchmark() {
         solver.mesh.seam_stitches.len()
     );
 
-    // Step 1: C1 = 20 kPa, C2 = 0 kPa (matches acceptance.test.ts: step(1/60, 6, 8))
+    // Run at the app's default Balanced quality (36 substeps x 2 iterations). The legacy
+    // step(1/60, 6, 8) from acceptance.test.ts never settles while C2 is deflated: contact
+    // injects energy, the displacement/speed clamps fire every frame, and the measured
+    // angles became chaotic snapshots that differed by compiler, thread count and CPU.
+    let (substeps, iterations) = crate::ui::prefs::SimQuality::Balanced.params();
+    // Every measured state must be a settled one, not a clamp-limited agitated one.
+    let assert_settled = |tel: &crate::sim::SimTelemetry, phase: &str| {
+        use crate::sim::solver::{STAB_DISP_CLAMP, STAB_SPEED_CLAMP};
+        assert_eq!(
+            tel.stabilization_flags & (STAB_DISP_CLAMP | STAB_SPEED_CLAMP),
+            0,
+            "{phase}: displacement/speed clamps still firing, knee has not settled ({})",
+            tel.stabilization_reasons().join(", ")
+        );
+    };
+
+    // Step 1: C1 = 20 kPa, C2 = 0 kPa
     let mut step_ms_sum = 0.0;
     for _ in 0..150 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, substeps, iterations);
         step_ms_sum += solver.last_step_ms;
     }
     let avg_ms = step_ms_sum / 150.0;
@@ -646,7 +662,7 @@ fn knee_actuator_t1_bending_and_native_speed_benchmark() {
     proj.chambers[1].pressure_kpa = 50.0;
     solver.update_live_parameters(&proj);
     for _ in 0..160 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, substeps, iterations);
     }
     let tel50 = solver.get_telemetry();
 
@@ -654,7 +670,7 @@ fn knee_actuator_t1_bending_and_native_speed_benchmark() {
     proj.chambers[1].pressure_kpa = 0.0;
     solver.update_live_parameters(&proj);
     for _ in 0..180 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, substeps, iterations);
     }
     let tel_ret = solver.get_telemetry();
 
@@ -677,6 +693,9 @@ fn knee_actuator_t1_bending_and_native_speed_benchmark() {
         tel50.failure_mode,
         tel_ret.bend_angle_deg
     );
+    assert_settled(&tel0, "rest (C2 = 0 kPa)");
+    assert_settled(&tel50, "bent (C2 = 50 kPa)");
+    assert_settled(&tel_ret, "returned (C2 = 0 kPa)");
     assert!(tel50.bend_angle_deg > tel0.bend_angle_deg + 8.0);
     assert!((tel_ret.bend_angle_deg - tel0.bend_angle_deg).abs() < 5.0);
     // With realistic calibrated 12 oz denim (cloth 125 N/cm, household lockstitch seam 75 N/cm),
