@@ -352,3 +352,47 @@ fn failed_build_becomes_an_error_and_an_empty_solver_stands_in() {
         assert_eq!(gpu.get_telemetry().triangle_count, 0);
     }
 }
+
+/// Seams between two pinned base pieces must not gain tension just because the solver works
+/// harder: pins aimed at two points 0.15 mm apart used to read 5 -> 63 N/cm from 36x2 to 96x6
+/// on this tube and flagged it as close to ripping.
+#[test]
+fn pinned_base_seam_tension_does_not_grow_with_solver_effort() {
+    use crate::sim::{GpuInflatableSolver, RenderVisualParams};
+    let mut proj = load_project_file(std::path::Path::new("samples/tube.json")).unwrap();
+    proj.sim_settings.mesh_resolution_cm = 3.0;
+    proj.sim_settings.stabilize_base = true;
+
+    let mut cpu = InflatableSolver::new(&proj);
+    let base = &cpu.mesh.base_stabilize_vertices;
+    let pinned_seam: Vec<usize> = (0..cpu.mesh.seam_stitches.len())
+        .filter(|&i| {
+            let st = &cpu.mesh.seam_stitches[i];
+            base.contains(&st.v_a) && base.contains(&st.v_b)
+        })
+        .collect();
+    assert!(!pinned_seam.is_empty(), "tube base seam is pinned");
+    for _ in 0..60 {
+        cpu.step(1.0 / 60.0, 96, 6);
+    }
+    let worst = pinned_seam
+        .iter()
+        .map(|&i| cpu.stitch_tension_n_per_cm[i])
+        .fold(0.0, f64::max);
+    assert!(worst < 5.0, "CPU pinned seam reads {worst:.1} N/cm");
+
+    if let Some(ctx) = crate::tests::test_gpu() {
+        let mut gpu = GpuInflatableSolver::new(ctx, &proj);
+        for _ in 0..60 {
+            gpu.step_sync(1.0 / 60.0, 96, 6, RenderVisualParams::default());
+        }
+        let (g, c) = (
+            gpu.get_telemetry().max_seam_tension_n_per_cm,
+            cpu.get_telemetry().max_seam_tension_n_per_cm,
+        );
+        assert!(
+            (g - c).abs() < 0.25 * c,
+            "peak seam tension GPU {g:.1} vs CPU {c:.1} N/cm"
+        );
+    }
+}

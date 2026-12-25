@@ -1953,10 +1953,11 @@ impl GpuInflatableSolver {
         let base_stab_init: Vec<BaseStabGpu> = mesh
             .base_stabilize_vertices
             .iter()
-            .map(|&vi| BaseStabGpu {
-                tx: mesh.init_positions[vi * 3] as f32,
-                ty: mesh.init_positions[vi * 3 + 1] as f32,
-                tz: mesh.init_positions[vi * 3 + 2] as f32,
+            .zip(mesh.base_pin_targets())
+            .map(|(&vi, [tx, ty, tz])| BaseStabGpu {
+                tx: tx as f32,
+                ty: ty as f32,
+                tz: tz as f32,
                 vert_idx: vi as u32,
             })
             .collect();

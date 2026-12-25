@@ -2180,6 +2180,34 @@ fn sample_circle_side(
     out
 }
 
+impl SimMesh {
+    /// Rest target for each entry of `base_stabilize_vertices`.
+    ///
+    /// Pinned vertices sewn to each other share one target, their average. Their initial
+    /// positions differ by the small modelled seam gap, and pinning both sides to different
+    /// points made the stitch and the pin undo each other every iteration: seam force then
+    /// grew with substeps x iterations and reported a false "Seam Rip".
+    pub fn base_pin_targets(&self) -> Vec<[f64; 3]> {
+        let at = |v: usize| std::array::from_fn::<f64, 3, _>(|k| self.init_positions[v * 3 + k]);
+        let mut sums: HashMap<usize, ([f64; 3], f64)> = HashMap::new();
+        for &v in &self.base_stabilize_vertices {
+            let (sum, n) = sums.entry(self.weld_group[v]).or_default();
+            let p = at(v);
+            for k in 0..3 {
+                sum[k] += p[k];
+            }
+            *n += 1.0;
+        }
+        self.base_stabilize_vertices
+            .iter()
+            .map(|&v| {
+                let (sum, n) = sums[&self.weld_group[v]];
+                if n > 1.0 { sum.map(|c| c / n) } else { at(v) }
+            })
+            .collect()
+    }
+}
+
 pub fn build_sim_mesh(project: &InflatableProject) -> SimMesh {
     let requested_cm = project
         .sim_settings
