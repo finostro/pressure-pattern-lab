@@ -107,7 +107,7 @@ Contributions, bug reports, and physics validation cases are welcome. Before ope
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test --release -- --test-threads=1
 ```
 

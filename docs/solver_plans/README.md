@@ -18,7 +18,7 @@ Three plans, one feature branch and one git worktree each. They follow from [`..
   - A "Solver" combo next to the Quality combo, persisted in `UiPrefs::solver_method`.
   - Choosing VBD or Newton-IPC forces the CPU backend and disables the GPU toggle.
   - Switching rebuilds the solver.
-- **Per-branch test files:** `src/tests_contact.rs` (A), `src/tests_vbd.rs` (B) and `src/tests_newton_ipc.rs` (C), already registered in `main.rs`.
+- **Per-branch test files:** `src/tests_contact.rs` (A), `src/tests_vbd.rs` (B) and `src/tests_newton_ipc.rs` (C), already registered in `lib.rs`.
 
 ## Rules for the three agents
 

@@ -7,11 +7,11 @@
     clippy::needless_range_loop
 )]
 
+use crate::design_studies::arm50_no_c2::add_hinge_strip_with_gore;
 use crate::model::storage::parse_project_json;
 use crate::model::types::{InflatableProject, MountedWeight};
 use crate::model::validation::validate_project;
 use crate::sim::{GpuContext, GpuInflatableSolver, InflatableSolver, RenderVisualParams};
-use crate::tests_arm50_no_c2::add_hinge_strip_with_gore;
 use crate::tests_arm50_opt::{Arm50Cfg, build_arm50_design};
 
 fn load(path: &str) -> InflatableProject {

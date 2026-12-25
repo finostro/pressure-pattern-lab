@@ -57,7 +57,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings
 
   test:
     name: Test Suite
@@ -87,10 +87,6 @@ jobs:
     name: GPU Tests (lavapipe)
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    # Non-blocking for now: two GPU tests fail under lavapipe on the current main
-    # (verify_gpu_120cm_2chamber_lifting_arm_valves, contact_ogc_free_float_momentum_conservation_cpu_and_gpu).
-    # Remove this line once they pass so GPU regressions block merges.
-    continue-on-error: true
     steps:
       - name: Checkout (SHA-256 repository)
         env:
