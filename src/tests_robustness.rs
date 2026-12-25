@@ -396,3 +396,27 @@ fn pinned_base_seam_tension_does_not_grow_with_solver_effort() {
         );
     }
 }
+
+/// The solver's work split must depend on the pattern only, not on the computer's core count.
+#[test]
+fn cpu_results_do_not_depend_on_thread_count() {
+    let mut proj = load_project_file(std::path::Path::new("samples/tube.json")).unwrap();
+    proj.sim_settings.mesh_resolution_cm = 1.5;
+    let run = |threads: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                let mut s = InflatableSolver::new(&proj);
+                assert!(s.mesh.tri_partition.domains.len() > 1, "mesh is split");
+                for _ in 0..5 {
+                    s.step(1.0 / 60.0, 18, 2);
+                }
+                s.positions
+            })
+    };
+    let one = run(1);
+    assert!(one == run(2), "1 vs 2 threads");
+    assert!(one == run(5), "1 vs 5 threads");
+}

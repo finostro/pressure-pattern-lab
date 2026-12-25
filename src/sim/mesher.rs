@@ -3292,11 +3292,12 @@ fn build_spatial_vertex_domains(
     global_uv: &[f64],
     num_vertices: usize,
 ) -> (Vec<usize>, Vec<usize>, usize) {
-    let max_threads = rayon::current_num_threads().clamp(1, 16);
-    let num_domains = if num_vertices < 900 || max_threads <= 1 {
+    // Depends on mesh size only, never on the thread count: the split sets the Gauss-Seidel
+    // order, so a per-machine split made the same project buckle differently on each computer.
+    let num_domains = if num_vertices < 900 {
         1
     } else {
-        (num_vertices / 450).clamp(2, max_threads)
+        (num_vertices / 450).clamp(2, 16)
     };
     let mut ordered_verts: Vec<usize> = Vec::with_capacity(num_vertices);
     for r in piece_ranges {
