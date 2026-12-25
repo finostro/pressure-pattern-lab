@@ -2083,6 +2083,12 @@ pub fn create_lifting_arm_120cm_with_params(
     }
 }
 
+/// The design the app opens with. It must look healthy to a first-time user: no validation
+/// issues and a safe rating over the default pressure slider range.
+pub fn create_default_project() -> InflatableProject {
+    create_reference_actuator_preset()
+}
+
 pub fn create_blank_project() -> InflatableProject {
     InflatableProject {
         version: 1,

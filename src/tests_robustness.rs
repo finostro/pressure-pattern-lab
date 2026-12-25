@@ -420,3 +420,35 @@ fn cpu_results_do_not_depend_on_thread_count() {
     assert!(one == run(2), "1 vs 2 threads");
     assert!(one == run(5), "1 vs 5 threads");
 }
+
+/// The app opens with this design, so it must not greet a new user with a failure or a warning,
+/// at rest or anywhere up to the top of the default pressure slider.
+#[test]
+fn default_design_is_valid_and_safe() {
+    let mut proj = crate::model::presets::create_default_project();
+    let issues = crate::model::validation::validate_project(&proj);
+    assert!(issues.is_empty(), "default design has issues: {issues:?}");
+
+    let mut s = InflatableSolver::new(&proj);
+    let slider_max = crate::ui::prefs::UiPrefs::default().pressure_slider_max_kpa;
+    let mut bends = Vec::new();
+    for c2_kpa in [0.0, slider_max] {
+        proj.chambers[1].pressure_kpa = c2_kpa;
+        s.update_live_parameters(&proj);
+        for _ in 0..180 {
+            s.step(1.0 / 60.0, 36, 2);
+        }
+        let t = s.get_telemetry();
+        println!(
+            "[Default design] C2={c2_kpa} kPa: SF={:.2} {} bend={:.1}",
+            t.overall_safety_factor, t.failure_mode, t.bend_angle_deg
+        );
+        assert_eq!(t.failure_mode, "Safe", "C2 = {c2_kpa} kPa");
+        assert_eq!(t.intersection_count, 0, "C2 = {c2_kpa} kPa");
+        bends.push(t.bend_angle_deg);
+    }
+    assert!(
+        bends[1] > bends[0] + 8.0,
+        "inflating C2 bends it: {bends:?}"
+    );
+}
