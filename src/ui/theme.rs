@@ -308,16 +308,15 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(33, 39, 52);
         visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(29, 35, 46);
-        visuals.widgets.inactive.bg_stroke =
-            egui::Stroke::new(1.0, Color32::from_rgb(52, 63, 82));
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(52, 63, 82));
         visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, pal.text_primary);
         visuals.widgets.inactive.corner_radius = radius_sm;
 
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 52, 69);
         visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(38, 46, 62);
-        visuals.widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.75));
-        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2, Color32::from_rgb(244, 248, 252));
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.75));
+        visuals.widgets.hovered.fg_stroke =
+            egui::Stroke::new(1.2, Color32::from_rgb(244, 248, 252));
         visuals.widgets.hovered.corner_radius = radius_sm;
         visuals.widgets.hovered.expansion = 0.0;
 
@@ -358,8 +357,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(218, 228, 242);
         visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(225, 233, 245);
-        visuals.widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.8));
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.8));
         visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2, pal.text_primary);
         visuals.widgets.hovered.corner_radius = radius_sm;
         visuals.widgets.hovered.expansion = 0.0;

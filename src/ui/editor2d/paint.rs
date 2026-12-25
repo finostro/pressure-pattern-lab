@@ -67,7 +67,9 @@ fn paint_piece_stress_overlay(
                 }
             }
             ColorMode3D::SafetyFactor | ColorMode3D::Chamber => safety_factor_rgb(util),
-            ColorMode3D::Intersections if snap.vert_isect.get(vi).copied().unwrap_or(false) => ISECT_HIT_RGB,
+            ColorMode3D::Intersections if snap.vert_isect.get(vi).copied().unwrap_or(false) => {
+                ISECT_HIT_RGB
+            }
             ColorMode3D::Intersections => ISECT_BASE_RGB,
         };
         let color = Color32::from_rgba_unmultiplied(

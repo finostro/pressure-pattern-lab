@@ -5,7 +5,17 @@ pub mod ui;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_arm50_no_c2;
+#[cfg(test)]
+mod tests_arm50_opt;
+#[cfg(test)]
 mod tests_contact;
+#[cfg(test)]
+mod tests_gpu_containers;
+#[cfg(test)]
+mod tests_gpu_perf;
+#[cfg(test)]
+mod tests_gpu_vbd;
 #[cfg(test)]
 mod tests_newton_ipc;
 #[cfg(test)]
@@ -13,19 +23,9 @@ mod tests_patch;
 #[cfg(test)]
 mod tests_seam_diag;
 #[cfg(test)]
-mod tests_vbd;
-#[cfg(test)]
-mod tests_gpu_perf;
-#[cfg(test)]
-mod tests_gpu_containers;
-#[cfg(test)]
-mod tests_arm50_opt;
-#[cfg(test)]
-mod tests_gpu_vbd;
-#[cfg(test)]
-mod tests_arm50_no_c2;
-#[cfg(test)]
 mod tests_shoulder;
+#[cfg(test)]
+mod tests_vbd;
 
 use eframe::egui;
 
@@ -33,12 +33,13 @@ fn main() -> eframe::Result<()> {
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut create_new) = wgpu_options.wgpu_setup {
         create_new.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
-        create_new.device_descriptor = std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor {
-            label: Some("inflatacad_gui_gpu"),
-            required_features: eframe::wgpu::Features::empty(),
-            required_limits: sim::GpuContext::preferred_limits(adapter),
-            ..Default::default()
-        });
+        create_new.device_descriptor =
+            std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor {
+                label: Some("inflatacad_gui_gpu"),
+                required_features: eframe::wgpu::Features::empty(),
+                required_limits: sim::GpuContext::preferred_limits(adapter),
+                ..Default::default()
+            });
     }
 
     let options = eframe::NativeOptions {

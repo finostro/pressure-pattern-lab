@@ -786,9 +786,17 @@ fn scan_mesh_intersections(
         a
     };
     if n_e >= 1536 {
-        edges.par_iter().enumerate().map(check_edge).reduce(|| (0, Vec::new()), merge)
+        edges
+            .par_iter()
+            .enumerate()
+            .map(check_edge)
+            .reduce(|| (0, Vec::new()), merge)
     } else {
-        edges.iter().enumerate().map(check_edge).fold((0, Vec::new()), merge)
+        edges
+            .iter()
+            .enumerate()
+            .map(check_edge)
+            .fold((0, Vec::new()), merge)
     }
 }
 
@@ -1022,6 +1030,11 @@ impl OgcState {
     }
 
     #[inline]
+    // `0.70710678` is deliberately kept instead of `FRAC_1_SQRT_2`: switching to the exact
+    // constant (a ~1e-9 relative change) flips `knee_actuator_t1_bending_and_native_speed_benchmark`
+    // and `contact_pinched_fold_balanced_cpu`, i.e. those scenarios sit on a numerical knife edge.
+    // Change it only together with making those tests robust.
+    #[allow(clippy::approx_constant)]
     fn update_asym_bound(&mut self, u: usize, n_safe: [f64; 3], b_k: f64) {
         if !self.has_n0[u] {
             return;
@@ -1919,6 +1932,7 @@ pub fn apply_substep_contact_friction(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn ogc_clamp_vec(
     d_in: [f64; 3],
     bv_neg: f64,
@@ -1958,6 +1972,7 @@ fn ogc_clamp_vec(
 /// (or conservative sphere bounds during CAD seam zipping) and records removed displacement in
 /// `ogc_mom` for exact argmin-partner momentum conservation.
 /// Returns `true` if any vertex was clamped.
+#[allow(clippy::needless_range_loop)]
 pub fn clamp_ogc_displacement(
     pos: &mut [f64],
     detect_pos: &[f64],
@@ -2081,25 +2096,44 @@ pub fn apply_ogc_clamp_reaction(
         if partner == OgcPartner::None {
             continue;
         }
-        let dp_i = [detect_pos[i * 3], detect_pos[i * 3 + 1], detect_pos[i * 3 + 2]];
+        let dp_i = [
+            detect_pos[i * 3],
+            detect_pos[i * 3 + 1],
+            detect_pos[i * 3 + 2],
+        ];
         let mom = v3_scale(d, 1.0 / w);
 
         let (dp_q, u0, u1, u2, w0, w1, w2, n_pts) = match partner {
             OgcPartner::None => continue,
             OgcPartner::Vert(v) => {
-                let q = [detect_pos[v * 3], detect_pos[v * 3 + 1], detect_pos[v * 3 + 2]];
+                let q = [
+                    detect_pos[v * 3],
+                    detect_pos[v * 3 + 1],
+                    detect_pos[v * 3 + 2],
+                ];
                 (q, v, 0, 0, 1.0, 0.0, 0.0, 1)
             }
             OgcPartner::Tri(t) => {
                 let ia = tris[t * 3];
                 let ib = tris[t * 3 + 1];
                 let ic = tris[t * 3 + 2];
-                let a = [detect_pos[ia * 3], detect_pos[ia * 3 + 1], detect_pos[ia * 3 + 2]];
-                let b = [detect_pos[ib * 3], detect_pos[ib * 3 + 1], detect_pos[ib * 3 + 2]];
-                let c = [detect_pos[ic * 3], detect_pos[ic * 3 + 1], detect_pos[ic * 3 + 2]];
+                let a = [
+                    detect_pos[ia * 3],
+                    detect_pos[ia * 3 + 1],
+                    detect_pos[ia * 3 + 2],
+                ];
+                let b = [
+                    detect_pos[ib * 3],
+                    detect_pos[ib * 3 + 1],
+                    detect_pos[ib * 3 + 2],
+                ];
+                let c = [
+                    detect_pos[ic * 3],
+                    detect_pos[ic * 3 + 1],
+                    detect_pos[ic * 3 + 2],
+                ];
                 let (qx, qy, qz, ba, bb, bc) = closest_point_on_triangle(
-                    dp_i[0], dp_i[1], dp_i[2], a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1],
-                    c[2],
+                    dp_i[0], dp_i[1], dp_i[2], a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2],
                 );
                 ([qx, qy, qz], ia, ib, ic, ba, bb, bc, 3)
             }

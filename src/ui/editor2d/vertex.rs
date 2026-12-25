@@ -9,9 +9,7 @@ use crate::model::geometry::{
     toggle_internal_line_point_anchor,
 };
 use crate::model::patch::is_derived_patch_stitch_line;
-use crate::model::types::{
-    InflatableProject, ParametricMeta, PatternPiece, SeamMemberKind, Vec2,
-};
+use crate::model::types::{InflatableProject, ParametricMeta, PatternPiece, SeamMemberKind, Vec2};
 use crate::ui::editor2d::canvas::world_to_screen;
 use crate::ui::editor2d::hit_test::{EdgeHit, HoveredHandle};
 
@@ -160,7 +158,10 @@ impl VertexRef {
     pub fn world_pos(&self, project: &InflatableProject) -> Option<Vec2> {
         let piece = project.pieces.iter().find(|p| p.id == self.piece_id())?;
         let local = self.local_pos_in_piece(piece)?;
-        Some(Vec2::new(piece.offset_x + local.x, piece.offset_y + local.y))
+        Some(Vec2::new(
+            piece.offset_x + local.x,
+            piece.offset_y + local.y,
+        ))
     }
 }
 
@@ -203,7 +204,13 @@ pub fn collect_vertices_in_screen_rect(
     let mut out = Vec::new();
     for piece in &project.pieces {
         for (vi, v) in piece.vertices.iter().enumerate() {
-            let sp = world_to_screen(canvas_rect, pan, zoom, piece.offset_x + v.x, piece.offset_y + v.y);
+            let sp = world_to_screen(
+                canvas_rect,
+                pan,
+                zoom,
+                piece.offset_x + v.x,
+                piece.offset_y + v.y,
+            );
             if screen_box.contains(sp) {
                 out.push(VertexRef::Outer {
                     piece_id: piece.id.clone(),
@@ -452,8 +459,14 @@ pub fn vertex_group_gizmo_handles(
     let tl = world_to_screen(canvas_rect, pan, zoom, b.min_x, b.max_y);
     let br = world_to_screen(canvas_rect, pan, zoom, b.max_x, b.min_y);
     let box_rect = Rect::from_min_max(
-        Pos2::new(tl.x.min(br.x) - VERTEX_GIZMO_PAD_PX, tl.y.min(br.y) - VERTEX_GIZMO_PAD_PX),
-        Pos2::new(tl.x.max(br.x) + VERTEX_GIZMO_PAD_PX, tl.y.max(br.y) + VERTEX_GIZMO_PAD_PX),
+        Pos2::new(
+            tl.x.min(br.x) - VERTEX_GIZMO_PAD_PX,
+            tl.y.min(br.y) - VERTEX_GIZMO_PAD_PX,
+        ),
+        Pos2::new(
+            tl.x.max(br.x) + VERTEX_GIZMO_PAD_PX,
+            tl.y.max(br.y) + VERTEX_GIZMO_PAD_PX,
+        ),
     );
     let corners = [
         Pos2::new(box_rect.min.x, box_rect.max.y), // 0 = BL
@@ -792,11 +805,8 @@ pub fn delete_selected_vertices(
     let mut skipped = 0usize;
 
     for (pid, vid) in outer_ids {
-        let Some((vi, vlen, is_anc, anc_cnt)) = project
-            .pieces
-            .iter()
-            .find(|p| p.id == pid)
-            .and_then(|p| {
+        let Some((vi, vlen, is_anc, anc_cnt)) =
+            project.pieces.iter().find(|p| p.id == pid).and_then(|p| {
                 let vi = p.vertices.iter().position(|v| v.id == vid)?;
                 let anc_cnt = p.vertices.iter().filter(|v| v.is_anchor).count();
                 Some((vi, p.vertices.len(), p.vertices[vi].is_anchor, anc_cnt))

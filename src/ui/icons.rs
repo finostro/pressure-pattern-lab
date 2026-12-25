@@ -114,10 +114,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             for i in 0..4 {
                 let t0 = 0.16 + i as f32 * 0.19;
                 let t1 = (t0 + 0.11).min(0.84);
-                painter.line_segment(
-                    [p(t0, 1.0 - t0), p(t1, 1.0 - t1)],
-                    Stroke::new(sw, color),
-                );
+                painter.line_segment([p(t0, 1.0 - t0), p(t1, 1.0 - t1)], Stroke::new(sw, color));
             }
             painter.circle_filled(p(0.16, 0.84), s * 0.10, color);
             painter.circle_filled(p(0.84, 0.16), s * 0.10, color);
@@ -135,12 +132,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
         IconKind::Weight => {
             // Top handle ring + trapezoid weight body
             painter.circle_stroke(p(0.50, 0.24), s * 0.13, thin_stroke);
-            let body = vec![
-                p(0.30, 0.38),
-                p(0.70, 0.38),
-                p(0.84, 0.86),
-                p(0.16, 0.86),
-            ];
+            let body = vec![p(0.30, 0.38), p(0.70, 0.38), p(0.84, 0.86), p(0.16, 0.86)];
             painter.add(PathShape::convex_polygon(
                 body.clone(),
                 color.gamma_multiply(0.30),
@@ -356,8 +348,13 @@ pub fn icon_button(ui: &mut Ui, kind: IconKind, button_size: Vec2) -> Response {
         } else {
             ui.visuals().widgets.inactive.bg_stroke
         };
-        ui.painter()
-            .rect(rect, CornerRadius::same(5), fill, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(5),
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
         let icon_dim = (button_size.x.min(button_size.y) - 8.0).max(10.0);
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon_dim));
         paint_icon(ui.painter(), icon_rect, kind, visuals.text_color());
@@ -385,7 +382,8 @@ pub fn icon_text_button(ui: &mut Ui, kind: IconKind, label: &str, selected: bool
         let pal = theme::palette(ui);
         let (fill, stroke, fg) = if selected {
             (
-                pal.accent.gamma_multiply(if pal.dark { 0.22 } else { 0.16 }),
+                pal.accent
+                    .gamma_multiply(if pal.dark { 0.22 } else { 0.16 }),
                 Stroke::new(1.2, pal.accent),
                 if pal.dark {
                     pal.accent_soft
@@ -402,8 +400,13 @@ pub fn icon_text_button(ui: &mut Ui, kind: IconKind, label: &str, selected: bool
                 visuals.text_color(),
             )
         };
-        ui.painter()
-            .rect(rect, CornerRadius::same(5), fill, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(5),
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
 
         let icon_rect = Rect::from_center_size(
             Pos2::new(rect.min.x + pad.x + icon_size * 0.5, rect.center().y),
@@ -412,9 +415,11 @@ pub fn icon_text_button(ui: &mut Ui, kind: IconKind, label: &str, selected: bool
         paint_icon(ui.painter(), icon_rect, kind, fg);
 
         if !label.is_empty() {
-            let text_galley = ui
-                .painter()
-                .layout_no_wrap(label.to_owned(), egui::TextStyle::Button.resolve(ui.style()), fg);
+            let text_galley = ui.painter().layout_no_wrap(
+                label.to_owned(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                fg,
+            );
             let text_pos = Pos2::new(
                 icon_rect.max.x + gap,
                 rect.center().y - text_galley.size().y * 0.5,
@@ -460,7 +465,8 @@ pub fn tool_strip_button(
         let visuals = ui.style().interact_selectable(&resp, selected);
         let (fill, stroke, fg, badge_bg, badge_fg) = if selected {
             (
-                pal.accent.gamma_multiply(if pal.dark { 0.24 } else { 0.16 }),
+                pal.accent
+                    .gamma_multiply(if pal.dark { 0.24 } else { 0.16 }),
                 Stroke::new(1.3, pal.accent),
                 if pal.dark {
                     pal.text_primary
@@ -492,8 +498,13 @@ pub fn tool_strip_button(
             )
         };
 
-        ui.painter()
-            .rect(rect, CornerRadius::same(5), fill, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(5),
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
 
         // Keycap badge
         let badge_rect = Rect::from_center_size(
@@ -515,17 +526,19 @@ pub fn tool_strip_button(
             Pos2::new(badge_rect.max.x + 4.0 + icon_size * 0.5, rect.center().y),
             Vec2::splat(icon_size),
         );
-        paint_icon(ui.painter(), icon_rect, kind, if selected { pal.accent } else { fg });
+        paint_icon(
+            ui.painter(),
+            icon_rect,
+            kind,
+            if selected { pal.accent } else { fg },
+        );
 
         // Text label
         if let Some(g) = label_galley {
             let g_colored = ui
                 .painter()
                 .layout_no_wrap(label.to_owned(), label_font, fg);
-            let pos = Pos2::new(
-                icon_rect.max.x + 5.0,
-                rect.center().y - g.size().y * 0.5,
-            );
+            let pos = Pos2::new(icon_rect.max.x + 5.0, rect.center().y - g.size().y * 0.5);
             ui.painter().galley(pos, g_colored, fg);
         }
     }

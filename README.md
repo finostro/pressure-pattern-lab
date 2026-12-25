@@ -66,6 +66,8 @@ cargo run --release
 cargo test --release -- --test-threads=1
 ```
 
+GPU solver tests return early when no headless Vulkan/Metal/DX12 adapter is found. Set `PPL_REQUIRE_GPU=1` to make a missing adapter fail the run instead. On a Linux machine without a GPU, install Mesa's software Vulkan driver (lavapipe, `sudo apt-get install mesa-vulkan-drivers`) to run them, as CI does.
+
 ---
 
 ## Controls & Shortcuts

@@ -179,6 +179,7 @@ pub struct GpuVbdState {
     pub p_write_stitch_lambdas: wgpu::ComputePipeline,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_plan<'a>(
     pass: &mut wgpu::ComputePass<'a>,
     plan: &VbdColorPlan,
@@ -190,40 +191,45 @@ fn dispatch_plan<'a>(
     use_sor: bool,
 ) {
     let mut active_pipe: u8 = 0;
-    let run_step = |pass: &mut wgpu::ComputePass<'a>, step: &VbdColorStep, active: &mut u8| match *step {
-        VbdColorStep::MultiWg {
-            slot_offset,
-            slot_sor_offset,
-            count,
-        } => {
-            if *active != 1 {
-                pass.set_pipeline(multi_pipe);
-                *active = 1;
+    let run_step =
+        |pass: &mut wgpu::ComputePass<'a>, step: &VbdColorStep, active: &mut u8| match *step {
+            VbdColorStep::MultiWg {
+                slot_offset,
+                slot_sor_offset,
+                count,
+            } => {
+                if *active != 1 {
+                    pass.set_pipeline(multi_pipe);
+                    *active = 1;
+                }
+                let off = if use_sor {
+                    slot_sor_offset
+                } else {
+                    slot_offset
+                };
+                pass.set_bind_group(1, bg_dispatch, &[off]);
+                pass.dispatch_workgroups(count.div_ceil(wg_size), 1, 1);
             }
-            let off = if use_sor { slot_sor_offset } else { slot_offset };
-            pass.set_bind_group(1, bg_dispatch, &[off]);
-            pass.dispatch_workgroups(count.div_ceil(wg_size), 1, 1);
-        }
-        VbdColorStep::Fused {
-            fwd_slot,
-            fwd_sor_slot,
-            rev_slot,
-            rev_sor_slot,
-        } => {
-            if *active != 2 {
-                pass.set_pipeline(fused_pipe);
-                *active = 2;
+            VbdColorStep::Fused {
+                fwd_slot,
+                fwd_sor_slot,
+                rev_slot,
+                rev_sor_slot,
+            } => {
+                if *active != 2 {
+                    pass.set_pipeline(fused_pipe);
+                    *active = 2;
+                }
+                let off = match (rev, use_sor) {
+                    (false, false) => fwd_slot,
+                    (false, true) => fwd_sor_slot,
+                    (true, false) => rev_slot,
+                    (true, true) => rev_sor_slot,
+                };
+                pass.set_bind_group(1, bg_dispatch, &[off]);
+                pass.dispatch_workgroups(1, 1, 1);
             }
-            let off = match (rev, use_sor) {
-                (false, false) => fwd_slot,
-                (false, true) => fwd_sor_slot,
-                (true, false) => rev_slot,
-                (true, true) => rev_sor_slot,
-            };
-            pass.set_bind_group(1, bg_dispatch, &[off]);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-    };
+        };
     if rev {
         for step in plan.steps.iter().rev() {
             run_step(pass, step, &mut active_pipe);
@@ -287,7 +293,12 @@ impl GpuVbdState {
         pass.set_bind_group(0, &self.bg_vbd_solve, &[]);
     }
 
-    pub fn dispatch_single_sweep<'a>(&'a self, pass: &mut wgpu::ComputePass<'a>, rev: bool, use_sor: bool) {
+    pub fn dispatch_single_sweep<'a>(
+        &'a self,
+        pass: &mut wgpu::ComputePass<'a>,
+        rev: bool,
+        use_sor: bool,
+    ) {
         if self.single_1ring_plan.steps.is_empty() {
             return;
         }
@@ -303,7 +314,12 @@ impl GpuVbdState {
         );
     }
 
-    pub fn dispatch_pair_sweep<'a>(&'a self, pass: &mut wgpu::ComputePass<'a>, rev: bool, use_sor: bool) {
+    pub fn dispatch_pair_sweep<'a>(
+        &'a self,
+        pass: &mut wgpu::ComputePass<'a>,
+        rev: bool,
+        use_sor: bool,
+    ) {
         if self.pair_1ring_plan.steps.is_empty() {
             return;
         }
@@ -336,7 +352,11 @@ impl GpuVbdState {
                 count,
             } = *step
             {
-                let off = if use_sor { slot_sor_offset } else { slot_offset };
+                let off = if use_sor {
+                    slot_sor_offset
+                } else {
+                    slot_offset
+                };
                 pass.set_bind_group(1, &self.bg_vbd_dispatch, &[off]);
                 // 1 workgroup (32 threads) per hub!
                 pass.dispatch_workgroups(count, 1, 1);
@@ -405,8 +425,8 @@ fn greedy_color_graph(n: usize, adj: &[Vec<u32>]) -> (Vec<u32>, Vec<(u32, u32)>)
     let mut sat_deg = vec![0u32; n];
     let mut uncolored_deg: Vec<u32> = adj.iter().map(|a| a.len() as u32).collect();
     let mut heap = std::collections::BinaryHeap::with_capacity(n * 2);
-    for u in 0..n {
-        heap.push((0u32, uncolored_deg[u], std::cmp::Reverse(u)));
+    for (u, &deg) in uncolored_deg.iter().enumerate() {
+        heap.push((0u32, deg, std::cmp::Reverse(u)));
     }
 
     let mut used_stamp = vec![0u32; 64];
@@ -511,10 +531,30 @@ fn build_vbd_color_plan(
                 order_buf.push(c);
             }
             let n_col = (j - i) as u32;
-            let fwd_slot = push_arg(VbdDispatchArg { start: meta_start, count: n_col, flags: 0, extra: 0 });
-            let fwd_sor_slot = push_arg(VbdDispatchArg { start: meta_start, count: n_col, flags: 1, extra: 0 });
-            let rev_slot = push_arg(VbdDispatchArg { start: meta_start, count: n_col, flags: 2, extra: 0 });
-            let rev_sor_slot = push_arg(VbdDispatchArg { start: meta_start, count: n_col, flags: 3, extra: 0 });
+            let fwd_slot = push_arg(VbdDispatchArg {
+                start: meta_start,
+                count: n_col,
+                flags: 0,
+                extra: 0,
+            });
+            let fwd_sor_slot = push_arg(VbdDispatchArg {
+                start: meta_start,
+                count: n_col,
+                flags: 1,
+                extra: 0,
+            });
+            let rev_slot = push_arg(VbdDispatchArg {
+                start: meta_start,
+                count: n_col,
+                flags: 2,
+                extra: 0,
+            });
+            let rev_sor_slot = push_arg(VbdDispatchArg {
+                start: meta_start,
+                count: n_col,
+                flags: 3,
+                extra: 0,
+            });
             steps.push(VbdColorStep::Fused {
                 fwd_slot,
                 fwd_sor_slot,
@@ -524,8 +564,18 @@ fn build_vbd_color_plan(
             i = j;
         } else {
             let (s, c) = ranges[i];
-            let slot_offset = push_arg(VbdDispatchArg { start: s, count: c, flags: 0, extra: 0 });
-            let slot_sor_offset = push_arg(VbdDispatchArg { start: s, count: c, flags: 1, extra: 0 });
+            let slot_offset = push_arg(VbdDispatchArg {
+                start: s,
+                count: c,
+                flags: 0,
+                extra: 0,
+            });
+            let slot_sor_offset = push_arg(VbdDispatchArg {
+                start: s,
+                count: c,
+                flags: 1,
+                extra: 0,
+            });
             steps.push(VbdColorStep::MultiWg {
                 slot_offset,
                 slot_sor_offset,
@@ -588,7 +638,11 @@ fn build_1ring_adj(mesh: &SimMesh, n_items: usize, vert_to_item: &[u32]) -> Vec<
     };
     for t in 0..n_t {
         let b = t * 3;
-        add_clique(&[mesh.triangles[b], mesh.triangles[b + 1], mesh.triangles[b + 2]]);
+        add_clique(&[
+            mesh.triangles[b],
+            mesh.triangles[b + 1],
+            mesh.triangles[b + 2],
+        ]);
     }
     for st in &mesh.seam_stitches {
         add_clique(&[st.v_a, st.v_b]);
@@ -682,7 +736,7 @@ pub fn build_gpu_vbd_state(
             continue;
         }
         if st.v_a < n_v && st.v_b < n_v && st.v_a != st.v_b {
-            st_lists[st.v_a].push(((si as u32) << 1) | 0);
+            st_lists[st.v_a].push((si as u32) << 1);
             st_lists[st.v_b].push(((si as u32) << 1) | 1);
         }
     }
@@ -733,7 +787,8 @@ pub fn build_gpu_vbd_state(
     // Spread single & pair colors across all GPU SMs; avoid storageBarrier() stalls on hardware GPUs!
     let fuse_single = if is_hardware_gpu { 16 } else { 128 };
     let fuse_pair = if is_hardware_gpu { 0 } else { 256 };
-    let single_1ring_plan = build_vbd_color_plan(&s1_ranges, fuse_single, &mut s1_order, &mut push_arg);
+    let single_1ring_plan =
+        build_vbd_color_plan(&s1_ranges, fuse_single, &mut s1_order, &mut push_arg);
     let pair_1ring_plan = build_vbd_color_plan(&p1_ranges, fuse_pair, &mut p1_order, &mut push_arg);
     let hub_color_plan = build_vbd_color_plan(&h_ranges, 0, &mut h_order, &mut push_arg);
     let debug_summary = format!(
@@ -750,7 +805,12 @@ pub fn build_gpu_vbd_state(
 
     let mut cheb_slots = [0u32; MAX_CHEB_ITERS];
     for slot in &mut cheb_slots {
-        *slot = push_arg(VbdDispatchArg { start: 0, count: 0, flags: 0, extra: 1.0f32.to_bits() });
+        *slot = push_arg(VbdDispatchArg {
+            start: 0,
+            count: 0,
+            flags: 0,
+            extra: 1.0f32.to_bits(),
+        });
     }
     if dispatch_bytes.is_empty() {
         dispatch_bytes.resize(align, 0);
@@ -834,7 +894,8 @@ pub fn build_gpu_vbd_state(
         contents: bytemuck::cast_slice(&state_init),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
     });
-    let topo_buf = create_nonempty_u32_buf(device, "vbd_topo_buf", &topo, wgpu::BufferUsages::STORAGE);
+    let topo_buf =
+        create_nonempty_u32_buf(device, "vbd_topo_buf", &topo, wgpu::BufferUsages::STORAGE);
     let bend_f_init = vec![0i32; (n_v * 3).max(4)];
     let bend_f_atomic_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("vbd_bend_f_atomic_buf"),
@@ -898,11 +959,26 @@ pub fn build_gpu_vbd_state(
         label: Some("bg_vbd_bends"),
         layout: &bgl_vbd_bends,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: sim_uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: pos_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: bends_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: bend_f_atomic_buf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sim_uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: pos_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: bends_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: bend_f_atomic_buf.as_entire_binding(),
+            },
         ],
     });
 
@@ -924,15 +1000,42 @@ pub fn build_gpu_vbd_state(
         label: Some("bg_vbd_init"),
         layout: &bgl_vbd_init,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: sim_uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: pos_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: prev_pos_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: state_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: vel_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: tri_aux_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 7, resource: vert_tri_csr_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 8, resource: bend_f_atomic_buf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sim_uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: pos_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: prev_pos_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: state_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: vel_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: tri_aux_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: vert_tri_csr_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: bend_f_atomic_buf.as_entire_binding(),
+            },
         ],
     });
 
@@ -953,14 +1056,38 @@ pub fn build_gpu_vbd_state(
         label: Some("bg_vbd_solve"),
         layout: &bgl_vbd_solve,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: sim_uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: pos_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: state_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: tri_woven_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: mat_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: stitches_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 7, resource: topo_buf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sim_uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: pos_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: state_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: tri_woven_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: mat_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: stitches_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: topo_buf.as_entire_binding(),
+            },
         ],
     });
 
@@ -980,13 +1107,34 @@ pub fn build_gpu_vbd_state(
         label: Some("bg_vbd_tensions"),
         layout: &bgl_vbd_tensions,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: sim_uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: pos_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: tri_woven_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: tri_lambdas_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: mat_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: stitches_buf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sim_uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: pos_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: tri_woven_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: tri_lambdas_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: mat_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: stitches_buf.as_entire_binding(),
+            },
         ],
     });
 
@@ -996,7 +1144,8 @@ pub fn build_gpu_vbd_state(
     });
 
     let make_pipe = |entry: &str, bgls: &[&wgpu::BindGroupLayout]| -> wgpu::ComputePipeline {
-        let opt_bgls: Vec<Option<&wgpu::BindGroupLayout>> = bgls.iter().copied().map(Some).collect();
+        let opt_bgls: Vec<Option<&wgpu::BindGroupLayout>> =
+            bgls.iter().copied().map(Some).collect();
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(entry),
             bind_group_layouts: &opt_bgls,
@@ -1015,7 +1164,10 @@ pub fn build_gpu_vbd_state(
     let p_scatter_bend_forces = make_pipe("vbd_scatter_bend_forces", &[&bgl_vbd_bends]);
     let p_init_substep = make_pipe("vbd_init_substep", &[&bgl_vbd_init]);
     let p_single = make_pipe("vbd_solve_single", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);
-    let p_single_fused = make_pipe("vbd_solve_single_fused", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);
+    let p_single_fused = make_pipe(
+        "vbd_solve_single_fused",
+        &[&bgl_vbd_solve, &bgl_vbd_dispatch],
+    );
     let p_pair = make_pipe("vbd_solve_pair", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);
     let p_pair_fused = make_pipe("vbd_solve_pair_fused", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);
     let p_solve_hubs = make_pipe("vbd_solve_hubs", &[&bgl_vbd_solve, &bgl_vbd_dispatch]);

@@ -53,10 +53,10 @@ impl<const N: usize> HD<N> {
     pub fn scale(self, s: f64) -> Self {
         let mut r = self;
         r.v *= s;
-        for i in 0..N {
-            r.g[i] *= s;
-            for j in 0..N {
-                r.h[i][j] *= s;
+        for (g, row) in r.g.iter_mut().zip(r.h.iter_mut()) {
+            *g *= s;
+            for h in row.iter_mut() {
+                *h *= s;
             }
         }
         r

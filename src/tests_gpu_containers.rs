@@ -22,7 +22,7 @@ use crate::model::presets::create_knee_actuator_preset;
 use crate::model::types::InflatableProject;
 use crate::sim::contact::{capture_radius_m, contact_cell_size_m, enforcement_thickness_m};
 use crate::sim::mesher::build_sim_mesh;
-use crate::sim::{GpuContext, GpuInflatableSolver, RenderVisualParams};
+use crate::sim::{GpuInflatableSolver, RenderVisualParams};
 
 fn golden_dir() -> std::path::PathBuf {
     std::env::var_os("GPU_PERF_GOLDEN_DIR")
@@ -1529,22 +1529,29 @@ fn gpu_bench_spatial_containers() {
     let scenes: Vec<(&str, InflatableProject, usize)> = vec![
         ("knee_preset", create_knee_actuator_preset(), 120),
         ("knee_v2", load_sample("samples/knee_v2.json"), 120),
-        ("lifting_arm_120cm", load_sample("samples/lifting_arm_120cm.json"), 30),
+        (
+            "lifting_arm_120cm",
+            load_sample("samples/lifting_arm_120cm.json"),
+            30,
+        ),
         ("knee_hires_1cm", knee_hi, 30),
     ];
 
-    let rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+    let rw =
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
     let ro = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
 
     for (name, proj, frames) in &scenes {
         let mesh = build_sim_mesh(proj);
         let golden_path = golden_dir().join(format!("golden_{name}_{frames}f.bin"));
         let pos64: Vec<f64> = if let Ok(raw) = std::fs::read(&golden_path) {
-            raw.chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            raw.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| f64::from_le_bytes(*c))
                 .collect()
         } else {
-            let ctx = GpuContext::new_headless().expect("headless GPU");
+            let ctx = crate::tests::test_gpu().expect("headless GPU");
             let mut solver = GpuInflatableSolver::new(ctx, proj);
             let visual = RenderVisualParams::default();
             for _ in 0..*frames {
@@ -1557,7 +1564,14 @@ fn gpu_bench_spatial_containers() {
         let n_e = mesh.cloth_edges.len();
 
         let pos_f32: Vec<[f32; 4]> = (0..n_v)
-            .map(|i| [pos64[i * 3] as f32, pos64[i * 3 + 1] as f32, pos64[i * 3 + 2] as f32, 1.0])
+            .map(|i| {
+                [
+                    pos64[i * 3] as f32,
+                    pos64[i * 3 + 1] as f32,
+                    pos64[i * 3 + 2] as f32,
+                    1.0,
+                ]
+            })
             .collect();
         let vwg: Vec<u32> = mesh.weld_group.iter().map(|&g| g as u32).collect();
 
@@ -1624,7 +1638,12 @@ fn gpu_bench_spatial_containers() {
 
         println!(
             "\n--- Scene: {name} (V={n_v}, T={n_t}, E={n_e}, rq={:.2}mm, cell={:.2}mm, dense={}x{}x{}={}) ---",
-            r_q * 1e3, cell * 1e3, gnx, gny, gnz, gnx * gny * gnz
+            r_q * 1e3,
+            cell * 1e3,
+            gnx,
+            gny,
+            gnz,
+            gnx * gny * gnz
         );
 
         let pos_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1669,15 +1688,30 @@ fn gpu_bench_spatial_containers() {
                     let pr = prims[i];
                     let c = if !is_ee {
                         [
-                            ((mesh.init_positions[pr.i0 as usize * 3] + mesh.init_positions[pr.i1 as usize * 3] + mesh.init_positions[pr.i2 as usize * 3]) / 3.0) as f32,
-                            ((mesh.init_positions[pr.i0 as usize * 3 + 1] + mesh.init_positions[pr.i1 as usize * 3 + 1] + mesh.init_positions[pr.i2 as usize * 3 + 1]) / 3.0) as f32,
-                            ((mesh.init_positions[pr.i0 as usize * 3 + 2] + mesh.init_positions[pr.i1 as usize * 3 + 2] + mesh.init_positions[pr.i2 as usize * 3 + 2]) / 3.0) as f32,
+                            ((mesh.init_positions[pr.i0 as usize * 3]
+                                + mesh.init_positions[pr.i1 as usize * 3]
+                                + mesh.init_positions[pr.i2 as usize * 3])
+                                / 3.0) as f32,
+                            ((mesh.init_positions[pr.i0 as usize * 3 + 1]
+                                + mesh.init_positions[pr.i1 as usize * 3 + 1]
+                                + mesh.init_positions[pr.i2 as usize * 3 + 1])
+                                / 3.0) as f32,
+                            ((mesh.init_positions[pr.i0 as usize * 3 + 2]
+                                + mesh.init_positions[pr.i1 as usize * 3 + 2]
+                                + mesh.init_positions[pr.i2 as usize * 3 + 2])
+                                / 3.0) as f32,
                         ]
                     } else {
                         [
-                            ((mesh.init_positions[pr.i0 as usize * 3] + mesh.init_positions[pr.i1 as usize * 3]) * 0.5) as f32,
-                            ((mesh.init_positions[pr.i0 as usize * 3 + 1] + mesh.init_positions[pr.i1 as usize * 3 + 1]) * 0.5) as f32,
-                            ((mesh.init_positions[pr.i0 as usize * 3 + 2] + mesh.init_positions[pr.i1 as usize * 3 + 2]) * 0.5) as f32,
+                            ((mesh.init_positions[pr.i0 as usize * 3]
+                                + mesh.init_positions[pr.i1 as usize * 3])
+                                * 0.5) as f32,
+                            ((mesh.init_positions[pr.i0 as usize * 3 + 1]
+                                + mesh.init_positions[pr.i1 as usize * 3 + 1])
+                                * 0.5) as f32,
+                            ((mesh.init_positions[pr.i0 as usize * 3 + 2]
+                                + mesh.init_positions[pr.i1 as usize * 3 + 2])
+                                * 0.5) as f32,
                         ]
                     };
                     (morton_cpu(c, rmin, rinv), i)
@@ -1828,7 +1862,12 @@ fn gpu_bench_spatial_containers() {
                 mapped_at_creation: false,
             });
 
-            let mk_u = |grid_nx: u32, grid_ny: u32, grid_nz: u32, grid_total: u32, cell_s: f32, shift: u32| {
+            let mk_u = |grid_nx: u32,
+                        grid_ny: u32,
+                        grid_nz: u32,
+                        grid_total: u32,
+                        cell_s: f32,
+                        shift: u32| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("u"),
                     contents: bytemuck::bytes_of(&BenchUniforms {
@@ -1863,22 +1902,148 @@ fn gpu_bench_spatial_containers() {
                 .map(|&sh| mk_u(0, 0, 0, 0, cell, sh))
                 .collect();
 
-            let bg_c0 = make_bg(&device, "c0", &bgl_c0, &[&u_c0, &pos_buf, &prims_buf, &aabb_buf, &cells_buf, &hash0_buf, &vwg_buf, &out_buf]);
-            let bg_c1_b = make_bg(&device, "c1b", &bgl_c0, &[&u_c1, &pos_buf, &prims_buf, &aabb_buf, &sorted_aabb_buf, &gmeta_buf, &vwg_buf, &out_buf]);
-            let bg_c1_q = make_bg(&device, "c1q", &bgl_cg_q, &[&u_c1, &pos_buf, &prims_buf, &aabb_buf, &sorted_aabb_buf, &gmeta_buf, &vwg_buf, &out_buf]);
-            let bg_c2_b = make_bg(&device, "c2b", &bgl_c0, &[&u_c2, &pos_buf, &prims_buf, &aabb_buf, &sorted_aabb_buf, &gmeta_buf, &vwg_buf, &out_buf]);
-            let bg_c2_q = make_bg(&device, "c2q", &bgl_cg_q, &[&u_c2, &pos_buf, &prims_buf, &aabb_buf, &sorted_aabb_buf, &gmeta_buf, &vwg_buf, &out_buf]);
+            let bg_c0 = make_bg(
+                &device,
+                "c0",
+                &bgl_c0,
+                &[
+                    &u_c0, &pos_buf, &prims_buf, &aabb_buf, &cells_buf, &hash0_buf, &vwg_buf,
+                    &out_buf,
+                ],
+            );
+            let bg_c1_b = make_bg(
+                &device,
+                "c1b",
+                &bgl_c0,
+                &[
+                    &u_c1,
+                    &pos_buf,
+                    &prims_buf,
+                    &aabb_buf,
+                    &sorted_aabb_buf,
+                    &gmeta_buf,
+                    &vwg_buf,
+                    &out_buf,
+                ],
+            );
+            let bg_c1_q = make_bg(
+                &device,
+                "c1q",
+                &bgl_cg_q,
+                &[
+                    &u_c1,
+                    &pos_buf,
+                    &prims_buf,
+                    &aabb_buf,
+                    &sorted_aabb_buf,
+                    &gmeta_buf,
+                    &vwg_buf,
+                    &out_buf,
+                ],
+            );
+            let bg_c2_b = make_bg(
+                &device,
+                "c2b",
+                &bgl_c0,
+                &[
+                    &u_c2,
+                    &pos_buf,
+                    &prims_buf,
+                    &aabb_buf,
+                    &sorted_aabb_buf,
+                    &gmeta_buf,
+                    &vwg_buf,
+                    &out_buf,
+                ],
+            );
+            let bg_c2_q = make_bg(
+                &device,
+                "c2q",
+                &bgl_cg_q,
+                &[
+                    &u_c2,
+                    &pos_buf,
+                    &prims_buf,
+                    &aabb_buf,
+                    &sorted_aabb_buf,
+                    &gmeta_buf,
+                    &vwg_buf,
+                    &out_buf,
+                ],
+            );
 
-            let bg_rad0 = make_bg(&device, "r0", &bgl_radix, &[&u_rad[0], &keys_a, &vals_a, &keys_b, &vals_b, &hist_buf]);
-            let bg_rad1 = make_bg(&device, "r1", &bgl_radix, &[&u_rad[1], &keys_b, &vals_b, &keys_a, &vals_a, &hist_buf]);
-            let bg_rad2 = make_bg(&device, "r2", &bgl_radix, &[&u_rad[2], &keys_a, &vals_a, &keys_b, &vals_b, &hist_buf]);
-            let bg_rad3 = make_bg(&device, "r3", &bgl_radix, &[&u_rad[3], &keys_b, &vals_b, &keys_a, &vals_a, &hist_buf]);
+            let bg_rad0 = make_bg(
+                &device,
+                "r0",
+                &bgl_radix,
+                &[&u_rad[0], &keys_a, &vals_a, &keys_b, &vals_b, &hist_buf],
+            );
+            let bg_rad1 = make_bg(
+                &device,
+                "r1",
+                &bgl_radix,
+                &[&u_rad[1], &keys_b, &vals_b, &keys_a, &vals_a, &hist_buf],
+            );
+            let bg_rad2 = make_bg(
+                &device,
+                "r2",
+                &bgl_radix,
+                &[&u_rad[2], &keys_a, &vals_a, &keys_b, &vals_b, &hist_buf],
+            );
+            let bg_rad3 = make_bg(
+                &device,
+                "r3",
+                &bgl_radix,
+                &[&u_rad[3], &keys_b, &vals_b, &keys_a, &vals_a, &hist_buf],
+            );
 
-            let bg_sap_b = make_bg(&device, "sapb", &bgl_sap, &[&u_rad[0], &pos_buf, &prims_buf, &aabb_buf, &sorted_aabb_buf, &keys_a, &vals_a, &aux_buf]);
-            let bg_sap_q = make_bg(&device, "sapq", &bgl_sap_q, &[&u_rad[0], &pos_buf, &prims_buf, &sorted_aabb_buf, &vwg_buf, &aux_buf, &out_buf]);
+            let bg_sap_b = make_bg(
+                &device,
+                "sapb",
+                &bgl_sap,
+                &[
+                    &u_rad[0],
+                    &pos_buf,
+                    &prims_buf,
+                    &aabb_buf,
+                    &sorted_aabb_buf,
+                    &keys_a,
+                    &vals_a,
+                    &aux_buf,
+                ],
+            );
+            let bg_sap_q = make_bg(
+                &device,
+                "sapq",
+                &bgl_sap_q,
+                &[
+                    &u_rad[0],
+                    &pos_buf,
+                    &prims_buf,
+                    &sorted_aabb_buf,
+                    &vwg_buf,
+                    &aux_buf,
+                    &out_buf,
+                ],
+            );
 
-            let bg_lbvh_b = make_bg(&device, "lbvhb", &bgl_sap, &[&u_rad[0], &pos_buf, &prims_buf, &keys_a, &vals_a, &topo_buf, &nodes_buf, &flags_buf]);
-            let bg_lbvh_q = make_bg(&device, "lbvhq", &bgl_sap_q, &[&u_rad[0], &pos_buf, &prims_buf, &nodes_buf, &vwg_buf, &vals_a, &out_buf]);
+            let bg_lbvh_b = make_bg(
+                &device,
+                "lbvhb",
+                &bgl_sap,
+                &[
+                    &u_rad[0], &pos_buf, &prims_buf, &keys_a, &vals_a, &topo_buf, &nodes_buf,
+                    &flags_buf,
+                ],
+            );
+            let bg_lbvh_q = make_bg(
+                &device,
+                "lbvhq",
+                &bgl_sap_q,
+                &[
+                    &u_rad[0], &pos_buf, &prims_buf, &nodes_buf, &vwg_buf, &vals_a, &out_buf,
+                ],
+            );
 
             // Static rest-pose Morton-ordered vertex indices & rest-pose LBVH keys
             let mut vm_order: Vec<(u32, u32)> = (0..n_v)
@@ -1922,7 +2087,20 @@ fn gpu_bench_spatial_containers() {
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-            let bg_lbvh_q_mvt = make_bg(&device, "lbvhq_mvt", &bgl_sap_q, &[&u_morton_vt, &pos_buf, &prims_buf, &nodes_buf, &vwg_buf, &v_morton_buf, &out_buf]);
+            let bg_lbvh_q_mvt = make_bg(
+                &device,
+                "lbvhq_mvt",
+                &bgl_sap_q,
+                &[
+                    &u_morton_vt,
+                    &pos_buf,
+                    &prims_buf,
+                    &nodes_buf,
+                    &vwg_buf,
+                    &v_morton_buf,
+                    &out_buf,
+                ],
+            );
 
             // Also test static rest-pose LBVH topology (built ONCE from rest positions!)
             let rest_keys_init: Vec<u32> = m_order.iter().map(|&(k, _)| k).collect();
@@ -1943,34 +2121,85 @@ fn gpu_bench_spatial_containers() {
                 usage: rw,
                 mapped_at_creation: false,
             });
-            let bg_lbvh_rest_b = make_bg(&device, "lbvh_rb", &bgl_sap, &[&u_rad[0], &pos_buf, &prims_buf, &rest_keys_buf, &rest_vals_buf, &rest_topo_buf, &nodes_buf, &flags_buf]);
+            let bg_lbvh_rest_b = make_bg(
+                &device,
+                "lbvh_rb",
+                &bgl_sap,
+                &[
+                    &u_rad[0],
+                    &pos_buf,
+                    &prims_buf,
+                    &rest_keys_buf,
+                    &rest_vals_buf,
+                    &rest_topo_buf,
+                    &nodes_buf,
+                    &flags_buf,
+                ],
+            );
             // Build static rest-pose topology ONCE
             {
-                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("init_rest_lbvh") });
+                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("init_rest_lbvh"),
+                });
                 {
-                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("init_rest_lbvh"), timestamp_writes: None });
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("init_rest_lbvh"),
+                        timestamp_writes: None,
+                    });
                     pass.set_bind_group(0, &bg_lbvh_rest_b, &[]);
-                    pass.set_pipeline(&p_lbvh_karras); pass.dispatch_workgroups(n_p.div_ceil(64), 1, 1);
-                    pass.set_pipeline(&p_lbvh_ropes); pass.dispatch_workgroups((2 * n_p).div_ceil(64), 1, 1);
+                    pass.set_pipeline(&p_lbvh_karras);
+                    pass.dispatch_workgroups(n_p.div_ceil(64), 1, 1);
+                    pass.set_pipeline(&p_lbvh_ropes);
+                    pass.dispatch_workgroups((2 * n_p).div_ceil(64), 1, 1);
                 }
                 queue.submit(Some(enc.finish()));
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
             }
 
-            let bg_mesh_b = make_bg(&device, "meshb", &bgl_mesh_b, &[&u_rad[0], &pos_buf, &mprims_buf, &aabb_buf, &cluster_buf, &super_buf]);
-            let bg_mesh_q = make_bg(&device, "meshq", &bgl_cg_q, &[&u_rad[0], &pos_buf, &mprims_buf, &aabb_buf, &cluster_buf, &super_buf, &vwg_buf, &out_buf]);
+            let bg_mesh_b = make_bg(
+                &device,
+                "meshb",
+                &bgl_mesh_b,
+                &[
+                    &u_rad[0],
+                    &pos_buf,
+                    &mprims_buf,
+                    &aabb_buf,
+                    &cluster_buf,
+                    &super_buf,
+                ],
+            );
+            let bg_mesh_q = make_bg(
+                &device,
+                "meshq",
+                &bgl_cg_q,
+                &[
+                    &u_rad[0],
+                    &pos_buf,
+                    &mprims_buf,
+                    &aabb_buf,
+                    &cluster_buf,
+                    &super_buf,
+                    &vwg_buf,
+                    &out_buf,
+                ],
+            );
 
             let wg_v = (n_v as u32).div_ceil(64);
             let wg_p = n_p.div_ceil(64);
 
             // Helper to run 10 iterations (first 2 warmup, average next 8) and read hits + build/query ms
-            let run_bench = |label: &str, record_fn: &dyn Fn(&mut wgpu::ComputePass<'_>, &wgpu::QuerySet)| -> (f64, f64, u32) {
+            let run_bench = |label: &str,
+                             record_fn: &dyn Fn(&mut wgpu::ComputePass<'_>, &wgpu::QuerySet)|
+             -> (f64, f64, u32) {
                 let iters = 10usize;
                 let mut b_sum = 0.0;
                 let mut q_sum = 0.0;
                 let mut hits = 0u32;
                 for it in 0..iters {
-                    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+                    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some(label),
+                    });
                     enc.clear_buffer(&out_buf, 0, None);
                     enc.clear_buffer(&aux_buf, 0, None);
                     {
@@ -1986,10 +2215,18 @@ fn gpu_bench_spatial_containers() {
                     queue.submit(Some(enc.finish()));
                     let r1 = Arc::new(AtomicBool::new(false));
                     let f1 = Arc::clone(&r1);
-                    ts_read.slice(..).map_async(wgpu::MapMode::Read, move |r| { if r.is_ok() { f1.store(true, Ordering::Release); } });
+                    ts_read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                        if r.is_ok() {
+                            f1.store(true, Ordering::Release);
+                        }
+                    });
                     let r2 = Arc::new(AtomicBool::new(false));
                     let f2 = Arc::clone(&r2);
-                    out_read.slice(..).map_async(wgpu::MapMode::Read, move |r| { if r.is_ok() { f2.store(true, Ordering::Release); } });
+                    out_read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                        if r.is_ok() {
+                            f2.store(true, Ordering::Release);
+                        }
+                    });
                     let _ = device.poll(wgpu::PollType::wait_indefinitely());
                     let tv = ts_read.slice(..).get_mapped_range().unwrap();
                     let ticks: &[u64] = bytemuck::cast_slice(&tv);
@@ -2018,17 +2255,25 @@ fn gpu_bench_spatial_containers() {
             let (_, _, ref_hits) = run_bench("C0 Baseline 16K Hash (atomic)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_c0, &[]);
-                pass.set_pipeline(&p_c0_clear); pass.dispatch_workgroups(16384 / 256, 1, 1);
-                pass.set_pipeline(&p_c0_count); pass.dispatch_workgroups(wg_p, 1, 1);
-                pass.set_pipeline(&p_c0_scan_b); pass.dispatch_workgroups(16384 / 256, 1, 1);
-                pass.set_pipeline(&p_c0_scan_s); pass.dispatch_workgroups(1, 1, 1);
-                pass.set_pipeline(&p_c0_add); pass.dispatch_workgroups(16384 / 256, 1, 1);
-                pass.set_pipeline(&p_c0_scat); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_c0_clear);
+                pass.dispatch_workgroups(16384 / 256, 1, 1);
+                pass.set_pipeline(&p_c0_count);
+                pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_c0_scan_b);
+                pass.dispatch_workgroups(16384 / 256, 1, 1);
+                pass.set_pipeline(&p_c0_scan_s);
+                pass.dispatch_workgroups(1, 1, 1);
+                pass.set_pipeline(&p_c0_add);
+                pass.dispatch_workgroups(16384 / 256, 1, 1);
+                pass.set_pipeline(&p_c0_scat);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 if !is_ee {
-                    pass.set_pipeline(&p_c0_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_c0_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
-                    pass.set_pipeline(&p_c0_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_c0_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
@@ -2036,18 +2281,26 @@ fn gpu_bench_spatial_containers() {
             let (_, _, h1) = run_bench("C1 Opt 64K Hash (RO+1cell+SoA)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_c1_b, &[]);
-                pass.set_pipeline(&p_cg_clear); pass.dispatch_workgroups(65536 / 256, 1, 1);
-                pass.set_pipeline(&p_cg_count); pass.dispatch_workgroups(wg_p, 1, 1);
-                pass.set_pipeline(&p_cg_scan_b); pass.dispatch_workgroups(65536 / 256, 1, 1);
-                pass.set_pipeline(&p_cg_scan_s); pass.dispatch_workgroups(1, 1, 1);
-                pass.set_pipeline(&p_cg_add); pass.dispatch_workgroups(65536 / 256, 1, 1);
-                pass.set_pipeline(&p_cg_scat); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_cg_clear);
+                pass.dispatch_workgroups(65536 / 256, 1, 1);
+                pass.set_pipeline(&p_cg_count);
+                pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_cg_scan_b);
+                pass.dispatch_workgroups(65536 / 256, 1, 1);
+                pass.set_pipeline(&p_cg_scan_s);
+                pass.dispatch_workgroups(1, 1, 1);
+                pass.set_pipeline(&p_cg_add);
+                pass.dispatch_workgroups(65536 / 256, 1, 1);
+                pass.set_pipeline(&p_cg_scat);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 pass.set_bind_group(0, &bg_c1_q, &[]);
                 if !is_ee {
-                    pass.set_pipeline(&p_cg_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_cg_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
-                    pass.set_pipeline(&p_cg_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_cg_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
@@ -2056,18 +2309,26 @@ fn gpu_bench_spatial_containers() {
             let (_, _, h2) = run_bench("C2 Dense 3D Grid (0-collision)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_c2_b, &[]);
-                pass.set_pipeline(&p_cg_clear); pass.dispatch_workgroups(g_wg, 1, 1);
-                pass.set_pipeline(&p_cg_count); pass.dispatch_workgroups(wg_p, 1, 1);
-                pass.set_pipeline(&p_cg_scan_b); pass.dispatch_workgroups(g_wg, 1, 1);
-                pass.set_pipeline(&p_cg_scan_s); pass.dispatch_workgroups(1, 1, 1);
-                pass.set_pipeline(&p_cg_add); pass.dispatch_workgroups(g_wg, 1, 1);
-                pass.set_pipeline(&p_cg_scat); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_cg_clear);
+                pass.dispatch_workgroups(g_wg, 1, 1);
+                pass.set_pipeline(&p_cg_count);
+                pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_cg_scan_b);
+                pass.dispatch_workgroups(g_wg, 1, 1);
+                pass.set_pipeline(&p_cg_scan_s);
+                pass.dispatch_workgroups(1, 1, 1);
+                pass.set_pipeline(&p_cg_add);
+                pass.dispatch_workgroups(g_wg, 1, 1);
+                pass.set_pipeline(&p_cg_scat);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 pass.set_bind_group(0, &bg_c2_q, &[]);
                 if !is_ee {
-                    pass.set_pipeline(&p_cg_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_cg_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
-                    pass.set_pipeline(&p_cg_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_cg_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
@@ -2075,21 +2336,28 @@ fn gpu_bench_spatial_containers() {
             let (_, _, h3) = run_bench("C3 1D Sweep-and-Prune (SAP)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_sap_b, &[]);
-                pass.set_pipeline(&p_sap_init); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_sap_init);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 for bg_r in [&bg_rad0, &bg_rad1, &bg_rad2, &bg_rad3] {
                     pass.set_bind_group(0, bg_r, &[]);
-                    pass.set_pipeline(&p_rad_hist); pass.dispatch_workgroups(n_radix_blocks, 1, 1);
-                    pass.set_pipeline(&p_rad_scan); pass.dispatch_workgroups(1, 1, 1);
-                    pass.set_pipeline(&p_rad_scat); pass.dispatch_workgroups(n_radix_blocks, 1, 1);
+                    pass.set_pipeline(&p_rad_hist);
+                    pass.dispatch_workgroups(n_radix_blocks, 1, 1);
+                    pass.set_pipeline(&p_rad_scan);
+                    pass.dispatch_workgroups(1, 1, 1);
+                    pass.set_pipeline(&p_rad_scat);
+                    pass.dispatch_workgroups(n_radix_blocks, 1, 1);
                 }
                 pass.set_bind_group(0, &bg_sap_b, &[]);
-                pass.set_pipeline(&p_sap_gather); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_sap_gather);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 pass.set_bind_group(0, &bg_sap_q, &[]);
                 if !is_ee {
-                    pass.set_pipeline(&p_sap_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_sap_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
-                    pass.set_pipeline(&p_sap_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_sap_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
@@ -2097,23 +2365,32 @@ fn gpu_bench_spatial_containers() {
             let (_, _, h4) = run_bench("C4a LBVH Full Rebuild (Rope)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_lbvh_b, &[]);
-                pass.set_pipeline(&p_lbvh_morton); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_morton);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 for bg_r in [&bg_rad0, &bg_rad1, &bg_rad2, &bg_rad3] {
                     pass.set_bind_group(0, bg_r, &[]);
-                    pass.set_pipeline(&p_rad_hist); pass.dispatch_workgroups(n_radix_blocks, 1, 1);
-                    pass.set_pipeline(&p_rad_scan); pass.dispatch_workgroups(1, 1, 1);
-                    pass.set_pipeline(&p_rad_scat); pass.dispatch_workgroups(n_radix_blocks, 1, 1);
+                    pass.set_pipeline(&p_rad_hist);
+                    pass.dispatch_workgroups(n_radix_blocks, 1, 1);
+                    pass.set_pipeline(&p_rad_scan);
+                    pass.dispatch_workgroups(1, 1, 1);
+                    pass.set_pipeline(&p_rad_scat);
+                    pass.dispatch_workgroups(n_radix_blocks, 1, 1);
                 }
                 pass.set_bind_group(0, &bg_lbvh_b, &[]);
-                pass.set_pipeline(&p_lbvh_karras); pass.dispatch_workgroups(wg_p, 1, 1);
-                pass.set_pipeline(&p_lbvh_ropes); pass.dispatch_workgroups((2 * n_p).div_ceil(64), 1, 1);
-                pass.set_pipeline(&p_lbvh_refit); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_karras);
+                pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_ropes);
+                pass.dispatch_workgroups((2 * n_p).div_ceil(64), 1, 1);
+                pass.set_pipeline(&p_lbvh_refit);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 pass.set_bind_group(0, &bg_lbvh_q, &[]);
                 if !is_ee {
-                    pass.set_pipeline(&p_lbvh_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_lbvh_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
-                    pass.set_pipeline(&p_lbvh_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_lbvh_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
@@ -2121,15 +2398,19 @@ fn gpu_bench_spatial_containers() {
             let (_, _, h4b) = run_bench("C4b LBVH Refit-Only (Rope)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_lbvh_b, &[]);
-                pass.set_pipeline(&p_lbvh_cflag); pass.dispatch_workgroups(wg_p, 1, 1);
-                pass.set_pipeline(&p_lbvh_refit); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_cflag);
+                pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_refit);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 if !is_ee {
                     pass.set_bind_group(0, &bg_lbvh_q_mvt, &[]);
-                    pass.set_pipeline(&p_lbvh_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_lbvh_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
                     pass.set_bind_group(0, &bg_lbvh_q, &[]);
-                    pass.set_pipeline(&p_lbvh_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_lbvh_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
@@ -2137,39 +2418,60 @@ fn gpu_bench_spatial_containers() {
             let (_, _, h4c) = run_bench("C4c Static-Topo LBVH Refit+MVT", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_lbvh_rest_b, &[]);
-                pass.set_pipeline(&p_lbvh_cflag); pass.dispatch_workgroups(wg_p, 1, 1);
-                pass.set_pipeline(&p_lbvh_refit); pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_cflag);
+                pass.dispatch_workgroups(wg_p, 1, 1);
+                pass.set_pipeline(&p_lbvh_refit);
+                pass.dispatch_workgroups(wg_p, 1, 1);
                 pass.write_timestamp(qs, 1);
                 if !is_ee {
                     pass.set_bind_group(0, &bg_lbvh_q_mvt, &[]);
-                    pass.set_pipeline(&p_lbvh_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_lbvh_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
                     pass.set_bind_group(0, &bg_lbvh_q, &[]);
-                    pass.set_pipeline(&p_lbvh_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_lbvh_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
-            assert!((h4c as i64 - ref_hits as i64).abs() <= 2, "{name} {mode_name}: C4c mismatch {h4c} vs {ref_hits}");
+            assert!(
+                (h4c as i64 - ref_hits as i64).abs() <= 2,
+                "{name} {mode_name}: C4c mismatch {h4c} vs {ref_hits}"
+            );
 
             let (_, _, h5) = run_bench("C5 2-Lvl Meshlet BVH (32/cl)", &|pass, qs| {
                 pass.write_timestamp(qs, 0);
                 pass.set_bind_group(0, &bg_mesh_b, &[]);
-                pass.set_pipeline(&p_mesh_c); pass.dispatch_workgroups(n_clusters, 1, 1);
-                pass.set_pipeline(&p_mesh_s); pass.dispatch_workgroups(n_super, 1, 1);
+                pass.set_pipeline(&p_mesh_c);
+                pass.dispatch_workgroups(n_clusters, 1, 1);
+                pass.set_pipeline(&p_mesh_s);
+                pass.dispatch_workgroups(n_super, 1, 1);
                 pass.write_timestamp(qs, 1);
                 pass.set_bind_group(0, &bg_mesh_q, &[]);
                 if !is_ee {
-                    pass.set_pipeline(&p_mesh_qvt); pass.dispatch_workgroups(wg_v, 1, 1);
+                    pass.set_pipeline(&p_mesh_qvt);
+                    pass.dispatch_workgroups(wg_v, 1, 1);
                 } else {
-                    pass.set_pipeline(&p_mesh_qee); pass.dispatch_workgroups(wg_p, 1, 1);
+                    pass.set_pipeline(&p_mesh_qee);
+                    pass.dispatch_workgroups(wg_p, 1, 1);
                 }
                 pass.write_timestamp(qs, 2);
             });
 
             // Verify exact pair count parity (allow 0 or tiny boundary ULP diff between 0.5*rq+0.5*rq vs 1.0*rq)
-            for (cname, h) in [("C1", h1), ("C2", h2), ("C3", h3), ("C4a", h4), ("C4b", h4b), ("C5", h5)] {
+            for (cname, h) in [
+                ("C1", h1),
+                ("C2", h2),
+                ("C3", h3),
+                ("C4a", h4),
+                ("C4b", h4b),
+                ("C5", h5),
+            ] {
                 let diff = (h as i64 - ref_hits as i64).abs();
-                assert!(diff <= 2, "{name} {mode_name}: {cname} pairs={h} vs ref={ref_hits} (diff={diff})");
+                assert!(
+                    diff <= 2,
+                    "{name} {mode_name}: {cname} pairs={h} vs ref={ref_hits} (diff={diff})"
+                );
             }
         }
     }

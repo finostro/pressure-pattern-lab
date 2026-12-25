@@ -50,7 +50,9 @@ fn run_gpu_pair(
     let tel_vbd = vbd.get_telemetry();
     println!(
         "  [dispatches/frame (elastic)] XPBD={} vs VBD={} ({:.2}x fewer barriers)",
-        disp_x, disp_v, disp_x as f64 / disp_v.max(1) as f64
+        disp_x,
+        disp_v,
+        disp_x as f64 / disp_v.max(1) as f64
     );
 
     (tel_xpbd, tel_vbd, ms_xpbd, ms_vbd, stats)
@@ -58,7 +60,7 @@ fn run_gpu_pair(
 
 #[test]
 fn verify_gpu_vbd_tube_accuracy() {
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         return;
     };
     let mut proj = load_sample("samples/tube.json");
@@ -80,23 +82,46 @@ fn verify_gpu_vbd_tube_accuracy() {
 
     println!(
         "[GPU VBD tube.json] adapter={} | nodes={} colors={} hubs={} hcolors={} | XPBD {:.2} ms/f vs VBD {:.2} ms/f ({:.2}x)",
-        ctx.adapter_name, stats.0, stats.1, stats.2, stats.3, msx, msv, msx / msv.max(1e-6)
+        ctx.adapter_name,
+        stats.0,
+        stats.1,
+        stats.2,
+        stats.3,
+        msx,
+        msv,
+        msx / msv.max(1e-6)
     );
     println!(
         "  XPBD: V={:.4}L cloth={:.2} seam={:.2} N/cm SF={:.2} xsec={}",
-        vol_x, tx.max_cloth_tension_n_per_cm, tx.max_seam_tension_n_per_cm, tx.overall_safety_factor, tx.intersection_count
+        vol_x,
+        tx.max_cloth_tension_n_per_cm,
+        tx.max_seam_tension_n_per_cm,
+        tx.overall_safety_factor,
+        tx.intersection_count
     );
     println!(
         "  VBD : V={:.4}L cloth={:.2} seam={:.2} N/cm SF={:.2} xsec={} | err: V={:.2}% cloth={:.2}% seam={:.2}%",
-        vol_v, tv.max_cloth_tension_n_per_cm, tv.max_seam_tension_n_per_cm, tv.overall_safety_factor, tv.intersection_count,
-        vol_err_pct, cloth_err_pct, seam_err_pct
+        vol_v,
+        tv.max_cloth_tension_n_per_cm,
+        tv.max_seam_tension_n_per_cm,
+        tv.overall_safety_factor,
+        tv.intersection_count,
+        vol_err_pct,
+        cloth_err_pct,
+        seam_err_pct
     );
 
     assert!(tv.max_cloth_tension_n_per_cm.is_finite());
     assert_eq!(tv.intersection_count, 0, "tube VBD had crossings");
     assert!(vol_err_pct < 2.0, "tube volume mismatch {vol_err_pct:.2}%");
-    assert!(cloth_err_pct < 8.0, "tube cloth tension mismatch {cloth_err_pct:.2}%");
-    assert!(seam_err_pct < 15.0, "tube seam tension mismatch {seam_err_pct:.2}%");
+    assert!(
+        cloth_err_pct < 8.0,
+        "tube cloth tension mismatch {cloth_err_pct:.2}%"
+    );
+    assert!(
+        seam_err_pct < 15.0,
+        "tube seam tension mismatch {seam_err_pct:.2}%"
+    );
 }
 
 #[test]
@@ -179,11 +204,14 @@ fn profile_gpu_vbd_rtx() {
 #[test]
 #[ignore]
 fn bench_gpu_vbd_accuracy_suite() {
-    let Some(ctx) = GpuContext::new_headless() else {
+    let Some(ctx) = crate::tests::test_gpu() else {
         println!("No GPU adapter");
         return;
     };
-    println!("=== PURE-GPU VBD ACCURACY & SPEED SUITE (adapter: {}) ===", ctx.adapter_name);
+    println!(
+        "=== PURE-GPU VBD ACCURACY & SPEED SUITE (adapter: {}) ===",
+        ctx.adapter_name
+    );
 
     // 1. tube.json (2 cm) vs XPBD & Newton-IPC
     {
@@ -204,11 +232,29 @@ fn bench_gpu_vbd_accuracy_suite() {
         let vn = tn.volumes[0].volume_liters;
         println!(
             "\n[1. tube.json 2cm] nodes={} col={} hubs={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD  : V={:.4}L cloth={:.2} seam={:.2} SF={:.2} x={}\n  VBD   : V={:.4}L cloth={:.2} seam={:.2} SF={:.2} x={} (ΔV_xpbd={:+.2}%, ΔV_nip={:+.2}%)\n  Newton: V={:.4}L cloth={:.2} seam={:.2} SF={:.2} x={}",
-            stats.0, stats.1, stats.2, msx, msv, msx / msv.max(1e-6),
-            vx, tx.max_cloth_tension_n_per_cm, tx.max_seam_tension_n_per_cm, tx.overall_safety_factor, tx.intersection_count,
-            vv, tv.max_cloth_tension_n_per_cm, tv.max_seam_tension_n_per_cm, tv.overall_safety_factor, tv.intersection_count,
-            (vv - vx) / vx * 100.0, (vv - vn) / vn * 100.0,
-            vn, tn.max_cloth_tension_n_per_cm, tn.max_seam_tension_n_per_cm, tn.overall_safety_factor, tn.intersection_count,
+            stats.0,
+            stats.1,
+            stats.2,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            vx,
+            tx.max_cloth_tension_n_per_cm,
+            tx.max_seam_tension_n_per_cm,
+            tx.overall_safety_factor,
+            tx.intersection_count,
+            vv,
+            tv.max_cloth_tension_n_per_cm,
+            tv.max_seam_tension_n_per_cm,
+            tv.overall_safety_factor,
+            tv.intersection_count,
+            (vv - vx) / vx * 100.0,
+            (vv - vn) / vn * 100.0,
+            vn,
+            tn.max_cloth_tension_n_per_cm,
+            tn.max_seam_tension_n_per_cm,
+            tn.overall_safety_factor,
+            tn.intersection_count,
         );
     }
 
@@ -248,11 +294,23 @@ fn bench_gpu_vbd_accuracy_suite() {
         let ln = tn.weights.first().map(|w| w.lift_cm).unwrap_or(0.0);
         println!(
             "\n[2. horizontal_cantilever_tube] nodes={} col={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD  : tip={:+.3}cm cloth={:.2} SF={:.2}\n  VBD   : tip={:+.3}cm cloth={:.2} SF={:.2}\n  VBD-RM: tip={:+.3}cm cloth={:.2} SF={:.2}\n  Newton: tip={:+.3}cm cloth={:.2} SF={:.2}",
-            stats.0, stats.1, msx, msv, msx / msv.max(1e-6),
-            lx, tx.max_cloth_tension_n_per_cm, tx.overall_safety_factor,
-            lv, tv.max_cloth_tension_n_per_cm, tv.overall_safety_factor,
-            lrm, tv_rm.max_cloth_tension_n_per_cm, tv_rm.overall_safety_factor,
-            ln, tn.max_cloth_tension_n_per_cm, tn.overall_safety_factor,
+            stats.0,
+            stats.1,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            lx,
+            tx.max_cloth_tension_n_per_cm,
+            tx.overall_safety_factor,
+            lv,
+            tv.max_cloth_tension_n_per_cm,
+            tv.overall_safety_factor,
+            lrm,
+            tv_rm.max_cloth_tension_n_per_cm,
+            tv_rm.overall_safety_factor,
+            ln,
+            tn.max_cloth_tension_n_per_cm,
+            tn.overall_safety_factor,
         );
     }
 
@@ -262,9 +320,24 @@ fn bench_gpu_vbd_accuracy_suite() {
         let (tx, tv, msx, msv, stats) = run_gpu_pair(&ctx, &proj, 120, VbdGpuConfig::default());
         println!(
             "\n[3. knee_actuator_preset (120f)] nodes={} col={} hubs={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD: bend={:+.2}° cloth={:.1} seam={:.1} SF={:.2} contacts={} xsec={}\n  VBD : bend={:+.2}° cloth={:.1} seam={:.1} SF={:.2} contacts={} xsec={}",
-            stats.0, stats.1, stats.2, msx, msv, msx / msv.max(1e-6),
-            tx.bend_angle_deg, tx.max_cloth_tension_n_per_cm, tx.max_seam_tension_n_per_cm, tx.overall_safety_factor, tx.contact_count, tx.intersection_count,
-            tv.bend_angle_deg, tv.max_cloth_tension_n_per_cm, tv.max_seam_tension_n_per_cm, tv.overall_safety_factor, tv.contact_count, tv.intersection_count,
+            stats.0,
+            stats.1,
+            stats.2,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            tx.bend_angle_deg,
+            tx.max_cloth_tension_n_per_cm,
+            tx.max_seam_tension_n_per_cm,
+            tx.overall_safety_factor,
+            tx.contact_count,
+            tx.intersection_count,
+            tv.bend_angle_deg,
+            tv.max_cloth_tension_n_per_cm,
+            tv.max_seam_tension_n_per_cm,
+            tv.overall_safety_factor,
+            tv.contact_count,
+            tv.intersection_count,
         );
     }
 
@@ -281,9 +354,24 @@ fn bench_gpu_vbd_accuracy_suite() {
         let lv = tv.weights.first().map(|w| w.lift_cm).unwrap_or(0.0);
         println!(
             "\n[4. lifting_arm_50cm_modelA_opt @ (50,50)] nodes={} col={} hubs={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD: lift={:+.2}cm bend={:+.1}° SF={:.2} (c={:.2},s={:.2}) xsec={}\n  VBD : lift={:+.2}cm bend={:+.1}° SF={:.2} (c={:.2},s={:.2}) xsec={}",
-            stats.0, stats.1, stats.2, msx, msv, msx / msv.max(1e-6),
-            lx, tx.bend_angle_deg, tx.overall_safety_factor, tx.cloth_safety_factor, tx.seam_safety_factor, tx.intersection_count,
-            lv, tv.bend_angle_deg, tv.overall_safety_factor, tv.cloth_safety_factor, tv.seam_safety_factor, tv.intersection_count,
+            stats.0,
+            stats.1,
+            stats.2,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            lx,
+            tx.bend_angle_deg,
+            tx.overall_safety_factor,
+            tx.cloth_safety_factor,
+            tx.seam_safety_factor,
+            tx.intersection_count,
+            lv,
+            tv.bend_angle_deg,
+            tv.overall_safety_factor,
+            tv.cloth_safety_factor,
+            tv.seam_safety_factor,
+            tv.intersection_count,
         );
     }
 
@@ -295,9 +383,23 @@ fn bench_gpu_vbd_accuracy_suite() {
         let (tx, tv, msx, msv, stats) = run_gpu_pair(&ctx, &proj, 100, VbdGpuConfig::default());
         println!(
             "\n[5. pillow + 50N press plate] nodes={} col={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD: plate_y={:.2}cm F={:.1}N cloth={:.2} seam={:.2} SF={:.2} xsec={}\n  VBD : plate_y={:.2}cm F={:.1}N cloth={:.2} seam={:.2} SF={:.2} xsec={}",
-            stats.0, stats.1, msx, msv, msx / msv.max(1e-6),
-            tx.press_plate_y * 100.0, tx.plate_force_n, tx.max_cloth_tension_n_per_cm, tx.max_seam_tension_n_per_cm, tx.overall_safety_factor, tx.intersection_count,
-            tv.press_plate_y * 100.0, tv.plate_force_n, tv.max_cloth_tension_n_per_cm, tv.max_seam_tension_n_per_cm, tv.overall_safety_factor, tv.intersection_count,
+            stats.0,
+            stats.1,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            tx.press_plate_y * 100.0,
+            tx.plate_force_n,
+            tx.max_cloth_tension_n_per_cm,
+            tx.max_seam_tension_n_per_cm,
+            tx.overall_safety_factor,
+            tx.intersection_count,
+            tv.press_plate_y * 100.0,
+            tv.plate_force_n,
+            tv.max_cloth_tension_n_per_cm,
+            tv.max_seam_tension_n_per_cm,
+            tv.overall_safety_factor,
+            tv.intersection_count,
         );
     }
 
@@ -310,9 +412,21 @@ fn bench_gpu_vbd_accuracy_suite() {
         let vv = tv.volumes[0].volume_liters;
         println!(
             "\n[6. tube.json 1.0cm FINE] nodes={} col={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD: V={:.4}L cloth={:.2} seam={:.2} SF={:.2} xsec={}\n  VBD : V={:.4}L cloth={:.2} seam={:.2} SF={:.2} xsec={} (ΔV={:+.2}%)",
-            stats.0, stats.1, msx, msv, msx / msv.max(1e-6),
-            vx, tx.max_cloth_tension_n_per_cm, tx.max_seam_tension_n_per_cm, tx.overall_safety_factor, tx.intersection_count,
-            vv, tv.max_cloth_tension_n_per_cm, tv.max_seam_tension_n_per_cm, tv.overall_safety_factor, tv.intersection_count,
+            stats.0,
+            stats.1,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            vx,
+            tx.max_cloth_tension_n_per_cm,
+            tx.max_seam_tension_n_per_cm,
+            tx.overall_safety_factor,
+            tx.intersection_count,
+            vv,
+            tv.max_cloth_tension_n_per_cm,
+            tv.max_seam_tension_n_per_cm,
+            tv.overall_safety_factor,
+            tv.intersection_count,
             (vv - vx) / vx * 100.0,
         );
     }
@@ -323,9 +437,22 @@ fn bench_gpu_vbd_accuracy_suite() {
         let (tx, tv, msx, msv, stats) = run_gpu_pair(&ctx, &proj, 100, VbdGpuConfig::default());
         println!(
             "\n[7. knee_v2.json] nodes={} col={} hubs={} | XPBD {:.1} ms/f vs VBD {:.1} ms/f ({:.2}x)\n  XPBD: bend={:+.2}° cloth={:.1} seam={:.1} SF={:.2} xsec={}\n  VBD : bend={:+.2}° cloth={:.1} seam={:.1} SF={:.2} xsec={}",
-            stats.0, stats.1, stats.2, msx, msv, msx / msv.max(1e-6),
-            tx.bend_angle_deg, tx.max_cloth_tension_n_per_cm, tx.max_seam_tension_n_per_cm, tx.overall_safety_factor, tx.intersection_count,
-            tv.bend_angle_deg, tv.max_cloth_tension_n_per_cm, tv.max_seam_tension_n_per_cm, tv.overall_safety_factor, tv.intersection_count,
+            stats.0,
+            stats.1,
+            stats.2,
+            msx,
+            msv,
+            msx / msv.max(1e-6),
+            tx.bend_angle_deg,
+            tx.max_cloth_tension_n_per_cm,
+            tx.max_seam_tension_n_per_cm,
+            tx.overall_safety_factor,
+            tx.intersection_count,
+            tv.bend_angle_deg,
+            tv.max_cloth_tension_n_per_cm,
+            tv.max_seam_tension_n_per_cm,
+            tv.overall_safety_factor,
+            tv.intersection_count,
         );
     }
 }

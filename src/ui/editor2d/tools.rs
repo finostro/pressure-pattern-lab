@@ -687,7 +687,11 @@ pub fn handle_pointer_interactions(
                             Vec2::new(c.x + rx * cos_a - ry * sin_a, c.y + rx * sin_a + ry * cos_a)
                         },
                     );
-                    let snap_s = if ctrl_down { " · 15° snap" } else { " (Ctrl: 15°)" };
+                    let snap_s = if ctrl_down {
+                        " · 15° snap"
+                    } else {
+                        " (Ctrl: 15°)"
+                    };
                     state.live_resize_label = Some(format!("Rotate {delta_deg:+.1}°{snap_s}"));
                     out.project_changed = true;
                 }
