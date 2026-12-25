@@ -1,33 +1,5 @@
-pub mod model;
-pub mod sim;
-pub mod ui;
-
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_arm50_no_c2;
-#[cfg(test)]
-mod tests_arm50_opt;
-#[cfg(test)]
-mod tests_contact;
-#[cfg(test)]
-mod tests_gpu_containers;
-#[cfg(test)]
-mod tests_gpu_perf;
-#[cfg(test)]
-mod tests_gpu_vbd;
-#[cfg(test)]
-mod tests_newton_ipc;
-#[cfg(test)]
-mod tests_patch;
-#[cfg(test)]
-mod tests_seam_diag;
-#[cfg(test)]
-mod tests_shoulder;
-#[cfg(test)]
-mod tests_vbd;
-
 use eframe::egui;
+use pressure_pattern_lab::{sim, ui};
 
 fn main() -> eframe::Result<()> {
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();

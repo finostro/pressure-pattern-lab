@@ -623,7 +623,14 @@ impl InflatableSolver {
         let d_init = enforcement_thickness_m(&project.material, avg_edge_init);
         let rq_init = capture_radius_m(d_init, avg_edge_init);
         let ogc_state = OgcState::new(n_v, OGC_GAMMA * rq_init);
-        let base_target_positions = positions.clone();
+        let mut base_target_positions = positions.clone();
+        for (&v, t) in mesh
+            .base_stabilize_vertices
+            .iter()
+            .zip(mesh.base_pin_targets())
+        {
+            base_target_positions[v * 3..v * 3 + 3].copy_from_slice(&t);
+        }
         let velocities = vec![0.0; n_v * 3];
         let forces = vec![0.0; n_v * 3];
         let vert_normals = vec![0.0; n_v * 3];

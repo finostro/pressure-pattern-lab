@@ -1870,7 +1870,7 @@ fn verify_reference_bending_actuator_t2_reversibility_and_overlap() {
 
     // 1. P1=20, P2=0 -> straight
     for _ in 0..160 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let tel0 = solver.get_telemetry();
     let ov0 = solver.compute_chamber_overlap_liters();
@@ -1879,7 +1879,7 @@ fn verify_reference_bending_actuator_t2_reversibility_and_overlap() {
     proj.chambers[1].pressure_kpa = 40.0;
     solver.update_live_parameters(&proj);
     for _ in 0..180 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let tel40 = solver.get_telemetry();
     let ov40 = solver.compute_chamber_overlap_liters();
@@ -1888,7 +1888,7 @@ fn verify_reference_bending_actuator_t2_reversibility_and_overlap() {
     proj.chambers[1].pressure_kpa = 0.0;
     solver.update_live_parameters(&proj);
     for _ in 0..180 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let tel_ret = solver.get_telemetry();
     let ov_ret = solver.compute_chamber_overlap_liters();
@@ -2179,7 +2179,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
 
     // 1. Equal pressure: P1=20, P2=20 -> divider stays flat!
     for _ in 0..120 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let dy_eq = measure_div_deflection_cm(&solver);
     let tel_eq = solver.get_telemetry();
@@ -2190,7 +2190,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
     proj.chambers[1].pressure_kpa = 5.0;
     solver.update_live_parameters(&proj);
     for _ in 0..140 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let dy_p1 = measure_div_deflection_cm(&solver);
     let tel_p1 = solver.get_telemetry();
@@ -2201,7 +2201,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
     proj.chambers[1].pressure_kpa = 35.0;
     solver.update_live_parameters(&proj);
     for _ in 0..160 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let dy_p2 = measure_div_deflection_cm(&solver);
     let tel_p2 = solver.get_telemetry();
@@ -2212,7 +2212,7 @@ fn verify_two_chamber_divider_pressure_balance_and_reversibility() {
     proj.chambers[1].pressure_kpa = 20.0;
     solver.update_live_parameters(&proj);
     for _ in 0..160 {
-        solver.step(1.0 / 60.0, 6, 8);
+        solver.step(1.0 / 60.0, 36, 2); // Balanced
     }
     let dy_ret = measure_div_deflection_cm(&solver);
 

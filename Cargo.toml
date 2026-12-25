@@ -9,6 +9,10 @@ readme = "README.md"
 keywords = ["cad", "soft-robotics", "inflatables", "physics-simulation", "wgpu"]
 categories = ["simulation", "graphics", "science::robotics"]
 
+[features]
+# Long design sweeps and performance measurements (see src/design_studies/mod.rs).
+design-studies = []
+
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 eframe = { version = "0.37", default-features = false, features = [

@@ -192,7 +192,7 @@ impl UiPrefs {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(&path, json);
+            let _ = crate::model::storage::write_file_atomic(&path, json.as_bytes());
         }
     }
 

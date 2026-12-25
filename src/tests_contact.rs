@@ -365,8 +365,8 @@ fn contact_sheet_stack_press_plate_gpu() {
 
 /// A 16 cm sheet curled into an open R = 3 cm cylinder and flattened by a 60 N press plate, which
 /// pinches it into two tight folds where the sheet lies on itself.
-#[test]
-fn contact_pinched_fold_balanced_cpu() {
+/// A sheet curled into a loop and crushed flat between floor and press plate.
+fn pinched_fold_project(load_n: f64) -> InflatableProject {
     let mut sheet = create_rectangle_piece(Some("fold"), "fold", 16.0, 30.0, 0.0, 0.0, None, None);
     sheet.init3d = Some(Init3DHint::Cylinder {
         radius_cm: 3.0,
@@ -378,36 +378,77 @@ fn contact_pinched_fold_balanced_cpu() {
     let mut proj = base_project("Pinched Fold", vec![sheet], Vec::new());
     proj.sim_settings.floor_enabled = true;
     proj.sim_settings.press_plate_enabled = true;
-    proj.sim_settings.press_plate_load_n = 60.0;
+    proj.sim_settings.press_plate_load_n = load_n;
     proj.sim_settings.gravity_enabled = true;
     proj.sim_settings.mesh_resolution_cm = 1.5;
-    let mut s = InflatableSolver::new(&proj);
-    let h0 = s.press_plate_y - s.floor_y;
-    let mut max_isect = 0;
-    for _ in 0..240 {
-        s.step(DT, BALANCED.0, BALANCED.1);
-        max_isect = max_isect.max(s.get_telemetry().intersection_count);
+    proj
+}
+
+/// Crushing buckles the sheet chaotically, so one run proves little: the load is nudged by parts
+/// per billion to take different buckling paths. Several of these used to end with the fabric
+/// passed through itself, because a triangle squashed flat let its corner slip over its own edge.
+#[test]
+fn contact_pinched_fold_balanced_cpu() {
+    let check = |substeps: usize, nudge: f64| {
+        let mut s = InflatableSolver::new(&pinched_fold_project(60.0 * (1.0 + nudge)));
+        let h0 = s.press_plate_y - s.floor_y;
+        let mut max_isect = 0;
+        for _ in 0..240 {
+            s.step(DT, substeps, BALANCED.1);
+            max_isect = max_isect.max(s.get_telemetry().intersection_count);
+        }
+        let tel = s.get_telemetry();
+        let h = s.press_plate_y - s.floor_y;
+        println!(
+            "[Pinched Fold {substeps} {nudge:e}] plate gap {:.2}cm -> {:.2}cm contacts={} F={:.1}N pen={:.3}mm max_isect={max_isect}",
+            h0 * 100.0,
+            h * 100.0,
+            tel.contact_count,
+            tel.total_contact_force_n,
+            tel.max_penetration_mm
+        );
+        assert!(
+            h < 0.35 * h0,
+            "fold was not pinched flat: {:.2} cm",
+            h * 100.0
+        );
+        assert!(
+            tel.contact_count > 0,
+            "pinched fold produced no self-contact"
+        );
+        assert_eq!(max_isect, 0, "pinched fold crossed itself");
+    };
+    std::thread::scope(|sc| {
+        for (substeps, nudge) in [
+            (BALANCED.0, 0.0),
+            (BALANCED.0, 5e-9),
+            (2 * BALANCED.0, 0.0),
+            (2 * BALANCED.0, 2e-9),
+        ] {
+            sc.spawn(move || check(substeps, nudge));
+        }
+    });
+}
+
+/// GPU counterpart; the crossing used to appear around frame 22 at these settings.
+#[test]
+fn contact_pinched_fold_gpu() {
+    for nudge in [1e-5, 2e-5] {
+        let Some(ctx) = crate::tests::test_gpu() else {
+            return;
+        };
+        let mut g = GpuInflatableSolver::new(ctx, &pinched_fold_project(60.0 * (1.0 + nudge)));
+        for frame in 0..32 {
+            g.step_sync(
+                DT,
+                2 * BALANCED.0,
+                BALANCED.1,
+                RenderVisualParams::default(),
+            );
+            let n = g.get_telemetry().intersection_count;
+            assert_eq!(n, 0, "GPU pinched fold crossed itself at frame {frame}");
+        }
     }
-    let tel = s.get_telemetry();
-    let h = s.press_plate_y - s.floor_y;
-    println!(
-        "[Pinched Fold] plate gap {:.2}cm -> {:.2}cm contacts={} F={:.1}N pen={:.3}mm max_isect={max_isect}",
-        h0 * 100.0,
-        h * 100.0,
-        tel.contact_count,
-        tel.total_contact_force_n,
-        tel.max_penetration_mm
-    );
-    assert!(
-        h < 0.35 * h0,
-        "fold was not pinched flat: {:.2} cm",
-        h * 100.0
-    );
-    assert!(
-        tel.contact_count > 0,
-        "pinched fold produced no self-contact"
-    );
-    assert_eq!(max_isect, 0, "pinched fold crossed itself");
 }
 
 #[test]

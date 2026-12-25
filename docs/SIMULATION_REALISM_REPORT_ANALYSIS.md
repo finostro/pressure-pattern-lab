@@ -180,7 +180,8 @@ Although [gpu_shaders.wgsl:5](../src/sim/gpu_shaders.wgsl#L5) claims full parity
    - **Unconstrained non-stride substeps ([solver.rs:2646](../src/sim/solver.rs#L2646), [2731](../src/sim/solver.rs#L2731)):** `self.contacts` is cleared every substep but only detected every `contact_stride` substeps (`active_contact_stride = 2` at Balanced, or `substeps/6` before first contact), allowing surfaces to drift together between checks.
    - **Velocity Coulomb friction skipped for sliding/resting contact ([solver.rs:2819](../src/sim/solver.rs#L2819)):** `if rel_vn >= -1e-9 { continue; }` skips velocity friction unless surfaces are actively approaching (leaving only position-level friction).
    - **2-ring T-junction exclusion ([mesher.rs:2488-2521](../src/sim/mesher.rs#L2488-L2521)):** Leaves a `~2h` contact-free zone around every baffle-to-outer-wall junction.
-   - **Core-count non-determinism ([mesher.rs:2734](../src/sim/mesher.rs#L2734)):** `build_spatial_vertex_domains` partitions Gauss–Seidel domains by `rayon::current_num_threads()`, causing buckling/wrinkling trajectories to differ across machines.
+   - **Core-count non-determinism ([mesher.rs:2734](../src/sim/mesher.rs#L2734)):** `build_spatial_vertex_domains` partitions Gauss–Seidel domains by `rayon::current_num_threads()`, causing buckling/wrinkling trajectories to differ across machines. **Fixed:** the split now depends on vertex count only; guarded by `cpu_results_do_not_depend_on_thread_count`.
+   - **Fabric slipping through itself when crushed:** **Fixed:** a triangle squashed nearly flat let its corner slide over its own opposite edge and out through the next triangle. Detection skipped that pair, so there was no movement bound. `slip_edge` in `contact.rs` (mirrored in `gpu_shaders.wgsl`) now bounds it, and the bound towards the closest partner no longer has a `0.25·d` floor. Guarded by `contact_pinched_fold_balanced_cpu` and `contact_pinched_fold_gpu`.
 
 ---
 

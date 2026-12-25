@@ -47,7 +47,7 @@ Modified: `src/ui/prefs.rs`, `src/ui/app.rs`, `src/ui/inspector.rs`, `src/sim/so
 - Test: `verify_validation_mode_disables_stabilization_and_reports_residual` (tube.json, 2 cm). Analytic V = 7.27 L; Balanced gives 7.49 L (residual 1e-2), Validation gives 7.43 L (residual 6e-6).
 - **New realism findings from Validation mode** (not fixed; add to report):
   1. **The speed clamp fires every frame at steady state in Balanced** (`tube.json`, 0.5 cm), so it is acting as hidden damping.
-  2. **`stabilize_base` is a per-iteration partial snap** (0.75/0.95 toward the initial pose, `solver.rs` `project_floor_and_base` and the iteration loop, mirrored on GPU). The pin gets stiffer with substeps×iterations, and the adjacent stitch λ absorbs the fight. On `tube.json` (0.5 cm) the cap seam reads 22 → 33 → 92 → 183 N/cm for 36×2 → 96×2 → 96×6 → 144×6, which flags a false "Seam Rip". With `stabilize_base = false` it stays at about 20 N/cm. Fix: a hard pin (inv_mass = 0) or an XPBD attachment with a fixed compliance.
+  2. **`stabilize_base` is a per-iteration partial snap** (0.75/0.95 toward the initial pose, `solver.rs` `project_floor_and_base` and the iteration loop, mirrored on GPU). The pin gets stiffer with substeps×iterations, and the adjacent stitch λ absorbs the fight. On `tube.json` (0.5 cm) the cap seam reads 22 → 33 → 92 → 183 N/cm for 36×2 → 96×2 → 96×6 → 144×6, which flags a false "Seam Rip". With `stabilize_base = false` it stays at about 20 N/cm. **Fixed:** the growth came from the two sewn lips being pinned to points about 0.15 mm apart (the modelled seam gap), so stitch and pin undid each other every iteration. Pinned vertices sewn together now share one averaged target (`SimMesh::base_pin_targets`, used by the CPU, GPU and Newton solvers). The partial snap itself is unchanged. Guarded by `pinned_base_seam_tension_does_not_grow_with_solver_effort`.
   3. **Balanced is under-converged on fine meshes:** tube.json at 0.5 cm has median strain 3.8% (36×2) vs 1.6% (96×6), against about 1% analytic hoop strain. The default preset makes fabric roughly 2–3× too soft at fine resolution.
   4. **At 0.5 cm and ≥ 96 substeps, `tube.json` settles at 6.4 L**, below its unstretched 7.07 L. It also slowly rotates as a rigid body (no gravity, no base), so spurious angular momentum is being injected. At 48 substeps it settles at 7.49 L, straight. Root cause not found. The first-frame volume drop grows with substeps (7.05 → 6.41 L at frame 1).
 
@@ -200,7 +200,7 @@ Modified: `src/sim/materials.rs`, `src/sim/solver.rs`, `src/sim/gpu_solver.rs`, 
 ### Remaining Items
 - **Item 5** — Skipped by user decision.
 - **Item 7** — Blocked on user-supplied lab test data (ISO 13934-1 strip, KES-F bending, biaxial inflation, physical actuator measurements).
-- **Optional follow-ups noted in §1c:** `stabilize_base` compliance vs partial per-iteration snap, warp–weft Poisson/crimp coupling (Item 6), and GPU contact bit-determinism under heavy load (§1b).
+- **Optional follow-ups noted in §1c:** warp–weft Poisson/crimp coupling (Item 6), and GPU contact bit-determinism under heavy load (§1b).
 
 ---
 

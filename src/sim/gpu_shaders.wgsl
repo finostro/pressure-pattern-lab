@@ -2437,6 +2437,19 @@ fn excl_contains_cd(off_base: u32, start: u32, end: u32, needle: i32) -> bool {
 
 var<workgroup> wg_cd_prev: array<u32, 1024>; // 4 KB SMEM: 32 lanes (1 warp) x 32 prev side_mem keys
 
+// Movement bound (never a contact force) on edge `e0-e1` against vertex `v` slipping over it.
+fn ogc_bound_slip_edge(e0: u32, e1: u32, n_v: u32, v: u32, b: f32, r_q: f32, n: vec3<f32>) {
+    let b_bits = bitcast<u32>(b);
+    let partner = ogc_pack_partner(b, r_q, 0u, v);
+    let normal = ogc_pack_normal(b, r_q, n);
+    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + e0], b_bits);
+    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + e1], b_bits);
+    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + e0], partner);
+    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + n_v + e1], partner);
+    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + e0], normal);
+    atomicMin(&ogc_state_cd[OGC_OFF_BOUNDS + 2u * n_v + e1], normal);
+}
+
 @compute @workgroup_size(32)
 fn contact_detect_all_lbvh(
     @builtin(workgroup_id) wgid: vec3<u32>,
@@ -2523,13 +2536,33 @@ fn contact_detect_all_lbvh(
             let wga = bitcast<i32>(prim_geom_r_cd[tb + 4u]);
             let wgb = bitcast<i32>(prim_geom_r_cd[tb + 5u]);
             let wgc = bitcast<i32>(prim_geom_r_cd[tb + 6u]);
-            if (wga == vg || wgb == vg || wgc == vg) {
-                continue;
-            }
-
             let ti0 = prim_geom_r_cd[tb + 0u];
             let ti1 = prim_geom_r_cd[tb + 1u];
             let ti2 = prim_geom_r_cd[tb + 2u];
+            if (wga == vg || wgb == vg || wgc == vg) {
+                // Own triangle: bound the vertex against its opposite edge so a squashed
+                // triangle cannot turn inside out through it (CPU parity: `slip_edge`).
+                let own = u32(wga == vg) + u32(wgb == vg) + u32(wgc == vg);
+                if (use_ogc_cd && own == 1u) {
+                    let se0 = select(ti0, ti1, wga == vg);
+                    let se1 = select(ti2, ti1, wgc == vg);
+                    let q0 = pos_r_cd[se0].xyz;
+                    let e = pos_r_cd[se1].xyz - q0;
+                    let es = dot(p - q0, e) / max(dot(e, e), 1e-24);
+                    let sr = p - (q0 + e * es);
+                    let sd_sq = dot(sr, sr);
+                    if (es > 0.0 && es < 1.0 && sd_sq > 1e-14 && sd_sq < r_q_sq) {
+                        let sd = sqrt(sd_sq);
+                        let sb = max(OGC_GAMMA_F32 * sd, 1e-5);
+                        let sn = sr / sd;
+                        v_min_b = min(v_min_b, bitcast<u32>(sb));
+                        v_min_p = min(v_min_p, ogc_pack_partner(sb, r_q, 0u, se0));
+                        v_min_n = min(v_min_n, ogc_pack_normal(sb, r_q, sn));
+                        ogc_bound_slip_edge(se0, se1, n_v, v, sb, r_q, -sn);
+                    }
+                }
+                continue;
+            }
             let a = pos_r_cd[ti0].xyz;
             let b = pos_r_cd[ti1].xyz;
             let c = pos_r_cd[ti2].xyz;
@@ -2585,6 +2618,21 @@ fn contact_detect_all_lbvh(
                         && (bary.y <= 1e-4 || b_in_excl)
                         && (bary.z <= 1e-4 || c_in_excl))
                     {
+                        // Closest point inside an edge whose two ends both neighbour the vertex.
+                        let on = vec3<bool>(bary.x > 1e-4, bary.y > 1e-4, bary.z > 1e-4);
+                        let sd_sq = dist_sq;
+                        if (use_ogc_cd && u32(on.x) + u32(on.y) + u32(on.z) == 2u && sd_sq > 1e-14) {
+                            let se0 = select(ti1, ti0, on.x);
+                            let se1 = select(ti1, ti2, on.z);
+                            let sr = r;
+                            let sd = sqrt(sd_sq);
+                            let sb = max(OGC_GAMMA_F32 * sd, 1e-5);
+                            let sn = sr / sd;
+                            v_min_b = min(v_min_b, bitcast<u32>(sb));
+                            v_min_p = min(v_min_p, ogc_pack_partner(sb, r_q, 0u, se0));
+                            v_min_n = min(v_min_n, ogc_pack_normal(sb, r_q, sn));
+                            ogc_bound_slip_edge(se0, se1, n_v, v, sb, r_q, -sn);
+                        }
                         continue;
                     }
                     var hd_sq = 1e30;
@@ -2605,10 +2653,11 @@ fn contact_detect_all_lbvh(
             let dist = sqrt(dist_sq);
             var vt_b_bits = init_b_bits;
             if (use_ogc_cd) {
-                let bound_dist = max(dist, d_contact * 0.25);
-                let b_val = max(OGC_GAMMA_F32 * bound_dist, 1e-5);
+                // Approach bound from the true distance; the other directions keep a floor
+                // (see `OgcState::record_primary`).
+                let b_val = max(OGC_GAMMA_F32 * dist, 1e-5);
                 let b_bits = bitcast<u32>(b_val);
-                vt_b_bits = b_bits;
+                vt_b_bits = bitcast<u32>(max(OGC_GAMMA_F32 * max(dist, d_contact * 0.25), 1e-5));
                 let r_dir = select(select(-n_unit, n_unit, plane_sep >= 0.0), r / dist, dist > 1e-7);
                 let rn_dot = dot(r_dir, n_unit);
                 let n_pair = select(r_dir, select(-n_unit, n_unit, rn_dot >= 0.0), abs(rn_dot) > 0.90);
@@ -2946,10 +2995,11 @@ fn contact_detect_all_lbvh(
 
         var ee_b_bits = init_b_bits;
         if (use_ogc_cd) {
-            let bound_dist = max(dist, d_contact * 0.25);
-            let b_val = max(OGC_GAMMA_F32 * bound_dist, 1e-5);
+            // `dist` is signed: an already crossed pair keeps the floor so it can move back out.
+            let b_floor = max(OGC_GAMMA_F32 * max(dist, d_contact * 0.25), 1e-5);
+            let b_val = select(b_floor, max(OGC_GAMMA_F32 * dist, 1e-5), dist > 0.0);
             let b_bits = bitcast<u32>(b_val);
-            ee_b_bits = b_bits;
+            ee_b_bits = bitcast<u32>(b_floor);
             let diff_len = sqrt(dist_sq);
             let n_pair = select(select(vec3<f32>(0.0, 1.0, 0.0), sn, has_sn), diff / diff_len, diff_len > 1e-7);
             let p_n_a = ogc_pack_normal(b_val, r_q, n_pair);

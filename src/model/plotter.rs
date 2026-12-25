@@ -912,7 +912,8 @@ pub fn save_plotter_file(path: &Path, project: &InflatableProject) -> Result<Str
     } else {
         (export_prepared_project_to_svg(&fab.project), "SVG (1:1 mm)")
     };
-    std::fs::write(path, content).map_err(|e| format!("Plot export write error: {e}"))?;
+    crate::model::storage::write_file_atomic(path, content.as_bytes())
+        .map_err(|e| format!("Plot export write error: {e}"))?;
     let join_note = if fab.joined_count > 0 {
         format!(", {} joined seam(s) merged", fab.joined_count)
     } else {

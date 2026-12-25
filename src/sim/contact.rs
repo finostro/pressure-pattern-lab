@@ -1013,6 +1013,9 @@ impl OgcState {
         self.b_outer = other.b_outer;
     }
 
+    /// `b` must come from the true distance: this only limits the approach to the closest
+    /// partner, so a floor would let two nearly touching layers step past each other. The other
+    /// directions keep a floor (`bound_dist`) so that squeezed fabric can still slide and part.
     #[inline]
     fn record_primary(&mut self, u: usize, b: f64, n_safe: [f64; 3], partner: OgcPartner) {
         if b < self.bv_neg[u] {
@@ -1030,11 +1033,6 @@ impl OgcState {
     }
 
     #[inline]
-    // `0.70710678` is deliberately kept instead of `FRAC_1_SQRT_2`: switching to the exact
-    // constant (a ~1e-9 relative change) flips `knee_actuator_t1_bending_and_native_speed_benchmark`
-    // and `contact_pinched_fold_balanced_cpu`, i.e. those scenarios sit on a numerical knife edge.
-    // Change it only together with making those tests robust.
-    #[allow(clippy::approx_constant)]
     fn update_asym_bound(&mut self, u: usize, n_safe: [f64; 3], b_k: f64) {
         if !self.has_n0[u] {
             return;
@@ -1046,18 +1044,20 @@ impl OgcState {
         let sin_t = (1.0 - abs_c * abs_c).max(0.0).sqrt();
         if c < -0.25 {
             let denom = abs_c + sin_t;
-            let b_pos_k = (b_k / denom).max(0.70710678 * b0);
+            let b_pos_k = (b_k / denom).max(std::f64::consts::FRAC_1_SQRT_2 * b0);
             self.bv_pos[u] = self.bv_pos[u].min(b_pos_k);
             if abs_c <= 0.94 {
                 self.bv_tan[u] = self.bv_tan[u].min(b_pos_k);
             }
         } else if c < -0.05 {
             let b_pos_k = ((0.25 * b_k) / (-c)).max(b0);
-            let b_tan_k = ((0.75 * b_k) / sin_t.max(1e-3)).max(0.70710678 * b0);
+            let b_tan_k =
+                ((0.75 * b_k) / sin_t.max(1e-3)).max(std::f64::consts::FRAC_1_SQRT_2 * b0);
             self.bv_pos[u] = self.bv_pos[u].min(b_pos_k);
             self.bv_tan[u] = self.bv_tan[u].min(b_tan_k);
         } else if abs_c <= 0.94 {
-            let b_tan_k = ((b_k - b0 * c.max(0.0)) / sin_t.max(1e-3)).max(0.70710678 * b0);
+            let b_tan_k = ((b_k - b0 * c.max(0.0)) / sin_t.max(1e-3))
+                .max(std::f64::consts::FRAC_1_SQRT_2 * b0);
             self.bv_tan[u] = self.bv_tan[u].min(b_tan_k);
         }
     }
@@ -1071,6 +1071,9 @@ struct RawVtCand {
     dist: f64,
     bound_dist: f64,
     n_safe: [f64; 3],
+    /// Set when `v` is about to slip over this edge of a triangle it is connected to.
+    /// Gives a movement bound only, never a contact force.
+    slip_edge: Option<(usize, usize)>,
 }
 
 struct RawEeCand {
@@ -1188,7 +1191,35 @@ pub fn detect_candidates_and_ogc_bounds(
                             let wga = weld[ia];
                             let wgb = weld[ib];
                             let wgc = weld[ic];
-                            if wga == vg || wgb == vg || wgc == vg {
+                            let own = [wga == vg, wgb == vg, wgc == vg];
+                            if own != [false; 3] {
+                                // The vertex's own triangle is never a contact, but one squashed
+                                // nearly flat lets the vertex slide over the opposite edge and
+                                // out through the fabric beyond, so bound that approach.
+                                let (e0, e1) = match own {
+                                    [true, false, false] => (ib, ic),
+                                    [false, true, false] => (ic, ia),
+                                    [false, false, true] => (ia, ib),
+                                    _ => continue,
+                                };
+                                let q0 = [pos[e0 * 3], pos[e0 * 3 + 1], pos[e0 * 3 + 2]];
+                                let q1 = [pos[e1 * 3], pos[e1 * 3 + 1], pos[e1 * 3 + 2]];
+                                let e = v3_sub(q1, q0);
+                                let s = v3_dot(v3_sub(p, q0), e) / v3_dot(e, e).max(1e-24);
+                                let r = v3_sub(p, v3_lerp(q0, q1, s));
+                                let dist = v3_dot(r, r).sqrt();
+                                if s > 0.0 && s < 1.0 && dist > 1e-7 && dist < r_query {
+                                    local.push(RawVtCand {
+                                        v,
+                                        tri: t,
+                                        side: 0,
+                                        eff_d: 0.0,
+                                        dist,
+                                        bound_dist: dist,
+                                        n_safe: v3_scale(r, 1.0 / dist),
+                                        slip_edge: Some((e0, e1)),
+                                    });
+                                }
                                 continue;
                             }
                             let tp = t_piece[t];
@@ -1240,6 +1271,27 @@ pub fn detect_candidates_and_ogc_bounds(
                                     && (bvb <= 1e-4 || b_in_excl)
                                     && (bw <= 1e-4 || c_in_excl)
                                 {
+                                    // Not a contact, but the same slip as `own` above can happen
+                                    // across an edge whose two ends both neighbour the vertex.
+                                    let edge = match [bu > 1e-4, bvb > 1e-4, bw > 1e-4] {
+                                        [true, true, false] => Some((ia, ib)),
+                                        [false, true, true] => Some((ib, ic)),
+                                        [true, false, true] => Some((ic, ia)),
+                                        _ => None,
+                                    };
+                                    let dist = dist_sq.sqrt();
+                                    if edge.is_some() && dist > 1e-7 {
+                                        local.push(RawVtCand {
+                                            v,
+                                            tri: t,
+                                            side: 0,
+                                            eff_d: 0.0,
+                                            dist,
+                                            bound_dist: dist,
+                                            n_safe: v3_scale(r, 1.0 / dist),
+                                            slip_edge: edge,
+                                        });
+                                    }
                                     continue;
                                 }
                                 let mut hd_sq = f64::INFINITY;
@@ -1319,6 +1371,7 @@ pub fn detect_candidates_and_ogc_bounds(
                                 dist,
                                 bound_dist,
                                 n_safe,
+                                slip_edge: None,
                             });
                         }
                     }
@@ -1516,20 +1569,28 @@ pub fn detect_candidates_and_ogc_bounds(
     side_mem.ee_next.ensure_capacity_for(ee_cands.len());
 
     for c in &vt_cands {
-        let b = (OGC_GAMMA * c.bound_dist).max(1e-5);
+        let b = (OGC_GAMMA * c.dist).max(1e-5);
+        let b_nc = (OGC_GAMMA * c.bound_dist).max(1e-5);
         let ia = tris[c.tri * 3];
         let ib = tris[c.tri * 3 + 1];
         let ic = tris[c.tri * 3 + 2];
         let n_t = v3_scale(c.n_safe, -1.0);
+        if let Some((e0, e1)) = c.slip_edge {
+            // `c.v` may belong to the triangle, so name the edge's end as the reaction partner.
+            ogc_state.record_primary(c.v, b, c.n_safe, OgcPartner::Vert(e0));
+            ogc_state.record_primary(e0, b, n_t, OgcPartner::Vert(c.v));
+            ogc_state.record_primary(e1, b, n_t, OgcPartner::Vert(c.v));
+            continue;
+        }
         ogc_state.record_primary(c.v, b, c.n_safe, OgcPartner::Tri(c.tri));
         ogc_state.record_primary(ia, b, n_t, OgcPartner::Vert(c.v));
         ogc_state.record_primary(ib, b, n_t, OgcPartner::Vert(c.v));
         ogc_state.record_primary(ic, b, n_t, OgcPartner::Vert(c.v));
         if c.side == 0 {
-            ogc_state.record_non_cand(c.v, b);
-            ogc_state.record_non_cand(ia, b);
-            ogc_state.record_non_cand(ib, b);
-            ogc_state.record_non_cand(ic, b);
+            ogc_state.record_non_cand(c.v, b_nc);
+            ogc_state.record_non_cand(ia, b_nc);
+            ogc_state.record_non_cand(ib, b_nc);
+            ogc_state.record_non_cand(ic, b_nc);
             continue;
         }
         let key = ContactSideMemory::vt_key(c.v, c.tri);
@@ -1546,15 +1607,21 @@ pub fn detect_candidates_and_ogc_bounds(
                 d_target: c.eff_d,
             });
         } else {
-            ogc_state.record_non_cand(c.v, b);
-            ogc_state.record_non_cand(ia, b);
-            ogc_state.record_non_cand(ib, b);
-            ogc_state.record_non_cand(ic, b);
+            ogc_state.record_non_cand(c.v, b_nc);
+            ogc_state.record_non_cand(ia, b_nc);
+            ogc_state.record_non_cand(ib, b_nc);
+            ogc_state.record_non_cand(ic, b_nc);
         }
     }
 
     for c in &ee_cands {
-        let b = (OGC_GAMMA * c.bound_dist).max(1e-5);
+        let b_nc = (OGC_GAMMA * c.bound_dist).max(1e-5);
+        // `dist` is signed: an already crossed pair keeps the floor so it can move back out.
+        let b = if c.dist > 0.0 {
+            (OGC_GAMMA * c.dist).max(1e-5)
+        } else {
+            b_nc
+        };
         let ed_a = &edges[c.ea];
         let ed_b = &edges[c.eb];
         let n_b = v3_scale(c.n_safe, -1.0);
@@ -1563,10 +1630,10 @@ pub fn detect_candidates_and_ogc_bounds(
         ogc_state.record_primary(ed_b.v0, b, n_b, OgcPartner::Edge(c.ea));
         ogc_state.record_primary(ed_b.v1, b, n_b, OgcPartner::Edge(c.ea));
         if !c.has_sn {
-            ogc_state.record_non_cand(ed_a.v0, b);
-            ogc_state.record_non_cand(ed_a.v1, b);
-            ogc_state.record_non_cand(ed_b.v0, b);
-            ogc_state.record_non_cand(ed_b.v1, b);
+            ogc_state.record_non_cand(ed_a.v0, b_nc);
+            ogc_state.record_non_cand(ed_a.v1, b_nc);
+            ogc_state.record_non_cand(ed_b.v0, b_nc);
+            ogc_state.record_non_cand(ed_b.v1, b_nc);
             continue;
         }
         let key = ContactSideMemory::ee_key(c.ea, c.eb);
@@ -1583,19 +1650,26 @@ pub fn detect_candidates_and_ogc_bounds(
                 d_target: c.eff_d,
             });
         } else {
-            ogc_state.record_non_cand(ed_a.v0, b);
-            ogc_state.record_non_cand(ed_a.v1, b);
-            ogc_state.record_non_cand(ed_b.v0, b);
-            ogc_state.record_non_cand(ed_b.v1, b);
+            ogc_state.record_non_cand(ed_a.v0, b_nc);
+            ogc_state.record_non_cand(ed_a.v1, b_nc);
+            ogc_state.record_non_cand(ed_b.v0, b_nc);
+            ogc_state.record_non_cand(ed_b.v1, b_nc);
         }
     }
 
     if use_ogc {
         for c in &vt_cands {
+            let b_k = (OGC_GAMMA * c.bound_dist).max(1e-5);
+            if let Some((e0, e1)) = c.slip_edge {
+                let n_e = v3_scale(c.n_safe, -1.0);
+                ogc_state.update_asym_bound(c.v, c.n_safe, b_k);
+                ogc_state.update_asym_bound(e0, n_e, b_k);
+                ogc_state.update_asym_bound(e1, n_e, b_k);
+                continue;
+            }
             if c.side == 0 || c.dist > c.eff_d * 5.2 {
                 continue;
             }
-            let b_k = (OGC_GAMMA * c.bound_dist).max(1e-5);
             let ia = tris[c.tri * 3];
             let ib = tris[c.tri * 3 + 1];
             let ic = tris[c.tri * 3 + 2];

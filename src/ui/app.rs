@@ -143,6 +143,27 @@ enum ActiveSolver {
     Cpu(Box<InflatableSolver>),
 }
 
+/// Runs a solver/mesh build, turning a panic into an error message so that a pattern the mesher
+/// cannot handle never takes the app (and unsaved edits) down with it.
+pub(crate) fn catch_build<T>(build: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).map_err(|p| {
+        p.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| p.downcast_ref::<&str>().map(|m| m.to_string()))
+            .unwrap_or_else(|| "unknown error".into())
+    })
+}
+
+/// Same chambers, fabric and settings but nothing to mesh: stands in when a build fails.
+pub(crate) fn without_geometry(project: &InflatableProject) -> InflatableProject {
+    InflatableProject {
+        pieces: Vec::new(),
+        seams: Vec::new(),
+        weights: Vec::new(),
+        ..project.clone()
+    }
+}
+
 /// GPU is used only when requested and the selected method supports it.
 fn build_solver(
     gpu_ctx: &GpuContext,
@@ -527,7 +548,22 @@ impl PressurePatternLabApp {
     }
 
     fn rebuild_solver(&mut self, refit_camera: bool) {
-        self.solver = build_solver(&self.gpu_ctx, &self.project, self.use_gpu, &self.prefs);
+        let build = |project: &InflatableProject| {
+            catch_build(|| build_solver(&self.gpu_ctx, project, self.use_gpu, &self.prefs))
+        };
+        match build(&self.project) {
+            Ok(solver) => self.solver = solver,
+            Err(e) => {
+                // The old mesh no longer matches the pattern, so show an empty 3D view instead.
+                if let Ok(empty) = build(&without_geometry(&self.project)) {
+                    self.solver = empty;
+                }
+                self.status_log.push(StatusMsg::error(format!(
+                    "3D simulation off: this pattern could not be meshed ({e}). \
+                     Your edits are kept; undo or fix the last change to bring it back."
+                )));
+            }
+        }
         self.mesh_gen = self.mesh_gen.wrapping_add(1);
         self.field_snapshot = None;
         self.clear_settle_state();
