@@ -325,7 +325,7 @@ impl PressurePatternLabApp {
 
         theme::apply(&cc.egui_ctx, prefs.theme_dark);
 
-        let project = create_knee_actuator_preset();
+        let project = create_default_project();
         let solver = build_solver(&gpu_ctx, &project, use_gpu, &prefs);
 
         let mut camera = OrbitCamera::default();
@@ -1243,11 +1243,11 @@ impl PressurePatternLabApp {
             type PresetItem = (&'static str, fn() -> InflatableProject);
             ui.menu_button("Presets", |ui| {
                 let presets: &[PresetItem] = &[
-                    ("Knee Actuator (T1)", create_knee_actuator_preset),
                     (
                         "Reference Bending Actuator (T2)",
                         create_reference_actuator_preset,
                     ),
+                    ("Knee Actuator (T1)", create_knee_actuator_preset),
                     ("Simple Inflatable Pillow", create_simple_pillow_preset),
                     (
                         "Horizontal Cantilever Tube",

@@ -38,9 +38,9 @@
 ## Included Presets & Example Projects
 
 Built-in presets (accessible from the **Presets** menu) and sample project files in [`samples/`](samples):
+- **Reference Bending Actuator (T2)** — Two-chamber cylindrical pouch-motor bending actuator. Opens by default: raise Chamber 2's pressure to bend it.
 - **Knee Actuator (T1)** & [`samples/knee_v2.json`](samples/knee_v2.json) / [`samples/knee_v3.json`](samples/knee_v3.json) — Two-chamber bending knee joint with an expandable secondary actuator pocket.
 - **2-Chamber Pneumatic Lifting Arms** ([`samples/lifting_arm_50cm_modelA_22deg.json`](samples/lifting_arm_50cm_modelA_22deg.json), [`samples/lifting_arm_50cm_modelB_10deg.json`](samples/lifting_arm_50cm_modelB_10deg.json), [`samples/lifting_arm_120cm.json`](samples/lifting_arm_120cm.json), and [`samples/50cm_2-chamber_lifting_arm_with_patch.json`](samples/50cm_2-chamber_lifting_arm_with_patch.json)) — Multi-chamber lifting arms with mitered hinge pockets, payload weights, and live-linked reinforcement patches (with 1:1 plotter exports in [`samples/plotting/`](samples/plotting)).
-- **Reference Bending Actuator (T2)** — Two-chamber cylindrical pouch-motor bending actuator.
 - **Horizontal Cantilever Tube** ([`samples/horizontal_cantilever_tube.json`](samples/horizontal_cantilever_tube.json)) — Horizontally mounted pressurized beam with a tip test weight for benchmarking against Fichter / Comer–Levy pressurized Timoshenko beam theory.
 - **Bending Tube** ([`samples/bending_tube.json`](samples/bending_tube.json)) & **Pressurized Cylinder** ([`samples/tube.json`](samples/tube.json)).
 - **Simple Inflatable Pillow** — Two-panel cushion for floor, press-plate, and $45^\circ$ bias stretch testing.
