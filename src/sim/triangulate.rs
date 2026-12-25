@@ -328,10 +328,13 @@ pub fn triangulate_piece_2d(input: TriangulationInput<'_>) -> TriangulationResul
         }
         let pa = points[cu];
         let pb = points[cv];
+        // Self-crossing outlines contain constraints that can never be recovered, and flipping
+        // then toggles the same diagonal forever. Valid outlines need far fewer flips than this.
+        let mut flips_left = 4 * tris.len() + 256;
         for _pass in 0..32 {
             let mut flipped_any = false;
             let mut i = 0;
-            while i < tris.len() {
+            while i < tris.len() && flips_left > 0 {
                 let t1 = tris[i];
                 let t1_edges = [(t1.a, t1.b, t1.c), (t1.b, t1.c, t1.a), (t1.c, t1.a, t1.b)];
                 let mut did_flip = false;
@@ -377,6 +380,7 @@ pub fn triangulate_piece_2d(input: TriangulationInput<'_>) -> TriangulationResul
                             tris[j] = make_tri(a2, b2, c2, &points);
                             flipped_any = true;
                             did_flip = true;
+                            flips_left -= 1;
                             break;
                         }
                     }
@@ -385,7 +389,7 @@ pub fn triangulate_piece_2d(input: TriangulationInput<'_>) -> TriangulationResul
                     i += 1;
                 }
             }
-            if !flipped_any {
+            if !flipped_any || flips_left == 0 {
                 break;
             }
         }

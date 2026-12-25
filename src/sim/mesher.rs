@@ -2063,7 +2063,9 @@ fn refine_lens_curved_arches(
         // - Uses a modest outward radial arch (`<= 2.5 * r_scale`) and a v-INDEPENDENT angular
         //   span scaling (`r_base / r_ref`) so there is zero artificial hoop shear (`dtheta/dv = 0`)
         //   and no oversized initial pocket volume that collapses when Chamber 2 vents.
-        let rim_half_ax = partner_ax_cm.clamp(default_ax, 0.75 * half_w);
+        // Not `clamp`: on tiny or degenerate lenses `default_ax` can exceed `0.75 * half_w`,
+        // and `clamp` panics when min > max.
+        let rim_half_ax = partner_ax_cm.max(default_ax).min(0.75 * half_w);
         let arch_h = (2.5 * r_scale).min(0.30 * half_w);
         let r_ref = (r_base + radial_offset_cm + 0.5 * arch_h).max(0.05);
         let eff_span = angular_span_rad * (r_base / r_ref).min(1.0);

@@ -21,6 +21,8 @@ mod tests_newton_ipc;
 #[cfg(test)]
 mod tests_patch;
 #[cfg(test)]
+mod tests_robustness;
+#[cfg(test)]
 mod tests_seam_diag;
 #[cfg(test)]
 mod tests_shoulder;
